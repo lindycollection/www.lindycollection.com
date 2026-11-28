@@ -69,3 +69,6 @@ _algolia_api_key
 .jekyll-cache
 .venv/
 venv/
+__pycache__/
+*.py[cod]
+_pr_screenshots/
