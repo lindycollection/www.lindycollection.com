@@ -98,6 +98,38 @@ To add a new content collection to the site:
    ```
 6. **Update Scripts**: Add `'<collection_name>': '_<collection_name>'` to `collections_map` in `scripts/add_clip.py`.
 
+## Continuous Integration & PR Previews
+
+GitHub Actions workflows in [`.github/workflows/`](.github/workflows/) validate builds and post visual previews on Pull Requests:
+
+- **[`build_test.yaml`](.github/workflows/build_test.yaml)**: Builds the Jekyll site via `ghrocker`, verifies that `scripts/build_assets.py` produces no uncommitted asset diffs, runs unit tests, and checks internal links with `linkchecker`. Builds on `gh-pages` (pushes and the weekly scheduled run) save a `gh-pages-site-build` artifact; Pull Request runs download that saved base `_site` instead of rebuilding `gh-pages`, render Before/After screenshots and visual diffs of changed pages via Playwright, and upload a `pr-screenshots` artifact.
+- **[`pr_screenshots_comment.yaml`](.github/workflows/pr_screenshots_comment.yaml)**: Runs via `workflow_run` in a trusted context after `Build Test` completes (safely supporting fork PRs without executing untrusted code with write permissions). It validates the `pr-screenshots` artifact, publishes WebP images to a single-commit squashed `pr-screenshots` orphan branch, updates a sticky preview comment on the PR, and marks closed PR folders for pruning after 30 days.
+- **[`process-submission.yml`](.github/workflows/process-submission.yml)**: Validates community issue submissions and opens Pull Requests under CC-BY-NC-SA 4.0.
+
+```mermaid
+flowchart TD
+  subgraph MainCI["gh-pages CI (build_test.yaml)"]
+    M1["Push to gh-pages / Weekly Cron"] --> M2["Build Jekyll Site via ghrocker"]
+    M2 --> M3["Save gh-pages-site-build Artifact"]
+  end
+
+  subgraph PRBuild["Stage 1: PR Test Build (build_test.yaml, Read-Only)"]
+    P1["Pull Request Opened / Updated"] --> P2["Build PR _site + Check Assets & Links"]
+    P2 --> P3["Compare PR _site vs gh-pages-site-build"]
+    M3 -. "Download Base _site" .-> P3
+    P3 --> P4["Render Before/After & Diff via Playwright"]
+    P4 --> P5["Upload pr-screenshots Artifact"]
+  end
+
+  subgraph PRComment["Stage 2: Preview Publisher (pr_screenshots_comment.yaml)"]
+    P5 == "workflow_run Completed" ==> C1["Validate Artifact (Trusted Context)"]
+    C1 --> C2["Sync Squashed pr-screenshots Orphan Branch"]
+    C2 --> C3["Post / Update Sticky PR Comment"]
+    X1["PR Closed / Merged"] --> X2["Mark Closed & Prune After 30 Days"]
+    X2 --> C2
+  end
+```
+
 ## License
 
 The theme is available as open source under the terms of the [MIT License](https://opensource.org/licenses/MIT).
