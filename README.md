@@ -85,13 +85,14 @@ Helper scripts in `scripts/` (powered by the shared library `scripts/clip_utils.
   python3 scripts/add_clip.py "<VIDEO_URL_OR_ID>" --event <event_id> --clip-type competition --yes
   ```
 
-- **Bulk Import a YouTube Playlist (`scripts/add_playlist.py`)**:
+- **Bulk Import YouTube Playlist(s) (`scripts/add_playlist.py`)**:
+  *(Note: quote URLs containing `&list=` in your shell so `&` is not interpreted as a background operator.)*
   ```bash
-  # Interactive mode (prompts for event tag, clip_type, prefix, and page associations):
-  python3 scripts/add_playlist.py "<PLAYLIST_URL_OR_ID>"
+  # Interactive mode (accepts one or more playlist URLs or IDs):
+  python3 scripts/add_playlist.py "<PLAYLIST_URL_1>" "<PLAYLIST_URL_2>"
 
   # Non-interactive bulk import tagging an event (and optionally creating _events/<event_id>.md):
-  python3 scripts/add_playlist.py "<PLAYLIST_URL_OR_ID>" \
+  python3 scripts/add_playlist.py "<PLAYLIST_URL_1>" "<PLAYLIST_URL_2>" \
     --event <event_id> \
     --create-event \
     --clip-type competition \

@@ -4,8 +4,9 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from html import unescape
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import frontmatter
 from slugify import slugify
@@ -65,9 +66,14 @@ def parse_meta_pairs(pairs: list[str] | None) -> dict[str, object]:
     return metadata
 
 
+def _clean_url_input(raw_input: str) -> str:
+    """Strip quotes, HTML entities, and shell backslash-escapes from a pasted URL or ID."""
+    return unescape((raw_input or "").strip().strip("'\"")).replace("\\", "")
+
+
 def parse_media_source(raw_input: str) -> dict[str, str]:
     """Parse a YouTube ID/URL or Instagram Post/Reel/TV URL using yt-dlp extractors."""
-    source = (raw_input or "").strip()
+    source = _clean_url_input(raw_input)
     url_candidate = source if "://" in source else f"https://{source}"
     if InstagramIE.suitable(url_candidate):
         segments = urlparse(url_candidate).path.lower().split("/")
@@ -116,17 +122,32 @@ def fetch_clip_metadata(raw_source: str) -> dict[str, str]:
 
 
 def normalize_playlist_url(raw_playlist: str) -> str:
-    """Normalize a YouTube playlist URL, watch+list URL, or bare playlist ID."""
-    value = (raw_playlist or "").strip()
+    """Extract the playlist ID from a YouTube playlist/watch URL or bare ID, stripping any video params."""
+    value = _clean_url_input(raw_playlist)
+    if "%3d" in value.lower():
+        value = unquote(value)
     if not value:
         raise ValueError("Playlist URL or ID cannot be empty.")
-    if "://" in value or "youtube.com" in value.lower() or "youtu.be" in value.lower():
-        playlist_ids = parse_qs(urlparse(value if "://" in value else f"https://{value}").query).get("list")
+
+    is_url = any(token in value.lower() for token in ("://", "youtube.", "youtu.be"))
+    if is_url or "list=" in value:
+        url_candidate = (
+            value
+            if "://" in value
+            else (f"https://{value}" if is_url else f"https://www.youtube.com/?{value.lstrip('?&')}")
+        )
+        parsed = urlparse(url_candidate)
+        playlist_ids = parse_qs(parsed.query).get("list") or parse_qs(parsed.fragment).get("list")
         if not playlist_ids:
-            raise ValueError("No 'list=' parameter found in URL. Use scripts/add_clip.py for single videos.")
-        playlist_id = playlist_ids[0]
+            raise ValueError(
+                f"No 'list=' parameter found in {raw_playlist!r}. "
+                "If your URL contains '&list=', wrap it in quotes on the command line "
+                "(or use scripts/add_clip.py for single videos)."
+            )
+        playlist_id = playlist_ids[0].strip()
     else:
-        playlist_id = value.split("&", 1)[0].strip()
+        playlist_id = value.split("&", 1)[0].split("?", 1)[0].strip()
+
     return f"https://www.youtube.com/playlist?list={playlist_id}"
 
 

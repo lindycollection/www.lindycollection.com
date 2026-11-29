@@ -48,7 +48,19 @@ class TestClipUtils(unittest.TestCase):
             {"platform": "instagram", "instagram_id": "C9abc_123", "instagram_type": "reel"},
         )
         self.assertEqual(
-            cu.normalize_playlist_url("https://www.youtube.com/watch?v=DzbAb70BinM&list=PL123456&index=2"),
+            cu.normalize_playlist_url(
+                "https://www.youtube.com/watch?v=fA9Vyy21KZk&list=PL00oSiWZlEA04AZ05hTqjl_lYBQxpT-Yi"
+            ),
+            "https://www.youtube.com/playlist?list=PL00oSiWZlEA04AZ05hTqjl_lYBQxpT-Yi",
+        )
+        self.assertEqual(
+            cu.normalize_playlist_url(
+                r"https://www.youtube.com/watch\?v\=fA9Vyy21KZk\&list\=PL00oSiWZlEA04AZ05hTqjl_lYBQxpT-Yi"
+            ),
+            "https://www.youtube.com/playlist?list=PL00oSiWZlEA04AZ05hTqjl_lYBQxpT-Yi",
+        )
+        self.assertEqual(
+            cu.normalize_playlist_url("https://www.youtube.com/watch?v=DzbAb70BinM&amp;list=PL123456&index=2"),
             "https://www.youtube.com/playlist?list=PL123456",
         )
         with self.assertRaises(ValueError):
@@ -127,22 +139,33 @@ class TestAddClipAndPlaylist(unittest.TestCase):
         )
 
         def fake_extract(url, download=False):
-            if "playlist?list=" in url:
+            if url == "https://www.youtube.com/playlist?list=PL00oSiWZlEA04AZ05hTqjl_lYBQxpT-Yi":
                 return {
-                    "title": "New Event 2025",
+                    "title": "New Event 2025 Prelims",
                     "entries": [
                         {"id": "vid00000001", "title": "Existing"},
                         {"id": "vid00000002", "title": "[Private video]"},
-                        {"id": "vid00000003", "title": "Open Lindy Finals"},
+                        {"id": "vid00000003", "title": "Open Lindy Prelims"},
                     ],
                 }
+            if url == "https://www.youtube.com/playlist?list=PLevent2025finals":
+                return {
+                    "title": "New Event 2025 Finals",
+                    "entries": [
+                        {"id": "vid00000003", "title": "Open Lindy Prelims"},
+                        {"id": "vid00000004", "title": "Open Lindy Finals"},
+                    ],
+                }
+            if "vid00000003" in url:
+                return {"title": "Open Lindy Prelims", "timestamp": 1720706400}
             return {"title": "Open Lindy Finals", "timestamp": 1720706400}
 
         mock_ydl.side_effect = lambda *_a, **_kw: _mock_ydl_context(fake_extract)
 
         rc = add_playlist.main(
             [
-                "https://www.youtube.com/playlist?list=PLevent2025",
+                "https://www.youtube.com/watch?v=fA9Vyy21KZk&list=PL00oSiWZlEA04AZ05hTqjl_lYBQxpT-Yi",
+                "PLevent2025finals",
                 "--event",
                 "new_event_2025",
                 "--create-event",
@@ -161,12 +184,15 @@ class TestAddClipAndPlaylist(unittest.TestCase):
         self.assertTrue((self.root / "_events" / "new_event_2025.md").is_file())
 
         created_files = sorted(p.name for p in (self.root / "_clips").glob("*.md"))
-        self.assertEqual(created_files, ["existing.md", "ne2025_open_lindy_finals.md"])
+        self.assertEqual(
+            created_files,
+            ["existing.md", "ne2025_open_lindy_finals.md", "ne2025_open_lindy_prelims.md"],
+        )
 
         meta = frontmatter.load(self.root / "_clips" / "ne2025_open_lindy_finals.md").metadata
         self.assertEqual(meta["event"], "new_event_2025")
         self.assertEqual(meta["clip_type"], "competition")
-        self.assertEqual(meta["youtube_id"], "vid00000003")
+        self.assertEqual(meta["youtube_id"], "vid00000004")
         self.assertIs(meta["published"], True)
         self.assertIn("2024-07-11", meta["upload_date"])
 

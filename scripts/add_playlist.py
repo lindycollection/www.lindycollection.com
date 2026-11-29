@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bulk-import all videos from a YouTube playlist as clips in Lindy Collection."""
+"""Bulk-import videos from one or more YouTube playlists as clips in Lindy Collection."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from clip_utils import (  # noqa: E402
     format_clip_markdown,
     generate_unique_clip_id,
     load_existing_clips,
+    normalize_playlist_url,
     parse_meta_pairs,
     prompt_clip_type,
     prompt_event,
@@ -31,9 +32,9 @@ from clip_utils import (  # noqa: E402
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Bulk-import videos from a YouTube playlist as clips with shared metadata."
+        description="Bulk-import videos from one or more YouTube playlists as clips with shared metadata."
     )
-    parser.add_argument("playlist", nargs="?", default=None, help="YouTube playlist URL or ID")
+    parser.add_argument("playlists", nargs="*", help="One or more YouTube playlist URLs or IDs")
     parser.add_argument("-e", "--event", default=None, help="Tag all imported clips with an Event ID")
     parser.add_argument("--create-event", action="store_true", help="Create _events/<event>.md if missing")
     parser.add_argument("-t", "--clip-type", choices=VALID_CLIP_TYPES, default=None)
@@ -46,12 +47,18 @@ def main(argv: list[str] | None = None) -> int:
 
     interactive = not args.yes
     extra_meta = parse_meta_pairs(args.meta)
-    raw_playlist = args.playlist or input("Please enter a YouTube Playlist ID or URL: ").strip()
+    raw_playlists = list(args.playlists)
+    if not raw_playlists and interactive:
+        entered = input("Please enter YouTube Playlist ID(s) or URL(s) (space-separated): ").strip()
+        raw_playlists = [item for item in entered.replace(",", " ").split() if item]
+    if not raw_playlists:
+        parser.error("At least one YouTube playlist URL or ID is required.")
 
-    playlist_title, videos = fetch_playlist_videos(raw_playlist)
-    existing_ids, existing_youtube_ids = load_existing_clips(args.root_dir)
-    print(f"Playlist: {playlist_title} ({len(videos)} playable video(s))")
-    if not videos:
+    normalized_urls = [normalize_playlist_url(raw) for raw in raw_playlists]
+    playlists_data = [fetch_playlist_videos(url) for url in normalized_urls]
+    for playlist_title, videos in playlists_data:
+        print(f"Playlist: {playlist_title} ({len(videos)} playable video(s))")
+    if not any(videos for _, videos in playlists_data):
         return 0
 
     event_id = args.event or (prompt_event(args.root_dir) if interactive else None)
@@ -67,42 +74,47 @@ def main(argv: list[str] | None = None) -> int:
         else (input("Optional prefix for generated clip_ids (press Enter for none): ").strip() if interactive else "")
     )
 
+    existing_ids, existing_youtube_ids = load_existing_clips(args.root_dir)
     created_ids: list[str] = []
     skipped = 0
-    for idx, video in enumerate(videos, 1):
-        youtube_id = video["youtube_id"]
-        if youtube_id in existing_youtube_ids:
-            skipped += 1
-            print(f"[{idx}/{len(videos)}] Skipping {youtube_id} ({video['title']}): already in _clips/")
-            continue
 
-        details = fetch_clip_metadata(youtube_id)
-        title = details.get("title") or video["title"]
-        clip_id = generate_unique_clip_id(title, existing_ids, prefix=id_prefix)
-        clip_info = build_clip_frontmatter(
-            clip_id=clip_id,
-            title=title,
-            media={"platform": "youtube", "youtube_id": youtube_id},
-            clip_type=clip_type,
-            event=event_id,
-            upload_date=details.get("upload_date"),
-            extra_meta=extra_meta,
-        )
+    for playlist_idx, (playlist_title, videos) in enumerate(playlists_data, 1):
+        if len(playlists_data) > 1:
+            print(f"\n--- Importing Playlist {playlist_idx}/{len(playlists_data)}: {playlist_title} ---")
+        for idx, video in enumerate(videos, 1):
+            youtube_id = video["youtube_id"]
+            if youtube_id in existing_youtube_ids:
+                skipped += 1
+                print(f"[{idx}/{len(videos)}] Skipping {youtube_id} ({video['title']}): already in _clips/")
+                continue
 
-        if args.dry_run:
-            print(f"[{idx}/{len(videos)}] [DRY RUN] _clips/{clip_id}.md\n{format_clip_markdown(clip_info)}")
-        else:
-            write_clip_file(clip_info, root_dir=args.root_dir)
-            print(f"[{idx}/{len(videos)}] Created _clips/{clip_id}.md — {title}")
+            details = fetch_clip_metadata(youtube_id)
+            title = details.get("title") or video["title"]
+            clip_id = generate_unique_clip_id(title, existing_ids, prefix=id_prefix)
+            clip_info = build_clip_frontmatter(
+                clip_id=clip_id,
+                title=title,
+                media={"platform": "youtube", "youtube_id": youtube_id},
+                clip_type=clip_type,
+                event=event_id,
+                upload_date=details.get("upload_date"),
+                extra_meta=extra_meta,
+            )
 
-        existing_ids.add(clip_id.lower())
-        existing_youtube_ids.add(youtube_id)
-        created_ids.append(clip_id)
+            if args.dry_run:
+                print(f"[{idx}/{len(videos)}] [DRY RUN] _clips/{clip_id}.md\n{format_clip_markdown(clip_info)}")
+            else:
+                write_clip_file(clip_info, root_dir=args.root_dir)
+                print(f"[{idx}/{len(videos)}] Created _clips/{clip_id}.md — {title}")
+
+            existing_ids.add(clip_id.lower())
+            existing_youtube_ids.add(youtube_id)
+            created_ids.append(clip_id)
 
     if interactive and not args.dry_run and created_ids:
         associate_clips_with_pages(created_ids, root_dir=args.root_dir)
 
-    print(f"\nDone: {len(created_ids)} clip(s) added, {skipped} existing skipped.")
+    print(f"\nDone: {len(created_ids)} clip(s) added across {len(playlists_data)} playlist(s), {skipped} existing skipped.")
     return 0
 
 
