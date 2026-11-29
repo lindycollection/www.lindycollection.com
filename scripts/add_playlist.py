@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Bulk-import all videos from a YouTube playlist as clips in Lindy Collection."""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import sys
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from clip_utils import (  # noqa: E402
+    REPO_ROOT,
+    VALID_CLIP_TYPES,
+    associate_clips_with_pages,
+    build_clip_frontmatter,
+    create_event_page,
+    fetch_clip_metadata,
+    fetch_playlist_videos,
+    format_clip_markdown,
+    generate_unique_clip_id,
+    load_existing_clips,
+    parse_meta_pairs,
+    prompt_clip_type,
+    prompt_event,
+    write_clip_file,
+)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Bulk-import videos from a YouTube playlist as clips with shared metadata."
+    )
+    parser.add_argument("playlist", nargs="?", default=None, help="YouTube playlist URL or ID")
+    parser.add_argument("-e", "--event", default=None, help="Tag all imported clips with an Event ID")
+    parser.add_argument("--create-event", action="store_true", help="Create _events/<event>.md if missing")
+    parser.add_argument("-t", "--clip-type", choices=VALID_CLIP_TYPES, default=None)
+    parser.add_argument("--id-prefix", default=None, help="Optional prefix for generated clip_id filenames")
+    parser.add_argument("-m", "--meta", action="append", default=[], metavar="KEY=VALUE")
+    parser.add_argument("-n", "--dry-run", action="store_true", help="Preview clips without writing files")
+    parser.add_argument("-y", "--yes", action="store_true", help="Run non-interactively")
+    parser.add_argument("--root-dir", type=Path, default=REPO_ROOT, help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+
+    interactive = not args.yes
+    extra_meta = parse_meta_pairs(args.meta)
+    raw_playlist = args.playlist or input("Please enter a YouTube Playlist ID or URL: ").strip()
+
+    playlist_title, videos = fetch_playlist_videos(raw_playlist)
+    existing_ids, existing_youtube_ids = load_existing_clips(args.root_dir)
+    print(f"Playlist: {playlist_title} ({len(videos)} playable video(s))")
+    if not videos:
+        return 0
+
+    event_id = args.event or (prompt_event(args.root_dir) if interactive else None)
+    if event_id and args.create_event and not args.dry_run:
+        event_path = args.root_dir / "_events" / f"{event_id}.md"
+        if not event_path.exists():
+            print(f"Created event page: {create_event_page(event_id, event_id.replace('_', ' ').title(), args.root_dir)}")
+
+    clip_type = args.clip_type or (prompt_clip_type() if interactive else None)
+    id_prefix = (
+        args.id_prefix
+        if args.id_prefix is not None
+        else (input("Optional prefix for generated clip_ids (press Enter for none): ").strip() if interactive else "")
+    )
+
+    created_ids: list[str] = []
+    skipped = 0
+    for idx, video in enumerate(videos, 1):
+        youtube_id = video["youtube_id"]
+        if youtube_id in existing_youtube_ids:
+            skipped += 1
+            print(f"[{idx}/{len(videos)}] Skipping {youtube_id} ({video['title']}): already in _clips/")
+            continue
+
+        details = fetch_clip_metadata(youtube_id)
+        title = details.get("title") or video["title"]
+        clip_id = generate_unique_clip_id(title, existing_ids, prefix=id_prefix)
+        clip_info = build_clip_frontmatter(
+            clip_id=clip_id,
+            title=title,
+            media={"platform": "youtube", "youtube_id": youtube_id},
+            clip_type=clip_type,
+            event=event_id,
+            upload_date=details.get("upload_date"),
+            extra_meta=extra_meta,
+        )
+
+        if args.dry_run:
+            print(f"[{idx}/{len(videos)}] [DRY RUN] _clips/{clip_id}.md\n{format_clip_markdown(clip_info)}")
+        else:
+            write_clip_file(clip_info, root_dir=args.root_dir)
+            print(f"[{idx}/{len(videos)}] Created _clips/{clip_id}.md — {title}")
+
+        existing_ids.add(clip_id.lower())
+        existing_youtube_ids.add(youtube_id)
+        created_ids.append(clip_id)
+
+    if interactive and not args.dry_run and created_ids:
+        associate_clips_with_pages(created_ids, root_dir=args.root_dir)
+
+    print(f"\nDone: {len(created_ids)} clip(s) added, {skipped} existing skipped.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

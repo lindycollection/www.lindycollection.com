@@ -72,6 +72,32 @@ python3 scripts/build_assets.py
 
 To add a new original image, place the file in `_original_assets/` and run `./rebuild_css_and_images.bash`. The script will generate all required responsive size variants in `assets/img/posts/`. On subsequent runs, unchanged images will be skipped automatically in under a second.
 
+### Adding Clips & Importing Playlists
+
+Helper scripts in `scripts/` (powered by the shared library `scripts/clip_utils.py`) create clip pages in `_clips/` with auto-fetched metadata:
+
+- **Single Clip (`scripts/add_clip.py`)**:
+  ```bash
+  # Interactive mode:
+  python3 scripts/add_clip.py
+
+  # Or non-interactive with flags:
+  python3 scripts/add_clip.py "<VIDEO_URL_OR_ID>" --event <event_id> --clip-type competition --yes
+  ```
+
+- **Bulk Import a YouTube Playlist (`scripts/add_playlist.py`)**:
+  ```bash
+  # Interactive mode (prompts for event tag, clip_type, prefix, and page associations):
+  python3 scripts/add_playlist.py "<PLAYLIST_URL_OR_ID>"
+
+  # Non-interactive bulk import tagging an event (and optionally creating _events/<event_id>.md):
+  python3 scripts/add_playlist.py "<PLAYLIST_URL_OR_ID>" \
+    --event <event_id> \
+    --create-event \
+    --clip-type competition \
+    --yes
+  ```
+
 ## Creating a New Collection
 
 To add a new content collection to the site:
@@ -96,7 +122,7 @@ To add a new content collection to the site:
    ```liquid
    {% when '<collection_name>' %}emoji 
    ```
-6. **Update Scripts**: Add `'<collection_name>': '_<collection_name>'` to `collections_map` in `scripts/add_clip.py`.
+6. **Update Scripts**: Add `'<collection_name>': '_<collection_name>'` to `COLLECTIONS_MAP` in `scripts/clip_utils.py`.
 
 ## Continuous Integration & PR Previews
 

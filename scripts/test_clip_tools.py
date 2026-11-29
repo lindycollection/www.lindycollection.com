@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Unit and integration tests for clip_utils.py, add_clip.py, and add_playlist.py."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+import frontmatter
+
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import add_clip  # noqa: E402
+import add_playlist  # noqa: E402
+import clip_utils as cu  # noqa: E402
+
+
+def _mock_ydl_context(extract_return_value):
+    ydl = mock.MagicMock()
+    ydl.extract_info.side_effect = (
+        extract_return_value if callable(extract_return_value) else lambda *a, **kw: extract_return_value
+    )
+    ctx = mock.MagicMock()
+    ctx.__enter__.return_value = ydl
+    return ctx
+
+
+class TestClipUtils(unittest.TestCase):
+    def test_parse_time_and_media_and_playlist_urls(self):
+        self.assertIsNone(cu.parse_time_to_seconds(""))
+        self.assertEqual(cu.parse_time_to_seconds("90"), 90)
+        self.assertEqual(cu.parse_time_to_seconds("1:30"), 90)
+        self.assertEqual(cu.parse_time_to_seconds("01:02:03"), 3723)
+        with self.assertRaises(ValueError):
+            cu.parse_time_to_seconds("bad")
+
+        self.assertEqual(
+            cu.parse_media_source("https://youtu.be/vnqnuNrgGps"),
+            {"platform": "youtube", "youtube_id": "vnqnuNrgGps"},
+        )
+        self.assertEqual(
+            cu.parse_media_source("https://www.instagram.com/user/reels/C9abc_123/"),
+            {"platform": "instagram", "instagram_id": "C9abc_123", "instagram_type": "reel"},
+        )
+        self.assertEqual(
+            cu.normalize_playlist_url("https://www.youtube.com/watch?v=DzbAb70BinM&list=PL123456&index=2"),
+            "https://www.youtube.com/playlist?list=PL123456",
+        )
+        with self.assertRaises(ValueError):
+            cu.normalize_playlist_url("https://www.youtube.com/watch?v=DzbAb70BinM")
+
+    def test_unique_slug_and_meta_pairs(self):
+        existing = {"ilhc_2024_open_lindy"}
+        self.assertEqual(
+            cu.generate_unique_clip_id("Herräng: Open Lindy!", existing),
+            "herrang_open_lindy",
+        )
+        self.assertEqual(
+            cu.generate_unique_clip_id("Open Lindy", existing, prefix="ilhc_2024"),
+            "ilhc_2024_open_lindy_2",
+        )
+        self.assertEqual(
+            cu.parse_meta_pairs(["published=false", "event=2024"]),
+            {"published": False, "event": "2024"},
+        )
+
+
+class TestAddClipAndPlaylist(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        for folder in ("_clips", "_events", "_routines"):
+            (self.root / folder).mkdir()
+        (self.root / "_events" / "ilhc_2024.md").write_text(
+            "---\nlayout: post\ntitle: ILHC 2024\nclips: []\ncrossref: event\ncrossref_id: ilhc_2024\n---\n",
+            encoding="utf-8",
+        )
+        (self.root / "_routines" / "shim_sham.md").write_text(
+            "---\nlayout: post\ntitle: Shim Sham\nclips:\n  - old_clip\n---\n",
+            encoding="utf-8",
+        )
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    @mock.patch("clip_utils.yt_dlp.YoutubeDL")
+    @mock.patch("builtins.input")
+    def test_add_clip_interactive_and_page_association(self, mock_input, mock_ydl):
+        mock_ydl.return_value = _mock_ydl_context({"title": "Al & Leon Shim Sham", "upload_date": "20230501"})
+        # Inputs: URL, accept suggested clip_id, clip_type=tutorial, event=#1, start=y, 1:05, end=y, 2:10, assoc=y, routines, 1, assoc=n
+        mock_input.side_effect = [
+            "https://www.youtube.com/watch?v=abc123XYZ89",
+            "",
+            "tutorial",
+            "1",
+            "y",
+            "1:05",
+            "y",
+            "2:10",
+            "y",
+            "routines",
+            "1",
+            "n",
+        ]
+        self.assertEqual(add_clip.main(["--root-dir", str(self.root)]), 0)
+
+        clip_meta = frontmatter.load(self.root / "_clips" / "al_leon_shim_sham.md").metadata
+        self.assertEqual(clip_meta["youtube_id"], "abc123XYZ89")
+        self.assertEqual(clip_meta["event"], "ilhc_2024")
+        self.assertEqual(clip_meta["clip_type"], "tutorial")
+        self.assertEqual((clip_meta["start_time"], clip_meta["end_time"]), (65, 130))
+        self.assertEqual(clip_meta["upload_date"], "2023-05-01")
+
+        routine_clips = frontmatter.load(self.root / "_routines" / "shim_sham.md").metadata["clips"]
+        self.assertEqual(routine_clips, ["old_clip", "al_leon_shim_sham"])
+
+    @mock.patch("clip_utils.yt_dlp.YoutubeDL")
+    def test_add_playlist_bulk_import_tags_event_and_skips_existing(self, mock_ydl):
+        (self.root / "_clips" / "existing.md").write_text(
+            "---\nclip_id: existing\nlayout: post\ntitle: Existing\nyoutube_id: vid00000001\n---\n",
+            encoding="utf-8",
+        )
+
+        def fake_extract(url, download=False):
+            if "playlist?list=" in url:
+                return {
+                    "title": "New Event 2025",
+                    "entries": [
+                        {"id": "vid00000001", "title": "Existing"},
+                        {"id": "vid00000002", "title": "[Private video]"},
+                        {"id": "vid00000003", "title": "Open Lindy Finals"},
+                    ],
+                }
+            return {"title": "Open Lindy Finals", "timestamp": 1720706400}
+
+        mock_ydl.side_effect = lambda *_a, **_kw: _mock_ydl_context(fake_extract)
+
+        rc = add_playlist.main(
+            [
+                "https://www.youtube.com/playlist?list=PLevent2025",
+                "--event",
+                "new_event_2025",
+                "--create-event",
+                "--clip-type",
+                "competition",
+                "--id-prefix",
+                "ne2025",
+                "--meta",
+                "published=true",
+                "--yes",
+                "--root-dir",
+                str(self.root),
+            ]
+        )
+        self.assertEqual(rc, 0)
+        self.assertTrue((self.root / "_events" / "new_event_2025.md").is_file())
+
+        created_files = sorted(p.name for p in (self.root / "_clips").glob("*.md"))
+        self.assertEqual(created_files, ["existing.md", "ne2025_open_lindy_finals.md"])
+
+        meta = frontmatter.load(self.root / "_clips" / "ne2025_open_lindy_finals.md").metadata
+        self.assertEqual(meta["event"], "new_event_2025")
+        self.assertEqual(meta["clip_type"], "competition")
+        self.assertEqual(meta["youtube_id"], "vid00000003")
+        self.assertIs(meta["published"], True)
+        self.assertIn("2024-07-11", meta["upload_date"])
+
+
+if __name__ == "__main__":
+    unittest.main()
