@@ -206,6 +206,57 @@ jobs:
       if: steps.base_site.outputs.found == 'true'
       uses: actions/upload-artifact@v4
       with:
-        name: pr-screenshots
+        name: ${{ github.event.pull_request.head.repo.full_name == github.repository && 'pr-screenshots-inrepo' || 'pr-screenshots' }}
         path: _pr_screenshots/
         retention-days: 5
+
+  publish_screenshots:
+    name: Publish PR Screenshot Comment
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    needs: capture_screenshots
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pr-screenshots-branch-sync
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+    - name: Checkout automation scripts
+      uses: actions/checkout@v4
+      with:
+        sparse-checkout: |
+          .github/scripts
+    - name: Download PR screenshots artifact
+      id: download
+      continue-on-error: true
+      uses: actions/download-artifact@v4
+      with:
+        name: pr-screenshots-inrepo
+        path: ${{ runner.temp }}/pr-screenshots
+    - name: Set up Python
+      if: steps.download.outcome == 'success'
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+        cache: 'pip'
+        cache-dependency-path: '.github/scripts/requirements.txt'
+    - name: Install dependencies
+      if: steps.download.outcome == 'success'
+      run: pip install PyGithub Pillow
+    - name: Publish screenshots and update PR comment
+      if: steps.download.outcome == 'success'
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
+        WORKFLOW_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        WORKFLOW_HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+        WORKFLOW_HEAD_OWNER: ${{ github.event.pull_request.head.repo.owner.login }}
+      run: |
+        python3 .github/scripts/publish_pr_screenshots.py publish \
+          --artifact-dir "${RUNNER_TEMP}/pr-screenshots" \
+          --branch pr-screenshots \
+          --retention-days 30

@@ -66,18 +66,23 @@ def validate_artifact_contents(artifact_dir: Path) -> Tuple[Dict[str, Any], Dict
 
 
 def resolve_authoritative_pr(gh_repo, head_sha: str, head_owner: str, head_branch: str, event_data: Dict[str, Any]):
-    """Resolve the open Pull Request via `PyGithub` (handling both in-repo and fork PRs)."""
+    """Resolve the open Pull Request via `PyGithub` (handling direct `pull_request` and `workflow_run` events)."""
     from github import GithubException
 
-    for pr_stub in (event_data.get("workflow_run") or {}).get("pull_requests") or []:
-        num = pr_stub.get("number")
-        if isinstance(num, int):
-            try:
-                pr = gh_repo.get_pull(num)
-                if pr.base.repo.full_name == gh_repo.full_name:
-                    return pr
-            except GithubException:
-                continue
+    direct_pr = event_data.get("pull_request") or {}
+    candidate_nums = [direct_pr["number"]] if isinstance(direct_pr.get("number"), int) else []
+    candidate_nums.extend(
+        pr_stub["number"]
+        for pr_stub in ((event_data.get("workflow_run") or {}).get("pull_requests") or [])
+        if isinstance(pr_stub.get("number"), int)
+    )
+    for num in candidate_nums:
+        try:
+            pr = gh_repo.get_pull(num)
+            if pr.base.repo.full_name == gh_repo.full_name:
+                return pr
+        except GithubException:
+            continue
 
     if head_owner and head_branch:
         pulls = list(gh_repo.get_pulls(state="open", head=f"{head_owner}:{head_branch}"))

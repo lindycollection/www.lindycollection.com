@@ -202,6 +202,32 @@ class TestCaptureScreenshotsLogic(unittest.TestCase):
                     body = resp.read().decode("utf-8")
                 self.assertIn("Shim Sham Clean URL", body)
 
+                # Verify https://www.lindycollection.com/... uses route.fulfill (not cross-protocol route.continue_)
+                registered = {}
+
+                class FakeContext:
+                    def route(self, pattern, handler):
+                        registered["handler"] = handler
+
+                class FakeRequest:
+                    url = "https://www.lindycollection.com/routines/shim_sham/"
+
+                fulfilled = {}
+
+                class FakeRoute:
+                    request = FakeRequest()
+
+                    def fulfill(self, **kwargs):
+                        fulfilled.update(kwargs)
+
+                    def continue_(self, **kwargs):
+                        raise AssertionError("Must not call continue_ for https -> http local rewrite")
+
+                cap.setup_context_routing(FakeContext(), origin)
+                registered["handler"](FakeRoute())
+                self.assertEqual(fulfilled.get("status"), 200)
+                self.assertIn(b"Shim Sham Clean URL", fulfilled.get("body", b""))
+
             out_file = site / "gh_out.txt"
             old_out = os.environ.get("GITHUB_OUTPUT")
             os.environ["GITHUB_OUTPUT"] = str(out_file)
