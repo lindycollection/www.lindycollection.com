@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Set, Tuple
 
 import frontmatter
+import requests
 from bs4 import BeautifulSoup
 
 from pr_screenshots import write_github_output
@@ -94,7 +95,7 @@ def classify_archetype(url: str, soup: BeautifulSoup) -> str:
         return "home"
     if url in CATEGORY_URLS or soup.select_one(".page-content .blog"):
         return "category_home"
-    if url.startswith("/clips/") or soup.select_one(".standalone-clip-player"):
+    if url.startswith("/clips/") or soup.select_one(".standalone-clip-player, .standalone-instagram-player"):
         return "clip"
     if soup.select_one("article.post-content"):
         return "post"
@@ -427,17 +428,26 @@ async () => {
 
 
 def setup_context_routing(context, local_origin: str) -> None:
-    """Route `lindycollection.com` assets to `local_origin` and stub analytics/live YouTube embeds."""
+    """Route `lindycollection.com` assets to `local_origin` and stub analytics/live media embeds."""
 
     def handle_route(route) -> None:
         parsed = urllib.parse.urlsplit(route.request.url)
         host = (parsed.hostname or "").lower()
 
         if host in ("www.lindycollection.com", "lindycollection.com"):
-            route.continue_(url=f"{local_origin}{parsed.path}")
+            # Use requests + route.fulfill because Chromium forbids https -> http protocol changes in route.continue_
+            resp = requests.get(f"{local_origin}{parsed.path}", timeout=10)
+            route.fulfill(
+                status=resp.status_code,
+                content_type=resp.headers.get("Content-Type", "application/octet-stream"),
+                body=resp.content,
+            )
             return
         if any(b in host for b in ("googletagmanager.com", "google-analytics.com", "disqus.com", "disquscdn.com")):
             route.abort()
+            return
+        if host in ("www.instagram.com", "instagram.com") and parsed.path.startswith("/embed.js"):
+            route.fulfill(status=200, content_type="application/javascript", body=b"")
             return
         if host in ("www.youtube.com", "youtube.com", "www.youtube-nocookie.com") and parsed.path.startswith(
             ("/iframe_api", "/embed/")

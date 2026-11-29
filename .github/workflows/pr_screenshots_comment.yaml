@@ -13,11 +13,12 @@ concurrency:
 
 jobs:
   publish_preview:
-    name: Publish Screenshots & Update PR Comment
+    name: Publish Fork PR Screenshots & Update Comment
     if: >-
       github.event_name == 'workflow_run' &&
       github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.conclusion != 'cancelled'
+      github.event.workflow_run.conclusion != 'cancelled' &&
+      github.event.workflow_run.head_repository.full_name != github.repository
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -25,21 +26,20 @@ jobs:
       issues: write
       pull-requests: write
     steps:
+      - name: Checkout trusted automation scripts
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            .github/scripts
       - name: Download PR screenshots artifact
         id: download
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           name: pr-screenshots
-          path: _pr_screenshots
+          path: ${{ runner.temp }}/pr-screenshots
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Checkout trusted automation scripts
-        if: steps.download.outcome == 'success'
-        uses: actions/checkout@v4
-        with:
-          sparse-checkout: |
-            .github/scripts
       - name: Set up Python
         if: steps.download.outcome == 'success'
         uses: actions/setup-python@v5
@@ -60,7 +60,7 @@ jobs:
           WORKFLOW_HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
         run: |
           python3 .github/scripts/publish_pr_screenshots.py publish \
-            --artifact-dir _pr_screenshots \
+            --artifact-dir "${RUNNER_TEMP}/pr-screenshots" \
             --branch pr-screenshots \
             --retention-days 30
 
