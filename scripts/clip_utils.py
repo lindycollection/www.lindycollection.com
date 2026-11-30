@@ -5,7 +5,9 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from html import unescape
+import os
 from pathlib import Path
+import sys
 from urllib.parse import parse_qs, unquote, urlparse
 
 import frontmatter
@@ -40,6 +42,37 @@ VALID_CLIP_TYPES: tuple[str, ...] = (
 )
 
 UNPLAYABLE_TITLES = frozenset({"[private video]", "[deleted video]", "[unavailable video]"})
+UPPERCASE_ACRONYMS = frozenset({"ilhc", "alhc", "ulhs", "wnh", "dcss", "nyc", "uk", "us"})
+
+
+class _YDLLogger:
+    """Collect yt-dlp errors while suppressing noisy runtime deprecation banners."""
+
+    def __init__(self) -> None:
+        self.errors: list[str] = []
+
+    def debug(self, msg: str) -> None:
+        pass
+
+    def warning(self, msg: str) -> None:
+        pass
+
+    def error(self, msg: str) -> None:
+        self.errors.append(msg.strip())
+
+
+def _is_shell_backgrounded() -> bool:
+    """Return True if an interactive shell placed this process in the background (e.g. unquoted '&')."""
+    try:
+        return sys.stdin.isatty() and os.tcgetpgrp(sys.stdin.fileno()) != os.getpgrp()
+    except OSError:
+        return False
+
+
+def create_video_ydl() -> yt_dlp.YoutubeDL:
+    """Create a reusable yt-dlp instance for single-video metadata lookups."""
+    opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True, "logger": _YDLLogger()}
+    return yt_dlp.YoutubeDL(opts)
 
 
 def parse_time_to_seconds(time_str: str | None) -> int | None:
@@ -99,7 +132,7 @@ def _format_upload_date(info: dict) -> str | None:
     return None
 
 
-def fetch_clip_metadata(raw_source: str) -> dict[str, str]:
+def fetch_clip_metadata(raw_source: str, ydl: yt_dlp.YoutubeDL | None = None) -> dict[str, str]:
     """Fetch platform IDs, title, and upload_date for a YouTube or Instagram clip."""
     media = parse_media_source(raw_source)
     url = (
@@ -107,10 +140,12 @@ def fetch_clip_metadata(raw_source: str) -> dict[str, str]:
         if media["platform"] == "instagram"
         else f"https://www.youtube.com/watch?v={media['youtube_id']}"
     )
-    ydl_opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True}
     try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        if ydl is not None:
             info = ydl.extract_info(url, download=False) or {}
+        else:
+            with create_video_ydl() as local_ydl:
+                info = local_ydl.extract_info(url, download=False) or {}
         if info.get("title"):
             media["title"] = str(info["title"]).strip()
         upload_date = _format_upload_date(info)
@@ -139,10 +174,15 @@ def normalize_playlist_url(raw_playlist: str) -> str:
         parsed = urlparse(url_candidate)
         playlist_ids = parse_qs(parsed.query).get("list") or parse_qs(parsed.fragment).get("list")
         if not playlist_ids:
+            bg_note = (
+                " Your shell split on an unquoted '&' and ran the command in the background, cutting off '&list=...'."
+                if _is_shell_backgrounded()
+                else ""
+            )
             raise ValueError(
-                f"No 'list=' parameter found in {raw_playlist!r}. "
-                "If your URL contains '&list=', wrap it in quotes on the command line "
-                "(or use scripts/add_clip.py for single videos)."
+                f"No 'list=' parameter found in {raw_playlist!r}.{bg_note}\n"
+                "  Wrap URLs containing '&' in quotes:  'https://www.youtube.com/watch?v=...&list=...'\n"
+                "  (Or omit the URL on the command line to paste it interactively without quotes.)"
             )
         playlist_id = playlist_ids[0].strip()
     else:
@@ -151,31 +191,63 @@ def normalize_playlist_url(raw_playlist: str) -> str:
     return f"https://www.youtube.com/playlist?list={playlist_id}"
 
 
+def _collect_entries(entries: object) -> list[dict]:
+    """Flatten playlist entries, expanding any nested tab/playlist containers."""
+    collected: list[dict] = []
+    for entry in entries or []:  # type: ignore[union-attr]
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("_type") == "playlist" and entry.get("entries"):
+            collected.extend(_collect_entries(entry["entries"]))
+        else:
+            collected.append(entry)
+    return collected
+
+
 def fetch_playlist_videos(raw_playlist: str) -> tuple[str, list[dict[str, str]]]:
     """Return (playlist_title, playable_videos) for a YouTube playlist URL or ID."""
     url = normalize_playlist_url(raw_playlist)
+    logger = _YDLLogger()
     ydl_opts = {
         "quiet": True,
-        "no_warnings": True,
         "skip_download": True,
         "extract_flat": "in_playlist",
         "ignoreerrors": True,
+        "logger": logger,
     }
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(url, download=False)
     if not info:
-        raise RuntimeError(f"Could not load playlist: {raw_playlist}")
+        detail = f" ({'; '.join(logger.errors)})" if logger.errors else ""
+        raise RuntimeError(
+            f"Could not load playlist {url}{detail}. "
+            f"Ensure yt-dlp is up to date (installed: {yt_dlp.version.__version__}; run 'pip install -U yt-dlp')."
+        )
 
     playlist_title = str(info.get("title") or info.get("id") or raw_playlist).strip()
     videos: list[dict[str, str]] = []
-    for entry in info.get("entries") or []:
-        if not entry or not entry.get("id"):
+    for entry in _collect_entries(info.get("entries")):
+        video_id = str(entry.get("id") or "").strip()
+        if not video_id and entry.get("url"):
+            try:
+                video_id = YoutubeIE.extract_id(str(entry["url"]))
+            except ExtractorError:
+                continue
+        if not video_id:
             continue
         title = str(entry.get("title") or "").strip()
-        if not title or title.lower() in UNPLAYABLE_TITLES:
-            print(f"Skipping unavailable video {entry['id']}: {title or 'unavailable'}")
+        if title.lower() in UNPLAYABLE_TITLES or entry.get("availability") in {"private", "needs_auth"}:
+            print(f"Skipping unavailable video {video_id}: {title or entry.get('availability')}")
             continue
-        videos.append({"youtube_id": str(entry["id"]), "title": title})
+        videos.append({"youtube_id": video_id, "title": title or video_id})
+
+    if not videos:
+        detail = f" yt-dlp reported: {'; '.join(logger.errors)}." if logger.errors else ""
+        raise RuntimeError(
+            f"Playlist '{playlist_title}' ({url}) returned 0 playable videos.{detail}\n"
+            f"  Installed yt-dlp version is {yt_dlp.version.__version__}; "
+            "if the playlist is public and non-empty, upgrade yt-dlp with: pip install -U yt-dlp"
+        )
     return playlist_title, videos
 
 
@@ -266,16 +338,53 @@ def write_clip_file(clip_info: dict[str, object], root_dir: Path = REPO_ROOT) ->
     return clip_path
 
 
-def create_event_page(event_id: str, title: str, root_dir: Path = REPO_ROOT) -> Path:
+def _default_event_title(event_id: str) -> str:
+    words = [w for w in event_id.replace("-", "_").split("_") if w]
+    return " ".join(w.upper() if w.lower() in UPPERCASE_ACRONYMS else w.capitalize() for w in words) or event_id
+
+
+def create_event_page(event_id: str, title: str | None = None, root_dir: Path = REPO_ROOT) -> Path:
     """Create _events/<event_id>.md using the site's 'crossref: event' convention."""
     events_dir = root_dir / "_events"
     events_dir.mkdir(parents=True, exist_ok=True)
     event_path = events_dir / f"{event_id}.md"
+    display_title = (title or "").strip() or _default_event_title(event_id)
     post = frontmatter.Post(
-        title, layout="post", title=title, clips=[], crossref="event", crossref_id=event_id
+        display_title, layout="post", title=display_title, clips=[], crossref="event", crossref_id=event_id
     )
     event_path.write_text(frontmatter.dumps(post, sort_keys=False) + "\n", encoding="utf-8")
     return event_path
+
+
+def _list_known_events(root_dir: Path) -> list[tuple[str, str]]:
+    events_dir = root_dir / "_events"
+    if not events_dir.is_dir():
+        return []
+    return [
+        (str(m.get("crossref_id") or p.stem), str(m.get("title") or p.stem))
+        for p in sorted(events_dir.glob("*.md"))
+        for m in [frontmatter.load(p).metadata]
+    ]
+
+
+def ensure_event_page(
+    event_id: str,
+    root_dir: Path = REPO_ROOT,
+    *,
+    interactive: bool = True,
+    create_event: bool = False,
+) -> None:
+    """Ensure _events/<event_id>.md exists, creating or prompting if missing."""
+    known_ids = {ev_id for ev_id, _ in _list_known_events(root_dir)}
+    if event_id in known_ids or (root_dir / "_events" / f"{event_id}.md").exists():
+        return
+    default_title = _default_event_title(event_id)
+    if create_event:
+        print(f"Created event page: {create_event_page(event_id, default_title, root_dir)}")
+    elif interactive:
+        if input(f"Create missing event page '_events/{event_id}.md' [y/N]? ").strip().lower().startswith("y"):
+            title = input(f"Event display title [{default_title}]: ").strip() or default_title
+            print(f"Created event page: {create_event_page(event_id, title, root_dir)}")
 
 
 def _select_index(prompt: str, names: list[str], allow_empty: bool = False) -> int | None:
@@ -298,14 +407,9 @@ def prompt_clip_type() -> str | None:
     return VALID_CLIP_TYPES[idx] if idx is not None else None
 
 
-def prompt_event(root_dir: Path = REPO_ROOT) -> str | None:
+def prompt_event(root_dir: Path = REPO_ROOT, *, allow_create: bool = True) -> str | None:
     """Interactively select an existing event in _events/ or enter/create a new event_id."""
-    events_dir = root_dir / "_events"
-    events = [
-        (str(m.get("crossref_id") or p.stem), str(m.get("title") or p.stem))
-        for p in (sorted(events_dir.glob("*.md")) if events_dir.is_dir() else [])
-        for m in [frontmatter.load(p).metadata]
-    ]
+    events = _list_known_events(root_dir)
     if events:
         print("Available events:")
         for idx, (ev_id, ev_title) in enumerate(events, 1):
@@ -318,11 +422,8 @@ def prompt_event(root_dir: Path = REPO_ROOT) -> str | None:
         return events[int(choice) - 1][0]
 
     event_id = slugify(choice, separator="_")
-    if event_id and event_id not in {ev_id for ev_id, _ in events}:
-        if input(f"Create missing event page '_events/{event_id}.md' [y/N]? ").strip().lower().startswith("y"):
-            default_title = event_id.replace("_", " ").title()
-            title = input(f"Event display title [{default_title}]: ").strip() or default_title
-            print(f"Created event page: {create_event_page(event_id, title, root_dir)}")
+    if event_id and allow_create:
+        ensure_event_page(event_id, root_dir, interactive=True)
     return event_id or None
 
 
