@@ -1,0 +1,9 @@
+---
+clip_id: ilhc_2022_corinne_larson_advanced_solo_jazz_ilhc
+layout: post
+title: Corinne Larson - Advanced Solo Jazz Finals - ILHC 2022
+youtube_id: fPzWGgWBfIc
+clip_type: competition
+event: ilhc_2022
+upload_date: '2022-08-02T17:00:33+00:00'
+---
