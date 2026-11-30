@@ -196,6 +196,32 @@ class TestAddClipAndPlaylist(unittest.TestCase):
         self.assertIs(meta["published"], True)
         self.assertIn("2024-07-11", meta["upload_date"])
 
+    @mock.patch("clip_utils.yt_dlp.YoutubeDL")
+    def test_empty_playlist_and_truncated_url_errors(self, mock_ydl):
+        # Truncated watch URL without list= returns exit code 1 cleanly (no uncaught traceback)
+        self.assertEqual(
+            add_playlist.main(["https://www.youtube.com/watch?v=P2mVfKKiDgE", "--yes", "--root-dir", str(self.root)]),
+            1,
+        )
+
+        # Playlist returning 0 playable entries raises RuntimeError (exit code 1) instead of silent 0
+        mock_ydl.return_value = _mock_ydl_context({"title": "ILHC 2022 - Invitational Classic", "entries": []})
+        self.assertEqual(
+            add_playlist.main(
+                [
+                    "https://www.youtube.com/playlist?list=PL00oSiWZlEA0BjFxz289xV_nNJ4jYduVw",
+                    "--yes",
+                    "--root-dir",
+                    str(self.root),
+                ]
+            ),
+            1,
+        )
+
+        # Acronym event IDs get uppercase acronym titles (e.g. ilhc_2023 -> ILHC 2023)
+        ev_path = cu.create_event_page("ilhc_2023", root_dir=self.root)
+        self.assertEqual(frontmatter.load(ev_path).metadata["title"], "ILHC 2023")
+
 
 if __name__ == "__main__":
     unittest.main()
