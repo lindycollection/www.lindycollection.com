@@ -16,7 +16,8 @@ from clip_utils import (  # noqa: E402
     VALID_CLIP_TYPES,
     associate_clips_with_pages,
     build_clip_frontmatter,
-    create_event_page,
+    create_video_ydl,
+    ensure_event_page,
     fetch_clip_metadata,
     fetch_playlist_videos,
     format_clip_markdown,
@@ -46,26 +47,32 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     interactive = not args.yes
-    extra_meta = parse_meta_pairs(args.meta)
-    raw_playlists = list(args.playlists)
-    if not raw_playlists and interactive:
-        entered = input("Please enter YouTube Playlist ID(s) or URL(s) (space-separated): ").strip()
-        raw_playlists = [item for item in entered.replace(",", " ").split() if item]
-    if not raw_playlists:
-        parser.error("At least one YouTube playlist URL or ID is required.")
+    try:
+        extra_meta = parse_meta_pairs(args.meta)
+        raw_playlists = list(args.playlists)
+        if not raw_playlists and interactive:
+            entered = input("Please enter YouTube Playlist ID(s) or URL(s) (space-separated): ").strip()
+            raw_playlists = [item for item in entered.replace(",", " ").split() if item]
+        if not raw_playlists:
+            parser.error("At least one YouTube playlist URL or ID is required.")
 
-    normalized_urls = [normalize_playlist_url(raw) for raw in raw_playlists]
-    playlists_data = [fetch_playlist_videos(url) for url in normalized_urls]
+        normalized_urls = [normalize_playlist_url(raw) for raw in raw_playlists]
+        playlists_data = [fetch_playlist_videos(url) for url in normalized_urls]
+    except (ValueError, RuntimeError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
     for playlist_title, videos in playlists_data:
         print(f"Playlist: {playlist_title} ({len(videos)} playable video(s))")
-    if not any(videos for _, videos in playlists_data):
-        return 0
 
-    event_id = args.event or (prompt_event(args.root_dir) if interactive else None)
-    if event_id and args.create_event and not args.dry_run:
-        event_path = args.root_dir / "_events" / f"{event_id}.md"
-        if not event_path.exists():
-            print(f"Created event page: {create_event_page(event_id, event_id.replace('_', ' ').title(), args.root_dir)}")
+    if args.event:
+        event_id = args.event
+        if not args.dry_run:
+            ensure_event_page(event_id, args.root_dir, interactive=interactive, create_event=args.create_event)
+    elif interactive:
+        event_id = prompt_event(args.root_dir, allow_create=not args.dry_run)
+    else:
+        event_id = None
 
     clip_type = args.clip_type or (prompt_clip_type() if interactive else None)
     id_prefix = (
@@ -78,38 +85,39 @@ def main(argv: list[str] | None = None) -> int:
     created_ids: list[str] = []
     skipped = 0
 
-    for playlist_idx, (playlist_title, videos) in enumerate(playlists_data, 1):
-        if len(playlists_data) > 1:
-            print(f"\n--- Importing Playlist {playlist_idx}/{len(playlists_data)}: {playlist_title} ---")
-        for idx, video in enumerate(videos, 1):
-            youtube_id = video["youtube_id"]
-            if youtube_id in existing_youtube_ids:
-                skipped += 1
-                print(f"[{idx}/{len(videos)}] Skipping {youtube_id} ({video['title']}): already in _clips/")
-                continue
+    with create_video_ydl() as video_ydl:
+        for playlist_idx, (playlist_title, videos) in enumerate(playlists_data, 1):
+            if len(playlists_data) > 1:
+                print(f"\n--- Importing Playlist {playlist_idx}/{len(playlists_data)}: {playlist_title} ---")
+            for idx, video in enumerate(videos, 1):
+                youtube_id = video["youtube_id"]
+                if youtube_id in existing_youtube_ids:
+                    skipped += 1
+                    print(f"[{idx}/{len(videos)}] Skipping {youtube_id} ({video['title']}): already in _clips/")
+                    continue
 
-            details = fetch_clip_metadata(youtube_id)
-            title = details.get("title") or video["title"]
-            clip_id = generate_unique_clip_id(title, existing_ids, prefix=id_prefix)
-            clip_info = build_clip_frontmatter(
-                clip_id=clip_id,
-                title=title,
-                media={"platform": "youtube", "youtube_id": youtube_id},
-                clip_type=clip_type,
-                event=event_id,
-                upload_date=details.get("upload_date"),
-                extra_meta=extra_meta,
-            )
+                details = fetch_clip_metadata(youtube_id, ydl=video_ydl)
+                title = details.get("title") or video["title"]
+                clip_id = generate_unique_clip_id(title, existing_ids, prefix=id_prefix)
+                clip_info = build_clip_frontmatter(
+                    clip_id=clip_id,
+                    title=title,
+                    media={"platform": "youtube", "youtube_id": youtube_id},
+                    clip_type=clip_type,
+                    event=event_id,
+                    upload_date=details.get("upload_date"),
+                    extra_meta=extra_meta,
+                )
 
-            if args.dry_run:
-                print(f"[{idx}/{len(videos)}] [DRY RUN] _clips/{clip_id}.md\n{format_clip_markdown(clip_info)}")
-            else:
-                write_clip_file(clip_info, root_dir=args.root_dir)
-                print(f"[{idx}/{len(videos)}] Created _clips/{clip_id}.md — {title}")
+                if args.dry_run:
+                    print(f"[{idx}/{len(videos)}] [DRY RUN] _clips/{clip_id}.md\n{format_clip_markdown(clip_info)}")
+                else:
+                    write_clip_file(clip_info, root_dir=args.root_dir)
+                    print(f"[{idx}/{len(videos)}] Created _clips/{clip_id}.md — {title}")
 
-            existing_ids.add(clip_id.lower())
-            existing_youtube_ids.add(youtube_id)
-            created_ids.append(clip_id)
+                existing_ids.add(clip_id.lower())
+                existing_youtube_ids.add(youtube_id)
+                created_ids.append(clip_id)
 
     if interactive and not args.dry_run and created_ids:
         associate_clips_with_pages(created_ids, root_dir=args.root_dir)

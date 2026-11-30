@@ -51,9 +51,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     interactive = not args.yes
-    extra_meta = parse_meta_pairs(args.meta)
-    raw_source = args.clip_id or input("Please enter a YouTube ID/URL or Instagram Post/Reel URL: ").strip()
-    media = fetch_clip_metadata(raw_source)
+    try:
+        extra_meta = parse_meta_pairs(args.meta)
+        raw_source = args.clip_id or input("Please enter a YouTube ID/URL or Instagram Post/Reel URL: ").strip()
+        media = fetch_clip_metadata(raw_source)
+    except (ValueError, RuntimeError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
 
     fetched_title = media.get("title", "")
     upload_date = media.get("upload_date", "")
