@@ -79,10 +79,20 @@ layout: compress
         <div class="hero__wrap">
           <h1 class="hero__title">{{ page.title }}</h1>
           <p class="hero__meta">
-
           {% if page.clips %}
+            {% assign clip_count = page.clips | size %}
+          {% else %}
+            {% assign clip_count = 0 %}
+          {% endif %}
+          {% if page.crossref and page.crossref_id %}
+            {% assign crossref_clip_count = site.clips | where: page.crossref, page.crossref_id | size %}
+          {% else %}
+            {% assign crossref_clip_count = 0 %}
+          {% endif %}
+
+          {% if page.clips or page.crossref %}
             <span>
-              {{ page.clips | size }} Clips
+              {{ clip_count | plus: crossref_clip_count }} Clips
             </span>
           {% endif %}
         {% if backlinks.size > 0 %}

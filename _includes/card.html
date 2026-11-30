@@ -90,15 +90,19 @@
       <h2>{{ post.title | strip_html | truncate: 50 }}</h2>
       {% assign date_format = site.sleek.date_format | default: "%b %-d, %Y" %}
       <span class="post-card__meta">
-        {% assign clip_count = post.clips | size %}
-        {% if post.crossref %} 
+        {% if post.clips %}
+          {% assign clip_count = post.clips | size %}
+        {% else %}
+          {% assign clip_count = 0 %}
+        {% endif %}
+        {% if post.crossref and post.crossref_id %}
           {% assign crossref_clip_count = site.clips | where: post.crossref, post.crossref_id | size %}
         {% else %}
           {% assign crossref_clip_count = 0 %}
         {% endif %}
 
 
-        {% if post.clips %}
+        {% if post.clips or post.crossref %}
           <span style="margin-right: 8px;">{{ clip_count | plus: crossref_clip_count }} Clips</span>
         {% endif %}
 
