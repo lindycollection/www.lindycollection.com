@@ -1,7 +1,7 @@
 ---
 layout: post
 title: "Clothesline"
-clips: [hellzapoppin_clothesline, ch2018_clothesline]
+clips: []
 redirect_from:
   - /aerials/2020-02-12-clothesline/
 ---

@@ -1,12 +1,10 @@
 ---
 layout: post
 title: "Snatch"
-clips: [
-    hellzapoppin_snatch,
-    swingindenver_snatch,
-    lindy_ladder_snatch,
-    swingindenver_snatch_recap,
-    ]
+clips:
+  - swingindenver_snatch
+  - lindy_ladder_snatch
+  - swingindenver_snatch_recap
 redirect_from:
   - /aerials/2020-02-27-snatch/
 ---

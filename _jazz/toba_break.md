@@ -1,12 +1,9 @@
 ---
 layout: post
 title: "T.O.B.A Break"
-clips: [
-    chester_toba_variations,
-    jazz_abc3_toba_break,
-    jazz_abc_toba_break,
-    laura_glaess_full_break,
-    ]
+clips:
+  - chester_toba_variations
+  - laura_glaess_full_break
 ---
 
 The name comes from the [Theater Owners Booking Association](/historical_clips/toba/). 

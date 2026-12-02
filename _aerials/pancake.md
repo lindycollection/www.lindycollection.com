@@ -1,9 +1,7 @@
 ---
 layout: post
 title: "Pancake"
-clips: [
-    hellzapoppin_pancake,
-    ]
+clips: []
 redirect_from:
   - /aerials/2020-02-12-pancake/
 ---

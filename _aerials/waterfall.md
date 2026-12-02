@@ -1,7 +1,7 @@
 ---
 layout: post
 title: "Waterfall"
-clips: [hellzapoppin_waterfall]
+clips: []
 redirect_from:
   - /aerials/2020-02-27-waterfall/
 ---

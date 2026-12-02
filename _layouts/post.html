@@ -85,7 +85,8 @@ layout: compress
   {% assign effective_clip_times = "" %}
   {% assign effective_clip_segments = "" %}
   {% unless page.collection == 'clips' %}
-    {% include person_clips_resolve.html person_doc=page %}
+    {% include prefetch_tagged_clips.html %}
+    {% include person_clips_resolve.html person_doc=page clips_with_people=pf_clips_people clips_with_segments=pf_clips_segments %}
     {% if page.collection == 'people' %}
       {% include person_categories_resolve.html person_doc=page %}
     {% endif %}

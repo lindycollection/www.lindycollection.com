@@ -1,8 +1,8 @@
 ---
 layout: post
 title: "Knicker Bocker"
-clips: [kbt, kenny_delilah_knicker_bocker,
-    ]
+clips:
+  - kbt
 redirect_from:
   - /aerials/2020-02-12-knicker-bocker/
 ---

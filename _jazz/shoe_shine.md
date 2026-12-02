@@ -1,7 +1,7 @@
 ---
 layout: post
 title: "Shoe Shine"
-clips: [jazz_abc3_shoe_shine]
+clips: []
 featured-img: 'shoe_shine'
 ---
 

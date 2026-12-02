@@ -1,7 +1,7 @@
 ---
 layout: post
 title: "Yank Toss"
-clips: [ch_2017_yank_toss]
+clips: []
 redirect_from:
   - /aerials/2020-02-27-yank-toss/
 ---

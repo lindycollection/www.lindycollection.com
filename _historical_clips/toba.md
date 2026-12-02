@@ -1,12 +1,9 @@
 ---
 layout: post
 title: "Theater Owners Booking Association"
-clips: [
-    jazz_abc3_toba_break,
-    jazz_abc_toba_break,
-    blacks_and_vaudville_pbs_documentary,
-    black_vaudville,
-    ]
+clips:
+  - blacks_and_vaudville_pbs_documentary
+  - black_vaudville
 
 ---
 

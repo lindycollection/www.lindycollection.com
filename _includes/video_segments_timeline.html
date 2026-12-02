@@ -88,87 +88,87 @@
     {% if vst_pad > vst_max_sec %}{% assign vst_max_sec = vst_pad %}{% endif %}
   {% endif %}
 
-  {% assign vst_topic_names = "" %}
-  {% for vst_col in vst_tag_cols %}
-    {% assign vst_cval = vst_seg[vst_col] %}
-    {% if vst_cval != nil and vst_cval != false and vst_cval != true %}
-      {% assign vst_cval_fc = vst_cval | jsonify | slice: 0, 1 %}
-      {% if vst_cval_fc == "[" %}
-        {% assign vst_citems = vst_cval %}
-      {% else %}
-        {% assign vst_citems = vst_cval | append: "" | split: "~~~" %}
-      {% endif %}
-      {% for vst_raw_tid in vst_citems %}
-        {% assign vst_tid = vst_raw_tid | append: "" | strip %}
-        {% if vst_tid != "" %}
-          {% assign vst_tdoc = nil %}
-          {% for cand_td in site[vst_col] %}
-            {% assign cand_tstem = cand_td.path | split: "/" | last | replace: ".md", "" %}
-            {% if cand_tstem == vst_tid or cand_td.slug == vst_tid or cand_td.crossref_id == vst_tid %}
-              {% assign vst_tdoc = cand_td %}
-              {% break %}
+  {% assign vst_title = vst_seg["title"] | append: "" | strip %}
+  {% if vst_title == "" %}
+    {% assign vst_topic_names = "" %}
+    {% for vst_col in vst_tag_cols %}
+      {% assign vst_cval = vst_seg[vst_col] %}
+      {% if vst_cval != nil and vst_cval != false and vst_cval != true %}
+        {% assign vst_cval_fc = vst_cval | jsonify | slice: 0, 1 %}
+        {% if vst_cval_fc == "[" %}
+          {% assign vst_citems = vst_cval %}
+        {% else %}
+          {% assign vst_citems = vst_cval | append: "" | split: "~~~" %}
+        {% endif %}
+        {% for vst_raw_tid in vst_citems %}
+          {% assign vst_tid = vst_raw_tid | append: "" | strip %}
+          {% if vst_tid != "" %}
+            {% assign vst_tdoc = nil %}
+            {% for cand_td in site[vst_col] %}
+              {% assign cand_tstem = cand_td.path | split: "/" | last | replace: ".md", "" %}
+              {% if cand_tstem == vst_tid or cand_td.slug == vst_tid or cand_td.crossref_id == vst_tid %}
+                {% assign vst_tdoc = cand_td %}
+                {% break %}
+              {% endif %}
+            {% endfor %}
+            {% if vst_tdoc %}
+              {% assign vst_tname = vst_tdoc.title | strip %}
+            {% else %}
+              {% assign vst_tw = vst_tid | replace: "_", " " | replace: "-", " " | split: " " %}
+              {% assign vst_tname = "" %}
+              {% for w in vst_tw %}{% assign wc = w | capitalize %}{% if forloop.first %}{% assign vst_tname = wc %}{% else %}{% assign vst_tname = vst_tname | append: " " | append: wc %}{% endif %}{% endfor %}
             {% endif %}
-          {% endfor %}
-          {% if vst_tdoc %}
-            {% assign vst_tname = vst_tdoc.title | strip %}
-          {% else %}
-            {% assign vst_tw = vst_tid | replace: "_", " " | replace: "-", " " | split: " " %}
-            {% assign vst_tname = "" %}
-            {% for w in vst_tw %}{% assign wc = w | capitalize %}{% if forloop.first %}{% assign vst_tname = wc %}{% else %}{% assign vst_tname = vst_tname | append: " " | append: wc %}{% endif %}{% endfor %}
+            {% if vst_topic_names == "" %}
+              {% assign vst_topic_names = vst_tname %}
+            {% else %}
+              {% assign vst_topic_names = vst_topic_names | append: " + " | append: vst_tname %}
+            {% endif %}
           {% endif %}
-          {% if vst_topic_names == "" %}
-            {% assign vst_topic_names = vst_tname %}
+        {% endfor %}
+      {% endif %}
+    {% endfor %}
+
+    {% assign vst_p_names = "" %}
+    {% if vst_seg["people"] %}
+      {% assign vst_pval_fc = vst_seg["people"] | jsonify | slice: 0, 1 %}
+      {% if vst_pval_fc == "[" %}
+        {% assign vst_pitems = vst_seg["people"] %}
+      {% else %}
+        {% assign vst_pitems = vst_seg["people"] | append: "" | split: "~~~" %}
+      {% endif %}
+      {% for vst_pe in vst_pitems %}
+        {% assign vst_pej = vst_pe | jsonify | slice: 0, 1 %}
+        {% if vst_pej == '"' %}
+          {% assign vst_pid = vst_pe | strip %}
+        {% elsif vst_pej == '{' %}
+          {% assign vst_pid = vst_pe["id"] | default: vst_pe["person"] | append: "" | strip %}
+        {% else %}
+          {% assign vst_pid = "" %}
+        {% endif %}
+        {% if vst_pid != "" %}
+          {% assign vst_pdoc = site.people | where: "slug", vst_pid | first %}
+          {% unless vst_pdoc %}
+            {% for cand_p in site.people %}
+              {% assign cand_stem = cand_p.path | split: "/" | last | replace: ".md", "" %}
+              {% if cand_stem == vst_pid %}{% assign vst_pdoc = cand_p %}{% break %}{% endif %}
+            {% endfor %}
+          {% endunless %}
+          {% if vst_pdoc %}
+            {% assign vst_pname = vst_pdoc.title | strip %}
           {% else %}
-            {% assign vst_topic_names = vst_topic_names | append: " + " | append: vst_tname %}
+            {% assign vst_pw = vst_pid | replace: "_", " " | split: " " %}
+            {% assign vst_pname = "" %}
+            {% for w in vst_pw %}{% assign wc = w | capitalize %}{% if forloop.first %}{% assign vst_pname = wc %}{% else %}{% assign vst_pname = vst_pname | append: " " | append: wc %}{% endif %}{% endfor %}
+          {% endif %}
+          {% if vst_p_names == "" %}
+            {% assign vst_p_names = vst_pname %}
+          {% else %}
+            {% assign vst_p_names = vst_p_names | append: " & " | append: vst_pname %}
           {% endif %}
         {% endif %}
       {% endfor %}
     {% endif %}
-  {% endfor %}
 
-  {% assign vst_p_names = "" %}
-  {% if vst_seg["people"] %}
-    {% assign vst_pval_fc = vst_seg["people"] | jsonify | slice: 0, 1 %}
-    {% if vst_pval_fc == "[" %}
-      {% assign vst_pitems = vst_seg["people"] %}
-    {% else %}
-      {% assign vst_pitems = vst_seg["people"] | append: "" | split: "~~~" %}
-    {% endif %}
-    {% for vst_pe in vst_pitems %}
-      {% assign vst_pej = vst_pe | jsonify | slice: 0, 1 %}
-      {% if vst_pej == '"' %}
-        {% assign vst_pid = vst_pe | strip %}
-      {% elsif vst_pej == '{' %}
-        {% assign vst_pid = vst_pe["id"] | default: vst_pe["person"] | append: "" | strip %}
-      {% else %}
-        {% assign vst_pid = "" %}
-      {% endif %}
-      {% if vst_pid != "" %}
-        {% assign vst_pdoc = site.people | where: "slug", vst_pid | first %}
-        {% unless vst_pdoc %}
-          {% for cand_p in site.people %}
-            {% assign cand_stem = cand_p.path | split: "/" | last | replace: ".md", "" %}
-            {% if cand_stem == vst_pid %}{% assign vst_pdoc = cand_p %}{% break %}{% endif %}
-          {% endfor %}
-        {% endunless %}
-        {% if vst_pdoc %}
-          {% assign vst_pname = vst_pdoc.title | strip %}
-        {% else %}
-          {% assign vst_pw = vst_pid | replace: "_", " " | split: " " %}
-          {% assign vst_pname = "" %}
-          {% for w in vst_pw %}{% assign wc = w | capitalize %}{% if forloop.first %}{% assign vst_pname = wc %}{% else %}{% assign vst_pname = vst_pname | append: " " | append: wc %}{% endif %}{% endfor %}
-        {% endif %}
-        {% if vst_p_names == "" %}
-          {% assign vst_p_names = vst_pname %}
-        {% else %}
-          {% assign vst_p_names = vst_p_names | append: " & " | append: vst_pname %}
-        {% endif %}
-      {% endif %}
-    {% endfor %}
-  {% endif %}
-
-  {% assign vst_title = vst_seg["title"] | append: "" | strip %}
-  {% if vst_title == "" %}
     {% if vst_topic_names != "" %}
       {% assign vst_title = vst_topic_names %}
     {% elsif vst_p_names != "" %}
@@ -419,7 +419,7 @@
 
       {% if vst_inner_bounded %}
         {% for vst_outer_seg in vst_segments %}
-          {% if forloop.index0 != vst_oidx %}
+          {% if forloop.index0 != vst_oidx and vst_outer_seg["people"] %}
             {% assign vst_opp = vst_parsed_arr[forloop.index0] | split: "|||" %}
             {% assign vst_o_st = vst_opp[3] | plus: 0 %}
             {% assign vst_o_het = vst_opp[4] | plus: 0 %}
@@ -552,7 +552,7 @@
         </div>
 
         {% if vst_desc != "" %}
-        <p class="video-timeline__seg-desc">{{ vst_desc | escape }}</p>
+        <div class="video-timeline__seg-desc">{{ vst_desc | markdownify }}</div>
         {% endif %}
       </div>
     {% endfor %}
