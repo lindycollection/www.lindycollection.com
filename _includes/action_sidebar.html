@@ -36,7 +36,9 @@
     </a>
     {% endunless %}
     {% assign show_clip_btn = false %}
-    {% if page.clips and page.clips.size > 0 %}
+    {% if effective_page_clips and effective_page_clips.size > 0 %}
+      {% assign show_clip_btn = true %}
+    {% elsif page.clips and page.clips.size > 0 %}
       {% assign show_clip_btn = true %}
     {% elsif page.crossref or page.collection %}
       {% assign show_clip_btn = true %}

@@ -1,4 +1,4 @@
-{% if include.clips %}
+{% if include.clips and include.clips.size > 0 %}
 
 <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 24px; margin-bottom: 8px;">
   <h2 style="margin: 0;">Clips</h2>
@@ -8,7 +8,17 @@
 </div>
 <div class="clip-cards-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 20px; margin-top: 16px; margin-bottom: 32px;">
 {% for clip in include.clips %}
-{% assign clip_infos = site.clips | where: 'clip_id', clip %}
+{% assign cv_has_frag = false %}
+{% assign cv_base_cid = clip %}
+{% assign cv_frag_id = "" %}
+{% if clip contains "#" %}
+  {% assign cv_has_frag = true %}
+  {% assign cv_frag_parts = clip | split: "#" %}
+  {% assign cv_base_cid = cv_frag_parts[0] %}
+  {% assign cv_frag_id = cv_frag_parts[1] %}
+{% endif %}
+
+{% assign clip_infos = site.clips | where: 'clip_id', cv_base_cid %}
 {% if clip_infos.size == 0 %}
 <div class="clip-card-error" style="padding: 16px; border: 1px solid #ffcccc; background: #fff5f5; border-radius: 8px;">
   <p>Failed to find clip with reference: <code>{{clip}}</code></p>
@@ -16,13 +26,95 @@
 {% endif %}
 {% for ci in clip_infos %}
 
-{% assign clip_title = ci.title %}
-{% if clip_title == nil or clip_title == "" or clip_title == "YouTube" or clip_title == "YouTube Video" or clip_title == "Instagram" or clip_title == "Instagram Reel" or clip_title == "Instagram Post" %}
-  {% assign clip_title = ci.clip_id | replace: "_", " " | capitalize %}
+{% assign parent_title = ci.title %}
+{% if parent_title == nil or parent_title == "" or parent_title == "YouTube" or parent_title == "YouTube Video" or parent_title == "Instagram" or parent_title == "Instagram Reel" or parent_title == "Instagram Post" %}
+  {% assign parent_title = ci.clip_id | replace: "_", " " | capitalize %}
 {% endif %}
 
+{% assign clip_title = parent_title %}
+{% assign clip_subtitle = "" %}
+{% assign card_href = ci.url | relative_url %}
 {% assign ci_person_time = "" %}
-{% if include.clip_times and include.clip_times != "" %}
+{% assign seg_desc_override = "" %}
+{% assign seg_matched_obj = nil %}
+
+{% if cv_has_frag and ci.segments %}
+  {% assign card_href = card_href | append: "#" | append: cv_frag_id %}
+  {% for cand_seg in ci.segments %}
+    {% assign cand_def_id = "seg_" | append: forloop.index %}
+    {% assign cand_sid = cand_seg["id"] | default: cand_def_id | append: "" | strip %}
+    {% if cand_sid == cv_frag_id %}
+      {% assign seg_matched_obj = cand_seg %}
+      {% break %}
+    {% endif %}
+  {% endfor %}
+
+  {% if seg_matched_obj %}
+    {% assign s_custom_t = seg_matched_obj["title"] | append: "" | strip %}
+    {% if s_custom_t == "" %}
+      {% assign cv_tcols = "aerials,routines,jazz,historical_clips,events" | split: "," %}
+      {% for cv_col in cv_tcols %}
+        {% assign cv_cval = seg_matched_obj[cv_col] %}
+        {% if cv_cval != nil and cv_cval != false and cv_cval != true %}
+          {% assign cv_cfc = cv_cval | jsonify | slice: 0, 1 %}
+          {% if cv_cfc == "[" %}{% assign cv_citems = cv_cval %}{% else %}{% assign cv_citems = cv_cval | append: "" | split: "~~~" %}{% endif %}
+          {% for cv_tid_raw in cv_citems %}
+            {% assign cv_tid = cv_tid_raw | append: "" | strip %}
+            {% for cand_d in site[cv_col] %}
+              {% assign cand_s = cand_d.path | split: "/" | last | replace: ".md", "" %}
+              {% if cand_s == cv_tid or cand_d.slug == cv_tid or cand_d.crossref_id == cv_tid %}
+                {% if s_custom_t == "" %}{% assign s_custom_t = cand_d.title | strip %}{% else %}{% assign s_custom_t = s_custom_t | append: " + " | append: cand_d.title | strip %}{% endif %}
+                {% break %}
+              {% endif %}
+            {% endfor %}
+          {% endfor %}
+        {% endif %}
+      {% endfor %}
+    {% endif %}
+    {% assign page_t_clean = page.title | append: "" | strip %}
+    {% if s_custom_t != "" and s_custom_t != parent_title and s_custom_t != page_t_clean %}
+      {% assign clip_title = s_custom_t %}
+      {% assign clip_subtitle = parent_title %}
+    {% endif %}
+    {% assign seg_desc_override = seg_matched_obj["description"] | default: seg_matched_obj["note"] | append: "" | strip %}
+
+    {% assign s_rst = seg_matched_obj["start_time"] | default: seg_matched_obj["start"] %}
+    {% assign s_ret = seg_matched_obj["end_time"] | default: seg_matched_obj["end"] %}
+    {% assign s_hst = false %}{% assign s_vst = 0 %}
+    {% if s_rst != nil and s_rst != false and s_rst != true %}
+      {% assign s_sts = s_rst | append: "" | strip %}
+      {% if s_sts != "" %}
+        {% assign s_hst = true %}
+        {% if s_sts contains ":" %}
+          {% assign s_tp = s_sts | split: ":" %}
+          {% if s_tp.size == 3 %}{% assign s_h = s_tp[0] | plus: 0 | times: 3600 %}{% assign s_m = s_tp[1] | plus: 0 | times: 60 %}{% assign s_s = s_tp[2] | plus: 0 %}{% assign s_vst = s_h | plus: s_m | plus: s_s %}{% elsif s_tp.size == 2 %}{% assign s_m = s_tp[0] | plus: 0 | times: 60 %}{% assign s_s = s_tp[1] | plus: 0 %}{% assign s_vst = s_m | plus: s_s %}{% else %}{% assign s_vst = s_sts | plus: 0 %}{% endif %}
+        {% else %}{% assign s_vst = s_sts | remove: "s" | plus: 0 %}{% endif %}
+      {% endif %}
+    {% endif %}
+    {% assign s_het = false %}{% assign s_vet = 0 %}
+    {% if s_ret != nil and s_ret != false and s_ret != true %}
+      {% assign s_ets = s_ret | append: "" | strip %}
+      {% if s_ets != "" %}
+        {% assign s_het = true %}
+        {% if s_ets contains ":" %}
+          {% assign s_tp = s_ets | split: ":" %}
+          {% if s_tp.size == 3 %}{% assign s_h = s_tp[0] | plus: 0 | times: 3600 %}{% assign s_m = s_tp[1] | plus: 0 | times: 60 %}{% assign s_s = s_tp[2] | plus: 0 %}{% assign s_vet = s_h | plus: s_m | plus: s_s %}{% elsif s_tp.size == 2 %}{% assign s_m = s_tp[0] | plus: 0 | times: 60 %}{% assign s_s = s_tp[1] | plus: 0 %}{% assign s_vet = s_m | plus: s_s %}{% else %}{% assign s_vet = s_ets | plus: 0 %}{% endif %}
+        {% else %}{% assign s_vet = s_ets | remove: "s" | plus: 0 %}{% endif %}
+      {% endif %}
+    {% endif %}
+    {% if s_hst or s_het %}
+      {% assign s_sh = s_vst | divided_by: 3600 %}{% assign s_sr = s_vst | modulo: 3600 %}{% assign s_sm = s_sr | divided_by: 60 %}{% assign s_ss = s_sr | modulo: 60 %}
+      {% if s_sh > 0 %}{% assign s_sf = s_sh | append: ":" %}{% if s_sm < 10 %}{% assign s_sf = s_sf | append: "0" %}{% endif %}{% assign s_sf = s_sf | append: s_sm | append: ":" %}{% else %}{% assign s_sf = s_sm | append: ":" %}{% endif %}
+      {% if s_ss < 10 %}{% assign s_sf = s_sf | append: "0" %}{% endif %}{% assign s_sf = s_sf | append: s_ss %}
+      {% if s_het %}
+        {% assign s_eh = s_vet | divided_by: 3600 %}{% assign s_er = s_vet | modulo: 3600 %}{% assign s_em = s_er | divided_by: 60 %}{% assign s_es = s_er | modulo: 60 %}
+        {% if s_eh > 0 %}{% assign s_ef = s_eh | append: ":" %}{% if s_em < 10 %}{% assign s_ef = s_ef | append: "0" %}{% endif %}{% assign s_ef = s_ef | append: s_em | append: ":" %}{% else %}{% assign s_ef = s_em | append: ":" %}{% endif %}
+        {% if s_es < 10 %}{% assign s_ef = s_ef | append: "0" %}{% endif %}{% assign s_ef = s_ef | append: s_es %}
+      {% else %}{% assign s_ef = "End" %}{% endif %}
+      {% assign ci_person_time = s_sf | append: " – " | append: s_ef %}
+    {% endif %}
+  {% endif %}
+{% elsif include.clip_times and include.clip_times != "" %}
   {% assign cv_time_recs = include.clip_times | split: "~~~" %}
   {% for cv_trec in cv_time_recs %}
     {% assign cv_tp = cv_trec | split: "|||" %}
@@ -34,14 +126,14 @@
 {% endif %}
 
 <div class="clip-preview-card" style="border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; background: #fff; box-shadow: 0 2px 4px rgba(0,0,0,0.05); display: flex; flex-direction: column;">
-  <a href="{{ ci.url | relative_url }}" style="display: block; position: relative; width: 100%; aspect-ratio: 16/9; background: #000; overflow: hidden;">
+  <a href="{{ card_href }}" style="display: block; position: relative; width: 100%; aspect-ratio: 16/9; background: #000; overflow: hidden;">
     {% if ci.featured-img %}
-    <img src="{{ site.url }}/assets/img/posts/{{ ci.featured-img }}_thumb.jpg" alt="{{ clip_title }}" width="480" height="360" loading="lazy" decoding="async" style="width: 100%; height: 100%; object-fit: cover; transition: transform 0.2s ease;" />
+    <img src="{{ site.url }}/assets/img/posts/{{ ci.featured-img }}_thumb.jpg" alt="{{ clip_title | escape }}" width="480" height="360" loading="lazy" decoding="async" style="width: 100%; height: 100%; object-fit: cover; transition: transform 0.2s ease;" />
     <div style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 44px; height: 44px; background: rgba(0,0,0,0.7); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 18px; pointer-events: none;">
       ▶
     </div>
     {% elsif ci.youtube_id and ci.youtube_id != "" %}
-    <img src="https://img.youtube.com/vi/{{ ci.youtube_id }}/hqdefault.jpg" alt="{{ clip_title }}" width="480" height="360" loading="lazy" decoding="async" style="width: 100%; height: 100%; object-fit: cover; transition: transform 0.2s ease;" />
+    <img src="https://img.youtube.com/vi/{{ ci.youtube_id }}/hqdefault.jpg" alt="{{ clip_title | escape }}" width="480" height="360" loading="lazy" decoding="async" style="width: 100%; height: 100%; object-fit: cover; transition: transform 0.2s ease;" />
     <div style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 44px; height: 44px; background: rgba(0,0,0,0.7); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 18px; pointer-events: none;">
       ▶
     </div>
@@ -55,9 +147,12 @@
     {% endif %}
   </a>
   <div style="padding: 16px; display: flex; flex-direction: column; flex-grow: 1;">
-    <h3 style="margin: 0 0 8px 0; font-size: 1.1em; line-height: 1.3;">
-      <a href="{{ ci.url | relative_url }}" style="color: #2b6cb0; text-decoration: none;">{{ clip_title }}</a>
+    <h3 style="margin: 0 0 {% if clip_subtitle != '' %}4px{% else %}8px{% endif %} 0; font-size: 1.1em; line-height: 1.3;">
+      <a href="{{ card_href }}" style="color: #2b6cb0; text-decoration: none;">{{ clip_title }}</a>
     </h3>
+    {% if clip_subtitle != "" %}
+    <div style="font-size: 0.82em; color: #64748b; margin-bottom: 8px; line-height: 1.3;">{{ clip_subtitle | escape }}</div>
+    {% endif %}
     {% if ci.clip_type or ci_person_time != "" %}
     <div style="margin-bottom: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
       {% if ci.clip_type %}
@@ -68,12 +163,18 @@
       {% endif %}
     </div>
     {% endif %}
-    {% assign raw_excerpt = ci.content | strip_html | strip %}
-    {% assign lower_excerpt = raw_excerpt | downcase %}
-    {% unless lower_excerpt contains "direct link to youtube" or lower_excerpt contains "direct link to instagram" or lower_excerpt == "youtube" or lower_excerpt == "instagram" or raw_excerpt == "" %}
-    <p style="font-size: 0.9em; color: #4a5568; margin: 0 0 16px 0; line-height: 1.4; flex-grow: 1;">{{ raw_excerpt | truncatewords: 20 }}</p>
-    {% endunless %}
-    <a href="{{ ci.url | relative_url }}" style="display: inline-block; text-align: center; padding: 8px 16px; background: #3182ce; color: #fff; text-decoration: none; border-radius: 4px; font-size: 0.9em; font-weight: bold; margin-top: auto;">Watch Clip →</a>
+    {% if cv_has_frag %}
+      {% if seg_desc_override != "" %}
+      <p style="font-size: 0.9em; color: #4a5568; margin: 0 0 16px 0; line-height: 1.4; flex-grow: 1;">{{ seg_desc_override | truncatewords: 24 }}</p>
+      {% endif %}
+    {% else %}
+      {% assign raw_excerpt = ci.content | strip_html | strip %}
+      {% assign lower_excerpt = raw_excerpt | downcase %}
+      {% unless lower_excerpt contains "direct link to youtube" or lower_excerpt contains "direct link to instagram" or lower_excerpt == "youtube" or lower_excerpt == "instagram" or raw_excerpt == "" %}
+      <p style="font-size: 0.9em; color: #4a5568; margin: 0 0 16px 0; line-height: 1.4; flex-grow: 1;">{{ raw_excerpt | truncatewords: 20 }}</p>
+      {% endunless %}
+    {% endif %}
+    <a href="{{ card_href }}" style="display: inline-block; text-align: center; padding: 8px 16px; background: #3182ce; color: #fff; text-decoration: none; border-radius: 4px; font-size: 0.9em; font-weight: bold; margin-top: auto;">Watch Clip →</a>
   </div>
 </div>
 {% endfor %}

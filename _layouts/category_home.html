@@ -42,6 +42,7 @@ layout: compress
           <section class="blog">
             <div class="container">
               {% assign clips_with_people = site.clips | where_exp: "c", "c.people" %}
+              {% assign clips_with_segments = site.clips | where_exp: "c", "c.segments" %}
               {% assign collection_posts = site[page.collection] %}
               {% if page.filter_historical_figure %}
                 {% assign collection_posts = collection_posts | where: "historical_figure", true %}
@@ -123,12 +124,12 @@ layout: compress
                     {% if idx_s != "" %}
                       {% assign p_idx = idx_s | plus: 0 %}
                       {% assign post = collection_posts[p_idx] %}
-                      {% include card.html clips_with_people=clips_with_people %}
+                      {% include card.html clips_with_people=clips_with_people clips_with_segments=clips_with_segments %}
                     {% endif %}
                   {% endfor %}
                 {% else %}
                   {% for post in collection_posts %}
-                    {% include card.html clips_with_people=clips_with_people %}
+                    {% include card.html clips_with_people=clips_with_people clips_with_segments=clips_with_segments %}
                   {% endfor %}
                 {% endif %}
 

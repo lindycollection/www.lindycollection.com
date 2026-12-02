@@ -1,6 +1,7 @@
 {% assign spotlight_specs = "jazz|Solo Jazz Move of the Day|jazz,historical_figures|Historical Figure of the Week|figures,routines|Routine of the Month|routines" | split: "," %}
 {% assign showcase_categories = "jazz|Solo Jazz|/solo_jazz/|jazz,routines|Routines|/routines/|routines,historical_clips|Historical Clips|/historical_clips/|historical-clips,historical_figures|Historical Figures|/historical_figures/|historical-figures,people|People|/people/|people,aerials|Aerials|/aerials/|aerials,events|Events|/events/|events" | split: "," %}
 {% assign clips_with_people = site.clips | where_exp: "c", "c.people" %}
+{% assign clips_with_segments = site.clips | where_exp: "c", "c.segments" %}
 {% assign non_hist_people = site.people | where_exp: "d", "d.historical_figure != true" %}
 {% assign build_epoch = site.time | date: "%s" | plus: 0 %}
 {% assign build_year = site.time | date: "%Y" | plus: 0 %}
@@ -51,12 +52,8 @@
               {% unless doc.layout == "redirect" %}
                 {% assign d_title = doc.title | strip_html | strip %}
                 {% assign d_url = doc.url | relative_url %}
-                {% if doc.collection == "people" %}
-                  {% include person_clips_resolve.html person_doc=doc clips_with_people=clips_with_people %}
-                  {% assign d_eff_clips = resolved_person_clips %}
-                {% else %}
-                  {% assign d_eff_clips = doc.clips %}
-                {% endif %}
+                {% include person_clips_resolve.html person_doc=doc clips_with_people=clips_with_people clips_with_segments=clips_with_segments %}
+                {% assign d_eff_clips = resolved_person_clips %}
                 {% if d_eff_clips %}
                   {% assign d_clips_direct = d_eff_clips | size %}
                 {% else %}
@@ -74,7 +71,8 @@
                   {% assign d_thumb = "/assets/img/posts/" | append: doc.featured-img | append: "_thumb.jpg" | relative_url %}
                 {% elsif d_eff_clips and d_eff_clips.size > 0 %}
                   {% for cid in d_eff_clips %}
-                    {% assign c_obj = site.clips | where: "clip_id", cid | first %}
+                    {% assign base_cid = cid | split: "#" | first %}
+                    {% assign c_obj = site.clips | where: "clip_id", base_cid | first %}
                     {% if c_obj %}
                       {% if c_obj.featured-img and c_obj.featured-img != "" %}
                         {% assign d_thumb = "/assets/img/posts/" | append: c_obj.featured-img | append: "_thumb.jpg" | relative_url %}
@@ -291,14 +289,8 @@
     {% for doc in cat_docs %}
       {% unless doc.layout == "redirect" %}
         {% assign topic_count = topic_count | plus: 1 %}
-        {% if doc.collection == "people" %}
-          {% include person_clips_resolve.html person_doc=doc clips_with_people=clips_with_people %}
-          {% assign doc_clips_direct = resolved_person_clips | size %}
-        {% elsif doc.clips %}
-          {% assign doc_clips_direct = doc.clips | size %}
-        {% else %}
-          {% assign doc_clips_direct = 0 %}
-        {% endif %}
+        {% include person_clips_resolve.html person_doc=doc clips_with_people=clips_with_people clips_with_segments=clips_with_segments %}
+        {% assign doc_clips_direct = resolved_person_clips | size %}
         {% if doc.crossref and doc.crossref_id %}
           {% assign doc_clips_crossref = site.clips | where: doc.crossref, doc.crossref_id | size %}
         {% else %}

@@ -1,9 +1,11 @@
-{% if post.collection == 'people' %}
-  {% include person_clips_resolve.html person_doc=post clips_with_people=include.clips_with_people %}
-  {% include person_categories_resolve.html person_doc=post %}
+{% unless post.collection == 'posts' or post.collection == 'clips' %}
+  {% include person_clips_resolve.html person_doc=post clips_with_people=include.clips_with_people clips_with_segments=include.clips_with_segments %}
   {% assign card_clips = resolved_person_clips %}
 {% else %}
   {% assign card_clips = post.clips %}
+{% endunless %}
+{% if post.collection == 'people' %}
+  {% include person_categories_resolve.html person_doc=post %}
 {% endif %}
 <a class="post-card"{% if post.collection == 'people' %} data-person-categories="{{ resolved_person_categories | join: ' ' }}"{% endif %} href="{{ post.url | relative_url }}" itemprop="blogPosts" itemscope="" itemtype="https://schema.org/BlogPosting">
   {% if post.featured-img %}
@@ -26,7 +28,8 @@
     {% assign thumb_ig_clip = nil %}
     {% if card_clips and card_clips.size > 0 %}
       {% for clip_name in card_clips %}
-        {% assign cand_clip = site.clips | where: 'clip_id', clip_name | first %}
+        {% assign base_clip_name = clip_name | split: "#" | first %}
+        {% assign cand_clip = site.clips | where: 'clip_id', base_clip_name | first %}
         {% if cand_clip %}
           {% if thumb_featured_img == nil and thumb_clip_id == nil and cand_clip.featured-img %}
             {% assign thumb_featured_img = cand_clip.featured-img %}

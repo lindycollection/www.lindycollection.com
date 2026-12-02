@@ -121,6 +121,33 @@ people:
         end_time: 225
 ```
 
+### Multi-Highlight Videos (`segments:`) & Hash Deep-Links
+
+When a single source video contains multiple dancer spotlights, moves, or aerials (such as a competition final or jam circle), define a single video entry in `_clips/<video_id>.md` with a `segments:` list tagging any combination of category keys (`people`, `aerials`, `routines`, `jazz`, `historical_clips`, `events` — also usable at the top level of single-topic clips):
+
+```yaml
+segments:
+  - id: irina_rafal
+    start_time: "2:20"
+    end_time: "2:40"
+    people:
+      - irina_amzashvili
+      - rafal_pustelny
+
+  - id: pancake
+    start_time: 156
+    end_time: 160
+    aerials:
+      - pancake
+    description: "Done in combination following the Frankie."
+```
+
+Each segment automatically:
+- Derives its display title from the linked topic/people pages unless overridden with `title:`.
+- Appears on the interactive **"In this video"** multi-lane timeline on `/clips/<video_id>/`.
+- Supports `#<segment_id>` deep-links (e.g. `/clips/ch_2024_olf/#irina_rafal`), bounding the embedded YouTube player and slow-motion replay controls (`1x`, `1/2x`, `1/4x`) to that segment's timestamps with one-click reset to the full video.
+- Bidirectionally populates clip preview cards (with `⏱` time badges and descriptions) onto every tagged `people`, `aerials`, `routines`, `jazz`, `historical_clips`, and `events` page without duplicating clip IDs across files.
+
 - **Bulk Import YouTube Playlist(s) (`scripts/add_playlist.py`)**:
   *(Note: quote URLs containing `&list=` in your shell so `&` is not interpreted as a background operator.)*
   ```bash
