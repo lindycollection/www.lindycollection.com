@@ -41,15 +41,127 @@ layout: compress
 
           <section class="blog">
             <div class="container">
-              <div class="post-list" itemscope="" itemtype="https://schema.org/Blog">
-    
-                {% assign collection_posts = site[page.collection] %}
-                {% for post in collection_posts %}
-                  {% include card.html %}
+              {% assign clips_with_people = site.clips | where_exp: "c", "c.people" %}
+              {% assign collection_posts = site[page.collection] %}
+              {% if page.filter_historical_figure %}
+                {% assign collection_posts = collection_posts | where: "historical_figure", true %}
+              {% endif %}
+              {% if page.filter_category and page.collection == 'people' %}
+                {% assign fcat_target = page.filter_category | downcase | strip %}
+                {% capture filtered_indices %}{% endcapture %}
+                {% for cand_p in collection_posts %}
+                  {% include person_categories_resolve.html person_doc=cand_p %}
+                  {% if resolved_person_categories contains fcat_target %}
+                    {% if filtered_indices == "" %}{% assign filtered_indices = forloop.index0 | append: "" %}{% else %}{% assign filtered_indices = filtered_indices | append: "," | append: forloop.index0 %}{% endif %}
+                  {% endif %}
                 {% endfor %}
-    
+              {% endif %}
+
+              {% assign cat_filter_slugs_str = "" %}
+              {% assign cat_filter_labels_str = "" %}
+              {% assign cat_filter_seen = "|" %}
+              {% if page.collection == 'people' %}
+                {% for p_item in collection_posts %}
+                  {% include person_categories_resolve.html person_doc=p_item %}
+                  {% for pc_slug in resolved_person_categories %}
+                    {% assign pc_tok = "|" | append: pc_slug | append: "|" %}
+                    {% unless cat_filter_seen contains pc_tok %}
+                      {% assign cat_filter_seen = cat_filter_seen | append: pc_slug | append: "|" %}
+                      {% assign pc_lbl = resolved_person_category_labels[forloop.index0] %}
+                      {% if cat_filter_slugs_str == "" %}
+                        {% assign cat_filter_slugs_str = pc_slug %}
+                        {% assign cat_filter_labels_str = pc_lbl %}
+                      {% else %}
+                        {% assign cat_filter_slugs_str = cat_filter_slugs_str | append: "," | append: pc_slug %}
+                        {% assign cat_filter_labels_str = cat_filter_labels_str | append: "|||" | append: pc_lbl %}
+                      {% endif %}
+                    {% endunless %}
+                  {% endfor %}
+                {% endfor %}
+              {% endif %}
+              {% assign cat_filter_slugs = cat_filter_slugs_str | split: "," %}
+              {% assign cat_filter_labels = cat_filter_labels_str | split: "|||" %}
+
+              {% if cat_filter_slugs.size > 1 %}
+              <style>
+                .people-subcat-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 20px 0; }
+                .people-subcat-bar__label { font-size: 0.85em; font-weight: 600; color: #475569; margin-right: 4px; }
+                .people-subcat-btn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; font-family: inherit; font-size: 0.85em; font-weight: 600; cursor: pointer; transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease; }
+                .people-subcat-btn:hover, .people-subcat-btn:focus { background: #eff6ff; border-color: #93c5fd; color: #1e3a8a; outline: none; }
+                .people-subcat-btn.is-active { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+                .people-subcat-btn__count { display: inline-block; padding: 0 6px; border-radius: 999px; background: rgba(15, 23, 42, 0.08); font-size: 0.85em; }
+                .people-subcat-btn.is-active .people-subcat-btn__count { background: rgba(255, 255, 255, 0.22); color: #fff; }
+                .post-card[hidden] { display: none !important; }
+              </style>
+              <div class="people-subcat-bar" role="group" aria-label="Filter by category">
+                <span class="people-subcat-bar__label">Filter:</span>
+                <button type="button" class="people-subcat-btn is-active" data-subcat-filter="all" aria-pressed="true">
+                  <span>All</span>
+                  <span class="people-subcat-btn__count">{{ collection_posts.size }}</span>
+                </button>
+                {% for f_slug in cat_filter_slugs %}
+                  {% assign f_lbl = cat_filter_labels[forloop.index0] %}
+                  {% assign f_cnt = 0 %}
+                  {% for p_item in collection_posts %}
+                    {% include person_categories_resolve.html person_doc=p_item %}
+                    {% if resolved_person_categories contains f_slug %}
+                      {% assign f_cnt = f_cnt | plus: 1 %}
+                    {% endif %}
+                  {% endfor %}
+                  <button type="button" class="people-subcat-btn" data-subcat-filter="{{ f_slug | escape }}" aria-pressed="false">
+                    <span>{{ f_lbl | escape }}</span>
+                    <span class="people-subcat-btn__count">{{ f_cnt }}</span>
+                  </button>
+                {% endfor %}
+              </div>
+              {% endif %}
+
+              <div class="post-list" itemscope="" itemtype="https://schema.org/Blog">
+                {% if page.filter_category and page.collection == 'people' %}
+                  {% assign idx_arr = filtered_indices | split: "," %}
+                  {% for idx_s in idx_arr %}
+                    {% if idx_s != "" %}
+                      {% assign p_idx = idx_s | plus: 0 %}
+                      {% assign post = collection_posts[p_idx] %}
+                      {% include card.html clips_with_people=clips_with_people %}
+                    {% endif %}
+                  {% endfor %}
+                {% else %}
+                  {% for post in collection_posts %}
+                    {% include card.html clips_with_people=clips_with_people %}
+                  {% endfor %}
+                {% endif %}
+
                 <!-- {% include pagination.html %} -->
               </div>
+
+              {% if cat_filter_slugs.size > 1 %}
+              <script>
+              (function() {
+                var btns = document.querySelectorAll(".people-subcat-btn[data-subcat-filter]");
+                var cards = document.querySelectorAll(".post-list .post-card[data-person-categories]");
+                if (!btns.length || !cards.length) return;
+                for (var i = 0; i < btns.length; i++) {
+                  btns[i].addEventListener("click", function() {
+                    var target = this.getAttribute("data-subcat-filter");
+                    for (var b = 0; b < btns.length; b++) {
+                      var active = btns[b] === this;
+                      btns[b].classList.toggle("is-active", active);
+                      btns[b].setAttribute("aria-pressed", active ? "true" : "false");
+                    }
+                    for (var c = 0; c < cards.length; c++) {
+                      if (target === "all") {
+                        cards[c].hidden = false;
+                      } else {
+                        var cats = (" " + (cards[c].getAttribute("data-person-categories") || "") + " ");
+                        cards[c].hidden = cats.indexOf(" " + target + " ") === -1;
+                      }
+                    }
+                  });
+                }
+              })();
+              </script>
+              {% endif %}
             </div>
           </section>
 

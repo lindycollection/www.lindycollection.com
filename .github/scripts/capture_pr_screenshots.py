@@ -46,6 +46,7 @@ CATEGORY_URLS = {
     "/routines/",
     "/historical_clips/",
     "/historical_figures/",
+    "/people/",
     "/solo_jazz/",
     "/aerials/",
     "/events/",
@@ -164,7 +165,11 @@ def map_source_file_to_candidate_urls(rel_source: str, repo_root: Path) -> List[
     elif len(parts) == 2 and parts[0] == "_posts":
         m = re.match(r"^\d{4}-\d{2}-\d{2}-(.+)$", stem)
         candidates.append(f"/{m.group(1) if m else stem}/")
-    elif len(parts) == 2 and parts[0].startswith("_"):
+    elif len(parts) >= 2 and parts[0].startswith("_"):
+        subpath = "/".join([*parts[1:-1], stem])
+        if len(parts) >= 3:
+            candidates.append(f"/{subpath}/")
+        candidates.append(f"/{parts[0][1:]}/{subpath}/")
         candidates.append(f"/{parts[0][1:]}/{stem}/")
 
     return list(dict.fromkeys(candidates))

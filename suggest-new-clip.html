@@ -6,23 +6,29 @@ permalink: /suggest-new-clip/
 
 {% include submission_styles.html %}
 
+{% assign snc_non_hist_people = site.people | where_exp: "d", "d.historical_figure != true" %}
 {% capture catalog_json %}{
   "collections": [
     {"id": "routines", "label": "👯 Routines"},
     {"id": "jazz", "label": "🎷 Solo Jazz"},
     {"id": "aerials", "label": "🤸 Aerials"},
-    {"id": "historical_figures", "label": "👤 Historical Figures"},
+    {"id": "historical_figures", "label": "👤 Historical Figures"},{% if snc_non_hist_people.size > 0 %}
+    {"id": "people", "label": "👥 People"},{% endif %}
     {"id": "historical_clips", "label": "📽️ Historical Clips"},
     {"id": "events", "label": "📅 Events"}
   ],
   "pages": [
     {% assign first_page = true %}
-    {% assign assoc_cols = "routines,jazz,aerials,historical_figures,historical_clips,events" | split: "," %}
+    {% assign assoc_cols = "routines,jazz,aerials,people,historical_clips,events" | split: "," %}
     {% for col_name in assoc_cols %}
       {% for doc in site[col_name] %}
         {% assign doc_stem = doc.path | split: "/" | last | replace: ".md", "" %}
+        {% assign doc_cat = col_name %}
+        {% if col_name == "people" and doc.historical_figure == true %}
+          {% assign doc_cat = "historical_figures" %}
+        {% endif %}
         {% unless first_page %},{% endunless %}{% assign first_page = false %}
-        {"c": {{ col_name | jsonify }}, "s": {{ doc_stem | jsonify }}, "t": {{ doc.title | default: doc_stem | jsonify }}, "u": {{ doc.url | relative_url | jsonify }}{% if doc.crossref_id %}, "eid": {{ doc.crossref_id | jsonify }}{% endif %}}
+        {"c": {{ doc_cat | jsonify }}, "s": {{ doc_stem | jsonify }}, "t": {{ doc.title | default: doc_stem | jsonify }}, "u": {{ doc.url | relative_url | jsonify }}{% if doc.crossref_id %}, "eid": {{ doc.crossref_id | jsonify }}{% endif %}}
       {% endfor %}
     {% endfor %}
   ],

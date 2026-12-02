@@ -58,7 +58,7 @@
       <h4 class="sidebar-box__heading">Also referenced in:</h4>
       <div class="sidebar-box__chips">
       {% for bl in include.backlinks %}
-        <a class="sidebar-box__chip" href="{{ bl.url | relative_url }}">{% include collection_emoji.html collection=bl.collection %}{{ bl.title | escape }}</a>
+        <a class="sidebar-box__chip" href="{{ bl.url | relative_url }}">{% include collection_emoji.html collection=bl.collection doc=bl %}{{ bl.title | escape }}</a>
       {% endfor %}
       </div>
     </div>

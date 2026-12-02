@@ -84,7 +84,11 @@
         const stemLower = String(p.s).toLowerCase();
         if (!pageByNormPath.has(stemLower)) pageByNormPath.set(stemLower, p);
         if (p.c === 'jazz') pageByNormPath.set('solo_jazz/' + stemLower, p);
-        if (p.c === 'historical_figures') pageByNormPath.set('figures/' + stemLower, p);
+        if (p.c === 'historical_figures' || p.c === 'people') {
+          pageByNormPath.set('figures/' + stemLower, p);
+          pageByNormPath.set('historical_figures/' + stemLower, p);
+          pageByNormPath.set('people/' + stemLower, p);
+        }
       }
     });
 

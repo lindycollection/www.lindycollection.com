@@ -81,6 +81,32 @@ class TestClipUtils(unittest.TestCase):
             {"published": False, "event": "2024"},
         )
 
+    def test_parse_person_specs(self):
+        self.assertEqual(cu.parse_person_spec("frankie_manning"), "frankie_manning")
+        self.assertEqual(
+            cu.parse_person_spec("chester_whitmore:0:42-3:35"),
+            {"id": "chester_whitmore", "start_time": 42, "end_time": 215},
+        )
+        self.assertEqual(
+            cu.parse_person_spec("chazz_young@-48"),
+            {"id": "chazz_young", "end_time": 48},
+        )
+        self.assertEqual(
+            cu.parse_person_spec("chester_whitmore=42-"),
+            {"id": "chester_whitmore", "start_time": 42},
+        )
+        self.assertEqual(
+            cu.parse_person_spec("norma_miller:10-40,180-225"),
+            {
+                "id": "norma_miller",
+                "segments": [{"start_time": 10, "end_time": 40}, {"start_time": 180, "end_time": 225}],
+            },
+        )
+        with self.assertRaises(ValueError):
+            cu.parse_person_spec("bad_range:100-50")
+        with self.assertRaises(ValueError):
+            cu.parse_person_spec("missing_dash:42")
+
 
 class TestAddClipAndPlaylist(unittest.TestCase):
     def setUp(self):
@@ -221,6 +247,54 @@ class TestAddClipAndPlaylist(unittest.TestCase):
         # Acronym event IDs get uppercase acronym titles (e.g. ilhc_2023 -> ILHC 2023)
         ev_path = cu.create_event_page("ilhc_2023", root_dir=self.root)
         self.assertEqual(frontmatter.load(ev_path).metadata["title"], "ILHC 2023")
+
+    @mock.patch("clip_utils.yt_dlp.YoutubeDL")
+    def test_add_clip_with_people_and_create_people(self, mock_ydl):
+        mock_ydl.return_value = _mock_ydl_context({"title": "After Seben Recreation", "upload_date": "20131230"})
+        rc = add_clip.main(
+            [
+                "https://www.youtube.com/watch?v=XxZ_GFF2ElE",
+                "--person",
+                "chazz_young:0-48",
+                "--person",
+                "chester_whitmore:0:42-3:35",
+                "--person",
+                "frankie_manning",
+                "--create-people",
+                "--yes",
+                "--root-dir",
+                str(self.root),
+            ]
+        )
+        self.assertEqual(rc, 0)
+        clip_meta = frontmatter.load(self.root / "_clips" / "after_seben_recreation.md").metadata
+        self.assertEqual(
+            clip_meta["people"],
+            [
+                {"id": "chazz_young", "start_time": 0, "end_time": 48},
+                {"id": "chester_whitmore", "start_time": 42, "end_time": 215},
+                "frankie_manning",
+            ],
+        )
+        person_doc = frontmatter.load(self.root / "_people" / "chester_whitmore.md")
+        self.assertEqual(person_doc.metadata["title"], "Chester Whitmore")
+        self.assertNotIn("historical_figure", person_doc.metadata)
+
+        hist_path = cu.create_person_page(
+            "willa_mae_ricker",
+            historical_figure=True,
+            categories=["dancer", "instructor"],
+            root_dir=self.root,
+        )
+        self.assertEqual(hist_path, self.root / "_people" / "historical_figures" / "willa_mae_ricker.md")
+        hist_meta = frontmatter.load(hist_path).metadata
+        self.assertNotIn("historical_figure", hist_meta)
+        self.assertNotIn("permalink", hist_meta)
+        self.assertEqual(hist_meta["categories"], ["dancer", "instructor"])
+
+        # ensure_person_page detects existing person inside _people/historical_figures/ without duplicating
+        cu.ensure_person_page("willa_mae_ricker", self.root, create_person=True)
+        self.assertFalse((self.root / "_people" / "willa_mae_ricker.md").exists())
 
 
 if __name__ == "__main__":

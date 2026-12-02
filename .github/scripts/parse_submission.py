@@ -216,13 +216,14 @@ def find_target_page_file(target_page: str, repo_dir: str = ".") -> str | None:
 
     collections = [
         "_routines", "_aerials", "_jazz", "_historical_clips",
-        "_historical_figures", "_events", "_clips", "_posts"
+        "_people", "_historical_figures", "_events", "_clips", "_posts"
     ]
     alias_map = {
         "solo_jazz": "_jazz",
         "jazz": "_jazz",
-        "historical_figures": "_historical_figures",
-        "figures": "_historical_figures",
+        "people": "_people",
+        "historical_figures": "_people",
+        "figures": "_people",
         "historical_clips": "_historical_clips",
         "clips": "_clips",
         "routines": "_routines",
@@ -235,9 +236,22 @@ def find_target_page_file(target_page: str, repo_dir: str = ".") -> str | None:
     if len(parts) >= 2:
         col_dir = alias_map.get(parts[0], f"_{parts[0]}")
         item_path = "/".join(parts[1:])
-        candidate = os.path.join(repo_dir, col_dir, f"{item_path}.md")
-        if os.path.isfile(candidate):
-            return os.path.relpath(candidate, repo_dir)
+        candidate_paths = [
+            os.path.join(repo_dir, "_people", *parts) + ".md",
+            os.path.join(repo_dir, col_dir, f"{item_path}.md"),
+            os.path.join(repo_dir, f"_{parts[0]}", f"{item_path}.md"),
+        ]
+        if col_dir == "_people":
+            candidate_paths.append(os.path.join(repo_dir, "_people", "historical_figures", f"{item_path}.md"))
+        for candidate in dict.fromkeys(candidate_paths):
+            if os.path.isfile(candidate):
+                return os.path.relpath(candidate, repo_dir)
+        # Recursive stem fallback inside target collection directory
+        col_root = os.path.join(repo_dir, col_dir)
+        if os.path.isdir(col_root) and "/" not in item_path:
+            for root, _dirs, files in os.walk(col_root):
+                if f"{item_path}.md" in files:
+                    return os.path.relpath(os.path.join(root, f"{item_path}.md"), repo_dir)
 
     # 3. Check single stem (parts == 1)
     elif len(parts) == 1:
@@ -246,11 +260,16 @@ def find_target_page_file(target_page: str, repo_dir: str = ".") -> str | None:
         candidate = os.path.join(repo_dir, f"{stem}.md")
         if os.path.isfile(candidate):
             return os.path.relpath(candidate, repo_dir)
-        # Check inside collections
+        # Check inside collections (including nested subdirectories like _people/historical_figures/)
         for col in collections:
-            candidate = os.path.join(repo_dir, col, f"{stem}.md")
-            if os.path.isfile(candidate):
-                return os.path.relpath(candidate, repo_dir)
+            col_root = os.path.join(repo_dir, col)
+            direct = os.path.join(col_root, f"{stem}.md")
+            if os.path.isfile(direct):
+                return os.path.relpath(direct, repo_dir)
+            if os.path.isdir(col_root):
+                for root, _dirs, files in sorted(os.walk(col_root)):
+                    if f"{stem}.md" in files:
+                        return os.path.relpath(os.path.join(root, f"{stem}.md"), repo_dir)
         # Check inside posts
         matches = glob.glob(os.path.join(repo_dir, "_posts", f"*-{stem}.md"))
         if matches:
@@ -341,7 +360,9 @@ def associate_clip_with_file(file_path: str, clip_id: str) -> bool:
     else:
         dash_match = re.search(r'(clips:\s*\n(?:\s*-\s*[^\n]+\n)+)', fm_raw)
         if dash_match:
-            new_fm = fm_raw[:dash_match.end(1)] + f"  - {clip_id}\n" + fm_raw[dash_match.end(1):]
+            indents = re.findall(r'^([ \t]*)-\s*', dash_match.group(1), re.MULTILINE)
+            indent = indents[-1] if indents else "  "
+            new_fm = fm_raw[:dash_match.end(1)] + f"{indent}- {clip_id}\n" + fm_raw[dash_match.end(1):]
         else:
             new_fm = fm_raw.rstrip() + f"\nclips:\n  - {clip_id}\n"
 
@@ -574,7 +595,7 @@ def main():
                     f"👋 Thank you for your contribution to Lindy Collection!\n\n"
                     f"⚠️ **Automated Pull Request Aborted: Target Page Not Found**\n\n"
                     f"Could not locate an existing site page matching `Target-Page: {target_page_raw}` to associate with clip `{existing_clip}`.\n\n"
-                    f"Please verify the target page URL (e.g. `/routines/big_apple/`, `/historical_figures/frankie_manning/`) "
+                    f"Please verify the target page URL (e.g. `/routines/big_apple/`, `/historical_figures/frankie_manning/`, `/people/...`) "
                     f"and re-submit your suggestion using the [New Clip Form](https://www.lindycollection.com/suggest-new-clip/)."
                 )
                 post_issue_comment(github_repo, issue_number, github_token, abort_comment)

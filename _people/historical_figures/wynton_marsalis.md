@@ -1,6 +1,8 @@
 ---
 layout: post
 title: "Wynton Marsalis"
+categories:
+  - musician
 clips: [
     wynton_at_harvard,
     ]

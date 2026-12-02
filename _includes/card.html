@@ -1,4 +1,11 @@
-<a class="post-card" href="{{ post.url | relative_url }}" itemprop="blogPosts" itemscope="" itemtype="https://schema.org/BlogPosting">
+{% if post.collection == 'people' %}
+  {% include person_clips_resolve.html person_doc=post clips_with_people=include.clips_with_people %}
+  {% include person_categories_resolve.html person_doc=post %}
+  {% assign card_clips = resolved_person_clips %}
+{% else %}
+  {% assign card_clips = post.clips %}
+{% endif %}
+<a class="post-card"{% if post.collection == 'people' %} data-person-categories="{{ resolved_person_categories | join: ' ' }}"{% endif %} href="{{ post.url | relative_url }}" itemprop="blogPosts" itemscope="" itemtype="https://schema.org/BlogPosting">
   {% if post.featured-img %}
   <figure class="post-card__thumb">
     <img
@@ -17,8 +24,8 @@
     {% assign thumb_featured_img = nil %}
     {% assign thumb_clip_id = nil %}
     {% assign thumb_ig_clip = nil %}
-    {% if post.clips and post.clips.size > 0 %}
-      {% for clip_name in post.clips %}
+    {% if card_clips and card_clips.size > 0 %}
+      {% for clip_name in card_clips %}
         {% assign cand_clip = site.clips | where: 'clip_id', clip_name | first %}
         {% if cand_clip %}
           {% if thumb_featured_img == nil and thumb_clip_id == nil and cand_clip.featured-img %}
@@ -90,8 +97,17 @@
       <h2>{{ post.title | strip_html | truncate: 50 }}</h2>
       {% assign date_format = site.sleek.date_format | default: "%b %-d, %Y" %}
       <span class="post-card__meta">
-        {% if post.clips %}
-          {% assign clip_count = post.clips | size %}
+        {% if post.collection == 'people' %}
+          {% if resolved_is_historical_figure and page.filter_historical_figure != true %}
+            <span style="display: inline-block; margin-right: 6px; margin-bottom: 4px; padding: 1px 7px; background: #d1fae5; color: #065f46; border-radius: 999px; font-size: 0.78em; font-weight: 700;">Historical Figure</span>
+          {% endif %}
+          {% for pcat_lbl in resolved_person_category_labels %}
+            {% assign pcat_slug = resolved_person_categories[forloop.index0] %}
+            <span style="display: inline-block; margin-right: 6px; margin-bottom: 4px; padding: 1px 7px; background: {% if pcat_slug == 'musician' %}#fef3c7{% else %}#e0f2fe{% endif %}; color: {% if pcat_slug == 'musician' %}#92400e{% else %}#075985{% endif %}; border-radius: 999px; font-size: 0.78em; font-weight: 600;">{{ pcat_lbl | escape }}</span>
+          {% endfor %}
+        {% endif %}
+        {% if card_clips %}
+          {% assign clip_count = card_clips | size %}
         {% else %}
           {% assign clip_count = 0 %}
         {% endif %}
@@ -102,16 +118,26 @@
         {% endif %}
 
 
-        {% if post.clips or post.crossref %}
+        {% if card_clips.size > 0 or post.clips or post.crossref %}
           <span style="margin-right: 8px;">{{ clip_count | plus: crossref_clip_count }} Clips</span>
         {% endif %}
 
-        {% if post.id %}
-          {% assign check_str = post.id %}
+        {% if post.collection == 'people' %}
+          {% assign c_bl_stem = post.path | split: "/" | last | replace: ".md", "" %}
+          {% assign c_bl_slug = post.slug | default: c_bl_stem %}
+          {% assign c_hist_ref = "/historical_figures/" | append: c_bl_slug %}
+          {% assign c_peop_ref = "/people/" | append: c_bl_slug %}
+          {% assign c_bl_a = site.documents | where_exp: "doc", "doc.url != post.url" | where_exp: "doc", "doc.collection != 'clips'" | where_exp: "doc", "doc.content contains c_hist_ref" %}
+          {% assign c_bl_b = site.documents | where_exp: "doc", "doc.url != post.url" | where_exp: "doc", "doc.collection != 'clips'" | where_exp: "doc", "doc.content contains c_peop_ref" %}
+          {% assign backlinks = c_bl_a | concat: c_bl_b | uniq %}
         {% else %}
-          {% assign check_str = post.url %}
+          {% if post.id %}
+            {% assign check_str = post.id %}
+          {% else %}
+            {% assign check_str = post.url %}
+          {% endif %}
+          {% assign backlinks = site.documents | where_exp: "doc", "doc.url != post.url" | where_exp: "doc", "doc.collection != 'clips'" | where_exp: "doc", "doc.content contains check_str" %}
         {% endif %}
-        {% assign backlinks = site.documents | where_exp: "doc", "doc.url != post.url" | where_exp: "doc", "doc.collection != 'clips'" | where_exp: "doc", "doc.content contains check_str" %}
         {% if backlinks.size > 0 %}
           <span>{{ backlinks.size }} Cross References</span>
         {% endif %}

@@ -24,12 +24,33 @@ layout: compress
   {% else %}
     {% assign check_str = page.url %}
   {% endif %}
+  {% assign bl1 = nil %}
   {% if page.collection == 'clips' and page.clip_id %}
     {% assign bl1 = site.documents | where_exp: "doc", "doc.url != page.url" | where_exp: "doc", "doc.clips contains page.clip_id" %}
+    {% assign bl1_non_people = bl1 | where_exp: "doc", "doc.collection != 'people'" %}
     {% assign bl2 = site.documents | where_exp: "doc", "doc.url != page.url" | where_exp: "doc", "doc.content contains page.clip_id" %}
-    {% assign backlinks = bl1 | concat: bl2 | uniq %}
+    {% assign backlinks = bl1_non_people | concat: bl2 | uniq %}
+  {% elsif page.collection == 'people' %}
+    {% assign p_bl_stem = page.path | split: "/" | last | replace: ".md", "" %}
+    {% assign p_bl_slug = page.slug | default: p_bl_stem %}
+    {% assign p_hist_ref = "/historical_figures/" | append: p_bl_slug %}
+    {% assign p_peop_ref = "/people/" | append: p_bl_slug %}
+    {% assign bl_a = site.documents | where_exp: "doc", "doc.url != page.url" | where_exp: "doc", "doc.collection != 'clips'" | where_exp: "doc", "doc.content contains p_hist_ref" %}
+    {% assign bl_b = site.documents | where_exp: "doc", "doc.url != page.url" | where_exp: "doc", "doc.collection != 'clips'" | where_exp: "doc", "doc.content contains p_peop_ref" %}
+    {% assign backlinks = bl_a | concat: bl_b | uniq %}
   {% else %}
     {% assign backlinks = site.documents | where_exp: "doc", "doc.url != page.url" | where_exp: "doc", "doc.collection != 'clips'" | where_exp: "doc", "doc.content contains check_str" %}
+  {% endif %}
+
+  {% assign effective_page_clips = page.clips %}
+  {% assign effective_clip_times = "" %}
+  {% if page.collection == 'people' %}
+    {% include person_clips_resolve.html person_doc=page %}
+    {% include person_categories_resolve.html person_doc=page %}
+    {% if resolved_person_clips.size > 0 %}
+      {% assign effective_page_clips = resolved_person_clips %}
+    {% endif %}
+    {% assign effective_clip_times = resolved_person_clip_times %}
   {% endif %}
 
   {% assign all_video_clips = nil %}
@@ -43,8 +64,8 @@ layout: compress
   <div class="hero" fetchpriority="high" data-bg="{{site.url}}/assets/img/posts/{{page.featured-img}}.jpg">
   {% else %}
     {% assign hero_bg_url = nil %}
-    {% if page.clips and page.clips.size > 0 %}
-      {% for clip_name in page.clips %}
+    {% if effective_page_clips and effective_page_clips.size > 0 %}
+      {% for clip_name in effective_page_clips %}
         {% assign cand_clip = site.clips | where: 'clip_id', clip_name | first %}
         {% if cand_clip %}
           {% if cand_clip.featured-img %}
@@ -79,8 +100,16 @@ layout: compress
         <div class="hero__wrap">
           <h1 class="hero__title">{{ page.title }}</h1>
           <p class="hero__meta">
-          {% if page.clips %}
-            {% assign clip_count = page.clips | size %}
+          {% if page.collection == 'people' %}
+            {% if resolved_is_historical_figure %}
+              <span><a href="{{ '/historical_figures/' | relative_url }}" style="color: inherit; border-bottom: 1px dotted rgba(255,255,255,0.7);">Historical Figure</a></span>
+            {% endif %}
+            {% for pcat_lbl in resolved_person_category_labels %}
+              <span>{{ pcat_lbl | escape }}</span>
+            {% endfor %}
+          {% endif %}
+          {% if effective_page_clips %}
+            {% assign clip_count = effective_page_clips | size %}
           {% else %}
             {% assign clip_count = 0 %}
           {% endif %}
@@ -90,7 +119,7 @@ layout: compress
             {% assign crossref_clip_count = 0 %}
           {% endif %}
 
-          {% if page.clips or page.crossref %}
+          {% if effective_page_clips or page.crossref %}
             <span>
               {{ clip_count | plus: crossref_clip_count }} Clips
             </span>
@@ -180,11 +209,15 @@ layout: compress
 
           {{ content }}
 
+          {% if page.collection == 'clips' %}
+            {% include people_timeline.html clip=page backlink_docs=bl1 %}
+          {% endif %}
+
           {% if all_video_clips and all_video_clips.size > 1 %}
             {% include video_timeline.html clips=all_video_clips current_url=page.url %}
           {% endif %}
 
-          {% include clip_view.html clips=page.clips %}
+          {% include clip_view.html clips=effective_page_clips clip_times=effective_clip_times %}
           {% if page.crossref %}
           {% include crossref.html type=page.crossref crossref_id=page.crossref_id %}
           {% endif %}

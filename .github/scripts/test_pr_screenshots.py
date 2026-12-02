@@ -83,6 +83,15 @@ class TestCaptureScreenshotsLogic(unittest.TestCase):
                 cap.map_source_file_to_candidate_urls("_posts/2026-03-01-welcome-post.md", repo),
                 ["/welcome-post/"],
             )
+            (repo / "_people" / "historical_figures").mkdir(parents=True)
+            (repo / "_people" / "historical_figures" / "cab_calloway.md").write_text(
+                "---\nlayout: post\ntitle: Cab Calloway\ncategories:\n  - musician\n---\nBody\n",
+                encoding="utf-8",
+            )
+            self.assertIn(
+                "/historical_figures/cab_calloway/",
+                cap.map_source_file_to_candidate_urls("_people/historical_figures/cab_calloway.md", repo),
+            )
 
     def test_html_normalization_ignores_script_catalog_and_demotes_prev_next(self):
         with tempfile.TemporaryDirectory() as tmp:

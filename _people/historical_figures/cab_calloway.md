@@ -1,6 +1,8 @@
 ---
 layout: post
 title: "Cab Calloway"
+categories:
+  - musician
 clips:
   - jumpin_jive
   - cab_calloway_stormy_weather_colorized

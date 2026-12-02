@@ -458,6 +458,10 @@
   @include showcase-theme(#059669, #d1fae5, #065f46, #ecfdf5, #6ee7b7);
 }
 
+.showcase-section--people {
+  @include showcase-theme(#0284c7, #e0f2fe, #075985, #f0f9ff, #7dd3fc);
+}
+
 .showcase-section--events {
   @include showcase-theme(#7c3aed, #ede9fe, #5b21b6, #f5f3ff, #c4b5fd);
 }
