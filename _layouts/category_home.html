@@ -41,8 +41,9 @@ layout: compress
 
           <section class="blog">
             <div class="container">
-              {% assign clips_with_people = site.clips | where_exp: "c", "c.people" %}
-              {% assign clips_with_segments = site.clips | where_exp: "c", "c.segments" %}
+              {% include prefetch_tagged_clips.html %}
+              {% assign clips_with_people = pf_clips_people %}
+              {% assign clips_with_segments = pf_clips_segments %}
               {% assign collection_posts = site[page.collection] %}
               {% if page.filter_historical_figure %}
                 {% assign collection_posts = collection_posts | where: "historical_figure", true %}

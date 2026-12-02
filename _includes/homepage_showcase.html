@@ -1,7 +1,8 @@
 {% assign spotlight_specs = "jazz|Solo Jazz Move of the Day|jazz,historical_figures|Historical Figure of the Week|figures,routines|Routine of the Month|routines" | split: "," %}
 {% assign showcase_categories = "jazz|Solo Jazz|/solo_jazz/|jazz,routines|Routines|/routines/|routines,historical_clips|Historical Clips|/historical_clips/|historical-clips,historical_figures|Historical Figures|/historical_figures/|historical-figures,people|People|/people/|people,aerials|Aerials|/aerials/|aerials,events|Events|/events/|events" | split: "," %}
-{% assign clips_with_people = site.clips | where_exp: "c", "c.people" %}
-{% assign clips_with_segments = site.clips | where_exp: "c", "c.segments" %}
+{% include prefetch_tagged_clips.html %}
+{% assign clips_with_people = pf_clips_people %}
+{% assign clips_with_segments = pf_clips_segments %}
 {% assign non_hist_people = site.people | where_exp: "d", "d.historical_figure != true" %}
 {% assign build_epoch = site.time | date: "%s" | plus: 0 %}
 {% assign build_year = site.time | date: "%Y" | plus: 0 %}

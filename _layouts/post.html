@@ -26,7 +26,7 @@ layout: compress
   {% endif %}
   {% assign bl1 = nil %}
   {% if page.collection == 'clips' and page.clip_id %}
-    {% assign bl1 = site.documents | where_exp: "doc", "doc.url != page.url" | where_exp: "doc", "doc.clips contains page.clip_id" %}
+    {% assign bl1 = site.documents | where_exp: "doc", "doc.clips" | where_exp: "doc", "doc.url != page.url" | where_exp: "doc", "doc.clips contains page.clip_id" %}
     {% assign bl1_non_people = bl1 | where_exp: "doc", "doc.collection != 'people'" %}
     {% assign bl2 = site.documents | where_exp: "doc", "doc.url != page.url" | where_exp: "doc", "doc.content contains page.clip_id" %}
     {% assign backlinks = bl1_non_people | concat: bl2 | uniq %}
@@ -83,6 +83,7 @@ layout: compress
 
   {% assign effective_page_clips = page.clips %}
   {% assign effective_clip_times = "" %}
+  {% assign effective_clip_segments = "" %}
   {% unless page.collection == 'clips' %}
     {% include person_clips_resolve.html person_doc=page %}
     {% if page.collection == 'people' %}
@@ -92,6 +93,7 @@ layout: compress
       {% assign effective_page_clips = resolved_person_clips %}
     {% endif %}
     {% assign effective_clip_times = resolved_person_clip_times %}
+    {% assign effective_clip_segments = resolved_clip_segments %}
   {% endunless %}
 
   {% assign all_video_clips = nil %}
@@ -260,7 +262,7 @@ layout: compress
             {% include video_timeline.html clips=all_video_clips current_url=page.url %}
           {% endif %}
 
-          {% include clip_view.html clips=effective_page_clips clip_times=effective_clip_times %}
+          {% include clip_view.html clips=effective_page_clips clip_times=effective_clip_times clip_segments=effective_clip_segments %}
           {% if page.crossref %}
           {% include crossref.html type=page.crossref crossref_id=page.crossref_id %}
           {% endif %}

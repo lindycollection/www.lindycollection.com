@@ -387,7 +387,20 @@
 
       {% assign vst_desc = vst_seg["description"] | default: vst_seg["note"] | append: "" | strip %}
 
-      {% capture vst_chips_html %}{% endcapture %}
+      {% assign vst_inner_bounded = false %}
+      {% if vst_pp[2] == "1" or vst_het == 1 %}
+        {% assign vst_inner_bounded = true %}
+      {% endif %}
+      {% if vst_het == 1 %}
+        {% assign vst_inner_et_cmp = vst_vet %}
+      {% elsif vst_clip_has_et %}
+        {% assign vst_inner_et_cmp = vst_clip_et %}
+      {% else %}
+        {% assign vst_inner_et_cmp = 9999999 %}
+      {% endif %}
+
+      {% assign vst_eff_pids = "|" %}
+      {% assign vst_pids_order = "" %}
       {% if vst_seg["people"] %}
         {% assign vst_pval_fc = vst_seg["people"] | jsonify | slice: 0, 1 %}
         {% if vst_pval_fc == "[" %}{% assign vst_pitems = vst_seg["people"] %}{% else %}{% assign vst_pitems = vst_seg["people"] | append: "" | split: "~~~" %}{% endif %}
@@ -395,20 +408,65 @@
           {% assign vst_pej = vst_pe | jsonify | slice: 0, 1 %}
           {% if vst_pej == '"' %}{% assign vst_pid = vst_pe | strip %}{% elsif vst_pej == '{' %}{% assign vst_pid = vst_pe["id"] | default: vst_pe["person"] | append: "" | strip %}{% else %}{% assign vst_pid = "" %}{% endif %}
           {% if vst_pid != "" %}
-            {% assign vst_pdoc = site.people | where: "slug", vst_pid | first %}
-            {% unless vst_pdoc %}
-              {% for cand_p in site.people %}
-                {% assign cand_stem = cand_p.path | split: "/" | last | replace: ".md", "" %}
-                {% if cand_stem == vst_pid %}{% assign vst_pdoc = cand_p %}{% break %}{% endif %}
-              {% endfor %}
+            {% assign vst_ptok = "|" | append: vst_pid | append: "|" %}
+            {% unless vst_eff_pids contains vst_ptok %}
+              {% assign vst_eff_pids = vst_eff_pids | append: vst_pid | append: "|" %}
+              {% if vst_pids_order == "" %}{% assign vst_pids_order = vst_pid %}{% else %}{% assign vst_pids_order = vst_pids_order | append: "," | append: vst_pid %}{% endif %}
             {% endunless %}
-            {% capture vst_one_chip %}{% if vst_pdoc %}<a class="video-timeline__ref-chip" href="{{ vst_pdoc.url | relative_url }}"><span aria-hidden="true">{% if vst_pdoc.historical_figure == true %}👤{% else %}🧑{% endif %}</span><span>{{ vst_pdoc.title | strip | escape }}</span></a>{% else %}{% assign vst_pw = vst_pid | replace: "_", " " | split: " " %}{% assign vst_pname = "" %}{% for w in vst_pw %}{% assign wc = w | capitalize %}{% if forloop.first %}{% assign vst_pname = wc %}{% else %}{% assign vst_pname = vst_pname | append: " " | append: wc %}{% endif %}{% endfor %}<span class="video-timeline__ref-chip"><span aria-hidden="true">🧑</span><span>{{ vst_pname | escape }}</span></span>{% endif %}{% endcapture %}
-            {% assign vst_chips_html = vst_chips_html | append: vst_one_chip %}
           {% endif %}
         {% endfor %}
       {% endif %}
 
+      {% if vst_inner_bounded %}
+        {% for vst_outer_seg in vst_segments %}
+          {% if forloop.index0 != vst_oidx %}
+            {% assign vst_opp = vst_parsed_arr[forloop.index0] | split: "|||" %}
+            {% assign vst_o_st = vst_opp[3] | plus: 0 %}
+            {% assign vst_o_het = vst_opp[4] | plus: 0 %}
+            {% assign vst_o_vet = vst_opp[5] | plus: 0 %}
+            {% if vst_o_het == 1 %}{% assign vst_o_et = vst_o_vet %}{% elsif vst_clip_has_et %}{% assign vst_o_et = vst_clip_et %}{% else %}{% assign vst_o_et = 9999999 %}{% endif %}
+            {% if vst_o_st <= vst_st_num and vst_inner_et_cmp <= vst_o_et %}
+              {% if vst_o_st < vst_st_num or vst_inner_et_cmp < vst_o_et %}
+                {% if vst_outer_seg["people"] %}
+                  {% assign vst_op_fc = vst_outer_seg["people"] | jsonify | slice: 0, 1 %}
+                  {% if vst_op_fc == "[" %}{% assign vst_opitems = vst_outer_seg["people"] %}{% else %}{% assign vst_opitems = vst_outer_seg["people"] | append: "" | split: "~~~" %}{% endif %}
+                  {% for vst_ope in vst_opitems %}
+                    {% assign vst_opej = vst_ope | jsonify | slice: 0, 1 %}
+                    {% if vst_opej == '"' %}{% assign vst_opid = vst_ope | strip %}{% elsif vst_opej == '{' %}{% assign vst_opid = vst_ope["id"] | default: vst_ope["person"] | append: "" | strip %}{% else %}{% assign vst_opid = "" %}{% endif %}
+                    {% if vst_opid != "" %}
+                      {% assign vst_optok = "|" | append: vst_opid | append: "|" %}
+                      {% unless vst_eff_pids contains vst_optok %}
+                        {% assign vst_eff_pids = vst_eff_pids | append: vst_opid | append: "|" %}
+                        {% if vst_pids_order == "" %}{% assign vst_pids_order = vst_opid %}{% else %}{% assign vst_pids_order = vst_pids_order | append: "," | append: vst_opid %}{% endif %}
+                      {% endunless %}
+                    {% endif %}
+                  {% endfor %}
+                {% endif %}
+              {% endif %}
+            {% endif %}
+          {% endif %}
+        {% endfor %}
+      {% endif %}
+
+      {% capture vst_chips_html %}{% endcapture %}
+      {% assign vst_pids_list = vst_pids_order | split: "," %}
+      {% for vst_pid in vst_pids_list %}
+        {% if vst_pid != "" %}
+          {% assign vst_pdoc = site.people | where: "slug", vst_pid | first %}
+          {% unless vst_pdoc %}
+            {% for cand_p in site.people %}
+              {% assign cand_stem = cand_p.path | split: "/" | last | replace: ".md", "" %}
+              {% if cand_stem == vst_pid %}{% assign vst_pdoc = cand_p %}{% break %}{% endif %}
+            {% endfor %}
+          {% endunless %}
+          {% capture vst_one_chip %}{% if vst_pdoc %}<a class="video-timeline__ref-chip" href="{{ vst_pdoc.url | relative_url }}"><span aria-hidden="true">{% if vst_pdoc.historical_figure == true %}👤{% else %}🧑{% endif %}</span><span>{{ vst_pdoc.title | strip | escape }}</span></a>{% else %}{% assign vst_pw = vst_pid | replace: "_", " " | split: " " %}{% assign vst_pname = "" %}{% for w in vst_pw %}{% assign wc = w | capitalize %}{% if forloop.first %}{% assign vst_pname = wc %}{% else %}{% assign vst_pname = vst_pname | append: " " | append: wc %}{% endif %}{% endfor %}<span class="video-timeline__ref-chip"><span aria-hidden="true">🧑</span><span>{{ vst_pname | escape }}</span></span>{% endif %}{% endcapture %}
+          {% assign vst_chips_html = vst_chips_html | append: vst_one_chip %}
+        {% endif %}
+      {% endfor %}
+
       {% for vst_col in vst_tag_cols %}
+        {% assign vst_seen_tids = "|" %}
+        {% assign vst_tids_order = "" %}
         {% assign vst_cval = vst_seg[vst_col] %}
         {% if vst_cval != nil and vst_cval != false and vst_cval != true %}
           {% assign vst_cval_fc = vst_cval | jsonify | slice: 0, 1 %}
@@ -416,21 +474,60 @@
           {% for vst_raw_tid in vst_citems %}
             {% assign vst_tid = vst_raw_tid | append: "" | strip %}
             {% if vst_tid != "" %}
-              {% assign vst_rdoc = nil %}
-              {% for cand_rd in site[vst_col] %}
-                {% assign cand_rstem = cand_rd.path | split: "/" | last | replace: ".md", "" %}
-                {% if cand_rstem == vst_tid or cand_rd.slug == vst_tid or cand_rd.crossref_id == vst_tid %}
-                  {% assign vst_rdoc = cand_rd %}
-                  {% break %}
+              {% assign vst_ttok = "|" | append: vst_tid | append: "|" %}
+              {% unless vst_seen_tids contains vst_ttok %}
+                {% assign vst_seen_tids = vst_seen_tids | append: vst_tid | append: "|" %}
+                {% if vst_tids_order == "" %}{% assign vst_tids_order = vst_tid %}{% else %}{% assign vst_tids_order = vst_tids_order | append: "," | append: vst_tid %}{% endif %}
+              {% endunless %}
+            {% endif %}
+          {% endfor %}
+        {% endif %}
+
+        {% if vst_inner_bounded %}
+          {% for vst_outer_seg in vst_segments %}
+            {% if forloop.index0 != vst_oidx and vst_outer_seg[vst_col] %}
+              {% assign vst_opp = vst_parsed_arr[forloop.index0] | split: "|||" %}
+              {% assign vst_o_st = vst_opp[3] | plus: 0 %}
+              {% assign vst_o_het = vst_opp[4] | plus: 0 %}
+              {% assign vst_o_vet = vst_opp[5] | plus: 0 %}
+              {% if vst_o_het == 1 %}{% assign vst_o_et = vst_o_vet %}{% elsif vst_clip_has_et %}{% assign vst_o_et = vst_clip_et %}{% else %}{% assign vst_o_et = 9999999 %}{% endif %}
+              {% if vst_o_st <= vst_st_num and vst_inner_et_cmp <= vst_o_et %}
+                {% if vst_o_st < vst_st_num or vst_inner_et_cmp < vst_o_et %}
+                  {% assign vst_oc_fc = vst_outer_seg[vst_col] | jsonify | slice: 0, 1 %}
+                  {% if vst_oc_fc == "[" %}{% assign vst_ocitems = vst_outer_seg[vst_col] %}{% else %}{% assign vst_ocitems = vst_outer_seg[vst_col] | append: "" | split: "~~~" %}{% endif %}
+                  {% for vst_raw_otid in vst_ocitems %}
+                    {% assign vst_otid = vst_raw_otid | append: "" | strip %}
+                    {% if vst_otid != "" %}
+                      {% assign vst_ottok = "|" | append: vst_otid | append: "|" %}
+                      {% unless vst_seen_tids contains vst_ottok %}
+                        {% assign vst_seen_tids = vst_seen_tids | append: vst_otid | append: "|" %}
+                        {% if vst_tids_order == "" %}{% assign vst_tids_order = vst_otid %}{% else %}{% assign vst_tids_order = vst_tids_order | append: "," | append: vst_otid %}{% endif %}
+                      {% endunless %}
+                    {% endif %}
+                  {% endfor %}
                 {% endif %}
-              {% endfor %}
-              {% if vst_rdoc %}
-                {% capture vst_one_chip %}<a class="video-timeline__ref-chip" href="{{ vst_rdoc.url | relative_url }}"><span aria-hidden="true">{% include collection_emoji.html collection=vst_col doc=vst_rdoc %}</span><span>{{ vst_rdoc.title | strip | escape }}</span></a>{% endcapture %}
-                {% assign vst_chips_html = vst_chips_html | append: vst_one_chip %}
               {% endif %}
             {% endif %}
           {% endfor %}
         {% endif %}
+
+        {% assign vst_tids_list = vst_tids_order | split: "," %}
+        {% for vst_tid in vst_tids_list %}
+          {% if vst_tid != "" %}
+            {% assign vst_rdoc = nil %}
+            {% for cand_rd in site[vst_col] %}
+              {% assign cand_rstem = cand_rd.path | split: "/" | last | replace: ".md", "" %}
+              {% if cand_rstem == vst_tid or cand_rd.slug == vst_tid or cand_rd.crossref_id == vst_tid %}
+                {% assign vst_rdoc = cand_rd %}
+                {% break %}
+              {% endif %}
+            {% endfor %}
+            {% if vst_rdoc %}
+              {% capture vst_one_chip %}<a class="video-timeline__ref-chip" href="{{ vst_rdoc.url | relative_url }}"><span aria-hidden="true">{% include collection_emoji.html collection=vst_col doc=vst_rdoc %}</span><span>{{ vst_rdoc.title | strip | escape }}</span></a>{% endcapture %}
+              {% assign vst_chips_html = vst_chips_html | append: vst_one_chip %}
+            {% endif %}
+          {% endif %}
+        {% endfor %}
       {% endfor %}
 
       <div class="video-timeline__seg-card"
@@ -442,9 +539,9 @@
           <a class="video-timeline__seg-trigger"
              href="#{{ vst_sid | escape }}"
              data-seg-select="{{ vst_sid | escape }}">
-            <span class="video-timeline__badge" data-selected-badge hidden>Playing</span>
             <span class="video-timeline__item-title">{{ vst_title | escape }}</span>
             <span class="video-timeline__item-time">▶ {{ vst_range_fmt }}</span>
+            <span class="video-timeline__badge" data-selected-badge hidden>Playing</span>
           </a>
 
           {% if vst_chips_html != "" %}

@@ -7,9 +7,16 @@ clip_type: competition
 event: camp_hollywood_2024
 upload_date: "2024-09-02T12:02:09-07:00"
 segments:
-  - id: irina_rafal
+  - id: irina_rafal_spot_1
     start_time: "2:20"
     end_time: "2:40"
+    people:
+      - irina_amzashvili
+      - rafal_pustelny
+
+  - id: irina_rafal_spot_2
+    start_time: "4:39"
+    end_time: "4:54"
     people:
       - irina_amzashvili
       - rafal_pustelny

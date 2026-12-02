@@ -12,29 +12,37 @@
 {% assign pcr_ids_str = "" %}
 {% assign pcr_seen = "|" %}
 {% assign pcr_times_str = "" %}
+{% assign pcr_segs_map_str = "" %}
+{% assign pcr_explicit_segs_str = "" %}
 
 {% if pcr_doc.clips %}
   {% for pcr_cid in pcr_doc.clips %}
     {% assign pcr_cid_s = pcr_cid | append: "" | strip %}
     {% if pcr_cid_s != "" %}
-      {% assign pcr_tok = "|" | append: pcr_cid_s | append: "|" %}
+      {% assign pcr_base_cid = pcr_cid_s %}
+      {% if pcr_cid_s contains "#" %}
+        {% assign pcr_fp = pcr_cid_s | split: "#" %}
+        {% assign pcr_base_cid = pcr_fp[0] %}
+        {% assign pcr_ex_rec = pcr_fp[0] | append: "|||" | append: pcr_fp[1] | append: "|||_" %}
+        {% if pcr_explicit_segs_str == "" %}{% assign pcr_explicit_segs_str = pcr_ex_rec %}{% else %}{% assign pcr_explicit_segs_str = pcr_explicit_segs_str | append: "~~~" | append: pcr_ex_rec %}{% endif %}
+      {% endif %}
+      {% assign pcr_tok = "|" | append: pcr_base_cid | append: "|" %}
       {% unless pcr_seen contains pcr_tok %}
-        {% assign pcr_seen = pcr_seen | append: pcr_cid_s | append: "|" %}
-        {% if pcr_ids_str == "" %}
-          {% assign pcr_ids_str = pcr_cid_s %}
-        {% else %}
-          {% assign pcr_ids_str = pcr_ids_str | append: "," | append: pcr_cid_s %}
-        {% endif %}
+        {% assign pcr_seen = pcr_seen | append: pcr_base_cid | append: "|" %}
+        {% if pcr_ids_str == "" %}{% assign pcr_ids_str = pcr_base_cid %}{% else %}{% assign pcr_ids_str = pcr_ids_str | append: "," | append: pcr_base_cid %}{% endif %}
       {% endunless %}
     {% endif %}
   {% endfor %}
 {% endif %}
 
 {% if pcr_col == "people" and pcr_target_id != "" %}
-  {% assign pcr_cwp = include.clips_with_people %}
-  {% unless pcr_cwp %}
+  {% if include.clips_with_people %}
+    {% assign pcr_cwp = include.clips_with_people %}
+  {% elsif pf_clips_people %}
+    {% assign pcr_cwp = pf_clips_people %}
+  {% else %}
     {% assign pcr_cwp = site.clips | where_exp: "c", "c.people" %}
-  {% endunless %}
+  {% endif %}
 
   {% for pcr_clip in pcr_cwp %}
     {% assign pcr_matched = false %}
@@ -163,11 +171,11 @@
 {% elsif pcr_col != "" and pcr_target_id != "" %}
   {% assign pcr_top_cands = nil %}
   {% case pcr_col %}
-    {% when "aerials" %}{% assign pcr_top_cands = site.clips | where_exp: "c", "c.aerials" %}
-    {% when "routines" %}{% assign pcr_top_cands = site.clips | where_exp: "c", "c.routines" %}
-    {% when "jazz" %}{% assign pcr_top_cands = site.clips | where_exp: "c", "c.jazz" %}
-    {% when "historical_clips" %}{% assign pcr_top_cands = site.clips | where_exp: "c", "c.historical_clips" %}
-    {% when "events" %}{% assign pcr_top_cands = site.clips | where_exp: "c", "c.events" %}
+    {% when "aerials" %}{% if pf_clips_aerials %}{% assign pcr_top_cands = pf_clips_aerials %}{% else %}{% assign pcr_top_cands = site.clips | where_exp: "c", "c.aerials" %}{% endif %}
+    {% when "routines" %}{% if pf_clips_routines %}{% assign pcr_top_cands = pf_clips_routines %}{% else %}{% assign pcr_top_cands = site.clips | where_exp: "c", "c.routines" %}{% endif %}
+    {% when "jazz" %}{% if pf_clips_jazz %}{% assign pcr_top_cands = pf_clips_jazz %}{% else %}{% assign pcr_top_cands = site.clips | where_exp: "c", "c.jazz" %}{% endif %}
+    {% when "historical_clips" %}{% if pf_clips_hist_clips %}{% assign pcr_top_cands = pf_clips_hist_clips %}{% else %}{% assign pcr_top_cands = site.clips | where_exp: "c", "c.historical_clips" %}{% endif %}
+    {% when "events" %}{% if pf_clips_events %}{% assign pcr_top_cands = pf_clips_events %}{% else %}{% assign pcr_top_cands = site.clips | where_exp: "c", "c.events" %}{% endif %}
   {% endcase %}
   {% if pcr_top_cands %}
     {% for pcr_tclip in pcr_top_cands %}
@@ -196,21 +204,51 @@
   {% endif %}
 {% endif %}
 
-{% assign pcr_cws = include.clips_with_segments %}
-{% unless pcr_cws %}
+{% if include.clips_with_segments %}
+  {% assign pcr_cws = include.clips_with_segments %}
+{% elsif pf_clips_segments %}
+  {% assign pcr_cws = pf_clips_segments %}
+{% else %}
   {% assign pcr_cws = site.clips | where_exp: "c", "c.segments" %}
-{% endunless %}
+{% endif %}
 
 {% if pcr_col != "" and pcr_target_id != "" %}
   {% for pcr_sclip in pcr_cws %}
     {% assign pcr_scstem = pcr_sclip.path | split: "/" | last | replace: ".md", "" %}
     {% assign pcr_scid = pcr_sclip.clip_id | default: pcr_sclip.slug | default: pcr_scstem | strip %}
     {% if pcr_scid != "" and pcr_sclip.segments %}
+      {% assign pcr_seg_meta_str = "" %}
       {% for pcr_seg in pcr_sclip.segments %}
         {% assign pcr_def_sid = "seg_" | append: forloop.index %}
-        {% assign pcr_sid = pcr_seg["id"] | default: pcr_def_sid | append: "" | strip %}
-        {% assign pcr_seg_matched = false %}
+        {% assign pcr_sid = pcr_seg["id"] | default: pcr_def_sid | append: "" | strip | remove: "|||" | remove: "~~~" | remove: "," %}
 
+        {% assign pcr_srst = pcr_seg["start_time"] | default: pcr_seg["start"] %}
+        {% assign pcr_sret = pcr_seg["end_time"] | default: pcr_seg["end"] %}
+        {% assign pcr_sbounded = 0 %}
+        {% assign pcr_svst = 0 %}
+        {% assign pcr_svet = 9999999 %}
+        {% if pcr_srst != nil and pcr_srst != false and pcr_srst != true %}
+          {% assign pcr_ssts = pcr_srst | append: "" | strip %}
+          {% if pcr_ssts != "" %}
+            {% assign pcr_sbounded = 1 %}
+            {% if pcr_ssts contains ":" %}
+              {% assign pcr_stp = pcr_ssts | split: ":" %}
+              {% if pcr_stp.size == 3 %}{% assign pcr_h = pcr_stp[0] | plus: 0 | times: 3600 %}{% assign pcr_m = pcr_stp[1] | plus: 0 | times: 60 %}{% assign pcr_s = pcr_stp[2] | plus: 0 %}{% assign pcr_svst = pcr_h | plus: pcr_m | plus: pcr_s %}{% elsif pcr_stp.size == 2 %}{% assign pcr_m = pcr_stp[0] | plus: 0 | times: 60 %}{% assign pcr_s = pcr_stp[1] | plus: 0 %}{% assign pcr_svst = pcr_m | plus: pcr_s %}{% else %}{% assign pcr_svst = pcr_ssts | plus: 0 %}{% endif %}
+            {% else %}{% assign pcr_svst = pcr_ssts | remove: "s" | plus: 0 %}{% endif %}
+          {% endif %}
+        {% endif %}
+        {% if pcr_sret != nil and pcr_sret != false and pcr_sret != true %}
+          {% assign pcr_sets = pcr_sret | append: "" | strip %}
+          {% if pcr_sets != "" %}
+            {% assign pcr_sbounded = 1 %}
+            {% if pcr_sets contains ":" %}
+              {% assign pcr_stp = pcr_sets | split: ":" %}
+              {% if pcr_stp.size == 3 %}{% assign pcr_h = pcr_stp[0] | plus: 0 | times: 3600 %}{% assign pcr_m = pcr_stp[1] | plus: 0 | times: 60 %}{% assign pcr_s = pcr_stp[2] | plus: 0 %}{% assign pcr_svet = pcr_h | plus: pcr_m | plus: pcr_s %}{% elsif pcr_stp.size == 2 %}{% assign pcr_m = pcr_stp[0] | plus: 0 | times: 60 %}{% assign pcr_s = pcr_stp[1] | plus: 0 %}{% assign pcr_svet = pcr_m | plus: pcr_s %}{% else %}{% assign pcr_svet = pcr_sets | plus: 0 %}{% endif %}
+            {% else %}{% assign pcr_svet = pcr_sets | remove: "s" | plus: 0 %}{% endif %}
+          {% endif %}
+        {% endif %}
+
+        {% assign pcr_direct = 0 %}
         {% assign pcr_sval = pcr_seg[pcr_col] %}
         {% if pcr_sval != nil and pcr_sval != false and pcr_sval != true %}
           {% assign pcr_sv_fc = pcr_sval | jsonify | slice: 0, 1 %}
@@ -223,24 +261,88 @@
               {% assign pcr_sis = pcr_si | append: "" | strip %}
             {% endif %}
             {% if pcr_sis == pcr_target_id or pcr_sis == pcr_stem or pcr_sis == pcr_slug %}
-              {% assign pcr_seg_matched = true %}
+              {% assign pcr_direct = 1 %}
               {% break %}
             {% endif %}
           {% endfor %}
         {% endif %}
 
-        {% if pcr_seg_matched %}
-          {% assign pcr_seg_ref = pcr_scid | append: "#" | append: pcr_sid %}
-          {% assign pcr_seg_tok = "|" | append: pcr_seg_ref | append: "|" %}
-          {% unless pcr_seen contains pcr_seg_tok %}
-            {% assign pcr_seen = pcr_seen | append: pcr_seg_ref | append: "|" %}
-            {% if pcr_ids_str == "" %}{% assign pcr_ids_str = pcr_seg_ref %}{% else %}{% assign pcr_ids_str = pcr_ids_str | append: "," | append: pcr_seg_ref %}{% endif %}
+        {% assign pcr_mrec = pcr_sid | append: "|||" | append: pcr_sbounded | append: "|||" | append: pcr_svst | append: "|||" | append: pcr_svet | append: "|||" | append: pcr_direct | append: "|||_" %}
+        {% if forloop.first %}{% assign pcr_seg_meta_str = pcr_mrec %}{% else %}{% assign pcr_seg_meta_str = pcr_seg_meta_str | append: "~~~" | append: pcr_mrec %}{% endif %}
+      {% endfor %}
+
+      {% assign pcr_seg_metas = pcr_seg_meta_str | split: "~~~" %}
+      {% assign pcr_matched_sids_csv = "" %}
+      {% assign pcr_seen_sids = "|" %}
+
+      {% if pcr_explicit_segs_str != "" %}
+        {% assign pcr_ex_arr = pcr_explicit_segs_str | split: "~~~" %}
+        {% for pcr_ex in pcr_ex_arr %}
+          {% assign pcr_exp = pcr_ex | split: "|||" %}
+          {% if pcr_exp[0] == pcr_scid %}
+            {% assign pcr_esid = pcr_exp[1] %}
+            {% assign pcr_estok = "|" | append: pcr_esid | append: "|" %}
+            {% unless pcr_seen_sids contains pcr_estok %}
+              {% assign pcr_seen_sids = pcr_seen_sids | append: pcr_esid | append: "|" %}
+              {% if pcr_matched_sids_csv == "" %}{% assign pcr_matched_sids_csv = pcr_esid %}{% else %}{% assign pcr_matched_sids_csv = pcr_matched_sids_csv | append: "," | append: pcr_esid %}{% endif %}
+            {% endunless %}
+          {% endif %}
+        {% endfor %}
+      {% endif %}
+
+      {% for pcr_im in pcr_seg_metas %}
+        {% assign pcr_imp = pcr_im | split: "|||" %}
+        {% assign pcr_isid = pcr_imp[0] %}
+        {% assign pcr_ibnd = pcr_imp[1] | plus: 0 %}
+        {% assign pcr_ist = pcr_imp[2] | plus: 0 %}
+        {% assign pcr_iet = pcr_imp[3] | plus: 0 %}
+        {% assign pcr_idir = pcr_imp[4] | plus: 0 %}
+        {% assign pcr_iidx = forloop.index0 %}
+
+        {% assign pcr_eff_m = false %}
+        {% if pcr_idir == 1 %}
+          {% assign pcr_eff_m = true %}
+        {% elsif pcr_ibnd == 1 %}
+          {% for pcr_om in pcr_seg_metas %}
+            {% if forloop.index0 != pcr_iidx %}
+              {% assign pcr_omp = pcr_om | split: "|||" %}
+              {% assign pcr_odir = pcr_omp[4] | plus: 0 %}
+              {% if pcr_odir == 1 %}
+                {% assign pcr_ost = pcr_omp[2] | plus: 0 %}
+                {% assign pcr_oet = pcr_omp[3] | plus: 0 %}
+                {% if pcr_ost <= pcr_ist and pcr_iet <= pcr_oet %}
+                  {% if pcr_ost < pcr_ist or pcr_iet < pcr_oet %}
+                    {% assign pcr_eff_m = true %}
+                    {% break %}
+                  {% endif %}
+                {% endif %}
+              {% endif %}
+            {% endif %}
+          {% endfor %}
+        {% endif %}
+
+        {% if pcr_eff_m %}
+          {% assign pcr_istok = "|" | append: pcr_isid | append: "|" %}
+          {% unless pcr_seen_sids contains pcr_istok %}
+            {% assign pcr_seen_sids = pcr_seen_sids | append: pcr_isid | append: "|" %}
+            {% if pcr_matched_sids_csv == "" %}{% assign pcr_matched_sids_csv = pcr_isid %}{% else %}{% assign pcr_matched_sids_csv = pcr_matched_sids_csv | append: "," | append: pcr_isid %}{% endif %}
           {% endunless %}
         {% endif %}
       {% endfor %}
+
+      {% if pcr_matched_sids_csv != "" %}
+        {% assign pcr_sctok = "|" | append: pcr_scid | append: "|" %}
+        {% unless pcr_seen contains pcr_sctok %}
+          {% assign pcr_seen = pcr_seen | append: pcr_scid | append: "|" %}
+          {% if pcr_ids_str == "" %}{% assign pcr_ids_str = pcr_scid %}{% else %}{% assign pcr_ids_str = pcr_ids_str | append: "," | append: pcr_scid %}{% endif %}
+        {% endunless %}
+        {% assign pcr_smrec = pcr_scid | append: "|||" | append: pcr_matched_sids_csv | append: "|||_" %}
+        {% if pcr_segs_map_str == "" %}{% assign pcr_segs_map_str = pcr_smrec %}{% else %}{% assign pcr_segs_map_str = pcr_segs_map_str | append: "~~~" | append: pcr_smrec %}{% endif %}
+      {% endif %}
     {% endif %}
   {% endfor %}
 {% endif %}
 
 {% assign resolved_person_clips = pcr_ids_str | split: "," %}
 {% assign resolved_person_clip_times = pcr_times_str %}
+{% assign resolved_clip_segments = pcr_segs_map_str %}
