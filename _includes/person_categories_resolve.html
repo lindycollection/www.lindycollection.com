@@ -1,0 +1,48 @@
+{% assign pcat_doc = include.person_doc %}
+{% assign resolved_is_historical_figure = false %}
+{% if pcat_doc.historical_figure == true %}
+  {% assign resolved_is_historical_figure = true %}
+{% endif %}
+
+{% assign pcat_slugs_str = "" %}
+{% assign pcat_labels_str = "" %}
+{% assign pcat_seen = "|" %}
+
+{% if pcat_doc.categories %}
+  {% for raw_cat in pcat_doc.categories %}
+    {% assign c_norm = raw_cat | append: "" | strip | downcase | replace: " ", "_" | replace: "-", "_" %}
+    {% if c_norm == "historical_figure" or c_norm == "historical_figures" %}
+      {% assign resolved_is_historical_figure = true %}
+    {% elsif c_norm != "" %}
+      {% assign c_tok = "|" | append: c_norm | append: "|" %}
+      {% unless pcat_seen contains c_tok %}
+        {% assign pcat_seen = pcat_seen | append: c_norm | append: "|" %}
+        {% assign c_words = c_norm | replace: "_", " " | split: " " %}
+        {% assign c_lbl = "" %}
+        {% for cw in c_words %}
+          {% assign cw_cap = cw | capitalize %}
+          {% if forloop.first %}
+            {% assign c_lbl = cw_cap %}
+          {% else %}
+            {% assign c_lbl = c_lbl | append: " " | append: cw_cap %}
+          {% endif %}
+        {% endfor %}
+        {% if pcat_slugs_str == "" %}
+          {% assign pcat_slugs_str = c_norm %}
+          {% assign pcat_labels_str = c_lbl %}
+        {% else %}
+          {% assign pcat_slugs_str = pcat_slugs_str | append: "," | append: c_norm %}
+          {% assign pcat_labels_str = pcat_labels_str | append: "|||" | append: c_lbl %}
+        {% endif %}
+      {% endunless %}
+    {% endif %}
+  {% endfor %}
+{% endif %}
+
+{% if pcat_slugs_str == "" %}
+  {% assign pcat_slugs_str = "dancer" %}
+  {% assign pcat_labels_str = "Dancer" %}
+{% endif %}
+
+{% assign resolved_person_categories = pcat_slugs_str | split: "," %}
+{% assign resolved_person_category_labels = pcat_labels_str | split: "|||" %}

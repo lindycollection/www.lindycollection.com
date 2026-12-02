@@ -6,9 +6,25 @@
         <div id="videoid_{{include.id}}"></div>
 
         <script>
-          var startSeconds{{include.id}} = parseFloat("{{ start_val }}") || 0;
-          var endSeconds{{include.id}} = {% if end_val and end_val != "" %}parseFloat("{{ end_val }}"){% else %}null{% endif %};
+          var origStartSeconds{{include.id}} = parseFloat("{{ start_val }}") || 0;
+          var origEndSeconds{{include.id}} = {% if end_val and end_val != "" %}parseFloat("{{ end_val }}"){% else %}null{% endif %};
+          var startSeconds{{include.id}} = origStartSeconds{{include.id}};
+          var endSeconds{{include.id}} = origEndSeconds{{include.id}};
           var checkInterval{{include.id}} = null;
+
+          function formatPlayerSec{{include.id}}(sec) {
+            var s = Math.max(0, Math.floor(sec));
+            var hrs = Math.floor(s / 3600);
+            var rem = s % 3600;
+            var mins = Math.floor(rem / 60);
+            var secs = rem % 60;
+            var secStr = secs < 10 ? "0" + secs : "" + secs;
+            if (hrs > 0) {
+              var minStr = mins < 10 ? "0" + mins : "" + mins;
+              return hrs + ":" + minStr + ":" + secStr;
+            }
+            return mins + ":" + secStr;
+          }
 
           function onPlayerReady{{include.id}}(event) {
           }
@@ -79,6 +95,82 @@
             }
           }
 
+          window.setVideoSegmentWindow{{include.id}} = function(segStart, segEnd, segTitle, autoPlay) {
+            var st = (segStart !== null && segStart !== undefined && segStart !== "" && !isNaN(parseFloat(segStart)))
+              ? parseFloat(segStart)
+              : origStartSeconds{{include.id}};
+            var et = (segEnd !== null && segEnd !== undefined && segEnd !== "" && !isNaN(parseFloat(segEnd)))
+              ? parseFloat(segEnd)
+              : origEndSeconds{{include.id}};
+            startSeconds{{include.id}} = st;
+            endSeconds{{include.id}} = et;
+
+            if (players["videoid_{{include.id}}"]) {
+              players["videoid_{{include.id}}"].startSeconds = st;
+              if (et !== null) {
+                players["videoid_{{include.id}}"].endSeconds = et;
+              } else {
+                delete players["videoid_{{include.id}}"].endSeconds;
+              }
+            }
+
+            var statusEl = document.getElementById("clip_range_status_{{include.id}}");
+            var resetBtn = document.getElementById("reset_full_video_btn_{{include.id}}");
+            if (statusEl) {
+              var rangeStr = formatPlayerSec{{include.id}}(st) + " – " + (et !== null ? formatPlayerSec{{include.id}}(et) : "End");
+              statusEl.textContent = segTitle ? ("Clip: " + segTitle + " (" + rangeStr + ")") : ("Clip range: " + rangeStr);
+              statusEl.hidden = false;
+            }
+            if (resetBtn) {
+              resetBtn.hidden = false;
+            }
+
+            var player = window.ytplayers && window.ytplayers["videoid_{{include.id}}"];
+            if (player && typeof player.seekTo === "function") {
+              player.seekTo(st, true);
+              if (autoPlay && typeof player.playVideo === "function") {
+                player.playVideo();
+              }
+            }
+          };
+
+          window.clearVideoSegmentWindow{{include.id}} = function(autoPlay) {
+            startSeconds{{include.id}} = origStartSeconds{{include.id}};
+            endSeconds{{include.id}} = origEndSeconds{{include.id}};
+            if (players["videoid_{{include.id}}"]) {
+              if (origStartSeconds{{include.id}}) {
+                players["videoid_{{include.id}}"].startSeconds = origStartSeconds{{include.id}};
+              } else {
+                delete players["videoid_{{include.id}}"].startSeconds;
+              }
+              if (origEndSeconds{{include.id}} !== null) {
+                players["videoid_{{include.id}}"].endSeconds = origEndSeconds{{include.id}};
+              } else {
+                delete players["videoid_{{include.id}}"].endSeconds;
+              }
+            }
+            var statusEl = document.getElementById("clip_range_status_{{include.id}}");
+            var resetBtn = document.getElementById("reset_full_video_btn_{{include.id}}");
+            if (statusEl) {
+              var origText = statusEl.getAttribute("data-orig-text") || "";
+              statusEl.textContent = origText;
+              statusEl.hidden = !origText;
+            }
+            if (resetBtn) {
+              resetBtn.hidden = true;
+            }
+            if (window.history && window.history.replaceState) {
+              window.history.replaceState(null, "", window.location.pathname + window.location.search);
+            }
+            try {
+              document.dispatchEvent(new CustomEvent("lindy:segment-cleared"));
+            } catch (e) {}
+            var player = window.ytplayers && window.ytplayers["videoid_{{include.id}}"];
+            if (player && autoPlay && typeof player.playVideo === "function") {
+              player.playVideo();
+            }
+          };
+
           players["videoid_{{include.id}}"] = {
             video_id: "{{include.clip_info.youtube_id}}",
             onReady: onPlayerReady{{include.id}},
@@ -105,9 +197,9 @@
       <span>↺ 1/4x Speed</span>
     </button>
   </div>
-  {% if start_val or end_val %}
-  <span style="font-size: 0.85rem; color: #666; font-weight: 500;">
-    Clip range: {% if start_val %}{{ start_val }}s{% else %}0s{% endif %} - {% if end_val %}{{ end_val }}s{% else %}End{% endif %}
-  </span>
-  {% endif %}
+  <div style="display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px;">
+    {% capture orig_range_label %}{% if start_val or end_val %}Clip range: {% if start_val %}{{ start_val }}s{% else %}0s{% endif %} - {% if end_val %}{{ end_val }}s{% else %}End{% endif %}{% endif %}{% endcapture %}
+    <span id="clip_range_status_{{include.id}}" data-orig-text="{{ orig_range_label | escape }}" style="font-size: 0.85rem; color: #334155; font-weight: 600;"{% if orig_range_label == "" %} hidden{% endif %}>{{ orig_range_label }}</span>
+    <button type="button" id="reset_full_video_btn_{{include.id}}" onclick="clearVideoSegmentWindow{{include.id}}(false)" style="padding: 4px 10px; background-color: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; border-radius: 999px; font-size: 0.78rem; font-weight: 600; cursor: pointer;" hidden>✕ Full Video</button>
+  </div>
 </div>

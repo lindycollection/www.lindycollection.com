@@ -57,12 +57,20 @@ collections:
     output: true
   historical_clips:
     output: true
-  historical_figures:
+  people:
     output: true
   routines:
     output: true
   events:
     output: true
+
+defaults:
+  - scope:
+      path: "_people/historical_figures"
+      type: "people"
+    values:
+      historical_figure: true
+      permalink: /:path/
 
 webrick:
   headers:

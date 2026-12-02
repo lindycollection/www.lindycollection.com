@@ -1,0 +1,980 @@
+{% assign pt_clip = include.clip | default: page %}
+{% assign pt_palette = "#2563eb,#059669,#d97706,#7c3aed,#e11d48,#0d9488,#4f46e5,#ea580c,#0284c7,#c026d3" | split: "," %}
+
+{% assign pt_clip_has_st = false %}
+{% assign pt_clip_st = 0 %}
+{% if pt_clip.start_time != nil and pt_clip.start_time != false and pt_clip.start_time != true %}
+  {% assign pt_raw_cst = pt_clip.start_time | append: "" | strip %}
+  {% if pt_raw_cst != "" %}
+    {% assign pt_clip_has_st = true %}
+    {% if pt_raw_cst contains ":" %}
+      {% assign pt_cst_p = pt_raw_cst | split: ":" %}
+      {% if pt_cst_p.size == 3 %}
+        {% assign pt_h = pt_cst_p[0] | plus: 0 | times: 3600 %}
+        {% assign pt_m = pt_cst_p[1] | plus: 0 | times: 60 %}
+        {% assign pt_s = pt_cst_p[2] | plus: 0 %}
+        {% assign pt_clip_st = pt_h | plus: pt_m | plus: pt_s %}
+      {% elsif pt_cst_p.size == 2 %}
+        {% assign pt_m = pt_cst_p[0] | plus: 0 | times: 60 %}
+        {% assign pt_s = pt_cst_p[1] | plus: 0 %}
+        {% assign pt_clip_st = pt_m | plus: pt_s %}
+      {% else %}
+        {% assign pt_clip_st = pt_raw_cst | plus: 0 %}
+      {% endif %}
+    {% else %}
+      {% assign pt_clip_st = pt_raw_cst | remove: "s" | plus: 0 %}
+    {% endif %}
+  {% endif %}
+{% endif %}
+
+{% assign pt_clip_has_et = false %}
+{% assign pt_clip_et = 0 %}
+{% if pt_clip.end_time != nil and pt_clip.end_time != false and pt_clip.end_time != true %}
+  {% assign pt_raw_cet = pt_clip.end_time | append: "" | strip %}
+  {% if pt_raw_cet != "" %}
+    {% assign pt_clip_has_et = true %}
+    {% if pt_raw_cet contains ":" %}
+      {% assign pt_cet_p = pt_raw_cet | split: ":" %}
+      {% if pt_cet_p.size == 3 %}
+        {% assign pt_h = pt_cet_p[0] | plus: 0 | times: 3600 %}
+        {% assign pt_m = pt_cet_p[1] | plus: 0 | times: 60 %}
+        {% assign pt_s = pt_cet_p[2] | plus: 0 %}
+        {% assign pt_clip_et = pt_h | plus: pt_m | plus: pt_s %}
+      {% elsif pt_cet_p.size == 2 %}
+        {% assign pt_m = pt_cet_p[0] | plus: 0 | times: 60 %}
+        {% assign pt_s = pt_cet_p[1] | plus: 0 %}
+        {% assign pt_clip_et = pt_m | plus: pt_s %}
+      {% else %}
+        {% assign pt_clip_et = pt_raw_cet | plus: 0 %}
+      {% endif %}
+    {% else %}
+      {% assign pt_clip_et = pt_raw_cet | remove: "s" | plus: 0 %}
+    {% endif %}
+  {% endif %}
+{% endif %}
+
+{% assign pt_people_str = "" %}
+{% assign pt_pids_csv = "" %}
+{% assign pt_seen_pids = "|" %}
+{% assign pt_raw_segs_str = "" %}
+{% assign pt_any_timing = false %}
+
+{% if pt_clip.people %}
+  {% for pt_entry in pt_clip.people %}
+    {% assign pt_e_json = pt_entry | jsonify %}
+    {% assign pt_e_fc = pt_e_json | slice: 0, 1 %}
+    {% assign pt_pid = "" %}
+    {% assign pt_cname = "" %}
+    {% assign pt_role = "" %}
+
+    {% if pt_e_fc == '"' %}
+      {% assign pt_pid = pt_entry | strip %}
+    {% elsif pt_e_fc == '{' %}
+      {% assign pt_pid = pt_entry["id"] | default: pt_entry["person"] | append: "" | strip %}
+      {% assign pt_cname = pt_entry["name"] | append: "" | strip | remove: "|||" | remove: "~~~" %}
+      {% assign pt_role = pt_entry["role"] | append: "" | strip | remove: "|||" | remove: "~~~" %}
+      {% if pt_pid == "" and pt_cname != "" %}
+        {% assign pt_pid = pt_cname | slugify | replace: "-", "_" %}
+      {% endif %}
+    {% endif %}
+
+    {% assign pt_pid_clean = pt_pid | remove: "|||" | remove: "~~~" | remove: "," %}
+    {% if pt_pid_clean != "" %}
+      {% assign pt_tok = "|" | append: pt_pid_clean | append: "|" %}
+      {% assign pt_existing_pids = pt_pids_csv | split: "," %}
+      {% if pt_seen_pids contains pt_tok %}
+        {% assign pt_pidx = 0 %}
+        {% for ex_pid in pt_existing_pids %}
+          {% if ex_pid == pt_pid_clean %}
+            {% assign pt_pidx = forloop.index0 %}
+            {% break %}
+          {% endif %}
+        {% endfor %}
+      {% else %}
+        {% assign pt_pidx = pt_existing_pids | size %}
+        {% assign pt_seen_pids = pt_seen_pids | append: pt_pid_clean | append: "|" %}
+        {% if pt_pids_csv == "" %}
+          {% assign pt_pids_csv = pt_pid_clean %}
+        {% else %}
+          {% assign pt_pids_csv = pt_pids_csv | append: "," | append: pt_pid_clean %}
+        {% endif %}
+        {% assign pt_prec = pt_pid_clean | append: "|||" | append: pt_cname | append: "|||" | append: pt_role | append: "|||_" %}
+        {% if pt_people_str == "" %}
+          {% assign pt_people_str = pt_prec %}
+        {% else %}
+          {% assign pt_people_str = pt_people_str | append: "~~~" | append: pt_prec %}
+        {% endif %}
+      {% endif %}
+
+      {% if pt_e_fc == '{' %}
+        {% assign pt_has_segs_arr = false %}
+        {% if pt_entry["segments"] != nil %}
+          {% assign pt_segs_fc = pt_entry["segments"] | jsonify | slice: 0, 1 %}
+          {% if pt_segs_fc == "[" and pt_entry["segments"].size > 0 %}
+            {% assign pt_has_segs_arr = true %}
+          {% endif %}
+        {% endif %}
+
+        {% if pt_has_segs_arr %}
+          {% for pt_seg_obj in pt_entry["segments"] %}
+            {% assign pt_s_raw_st = pt_seg_obj["start_time"] | default: pt_seg_obj["start"] %}
+            {% assign pt_s_raw_et = pt_seg_obj["end_time"] | default: pt_seg_obj["end"] %}
+
+            {% assign pt_sh_st = 0 %}
+            {% assign pt_sv_st = 0 %}
+            {% if pt_s_raw_st != nil and pt_s_raw_st != false and pt_s_raw_st != true %}
+              {% assign pt_sts = pt_s_raw_st | append: "" | strip %}
+              {% if pt_sts != "" %}
+                {% assign pt_sh_st = 1 %}
+                {% assign pt_any_timing = true %}
+                {% if pt_sts contains ":" %}
+                  {% assign pt_tp = pt_sts | split: ":" %}
+                  {% if pt_tp.size == 3 %}
+                    {% assign pt_h = pt_tp[0] | plus: 0 | times: 3600 %}
+                    {% assign pt_m = pt_tp[1] | plus: 0 | times: 60 %}
+                    {% assign pt_s = pt_tp[2] | plus: 0 %}
+                    {% assign pt_sv_st = pt_h | plus: pt_m | plus: pt_s %}
+                  {% elsif pt_tp.size == 2 %}
+                    {% assign pt_m = pt_tp[0] | plus: 0 | times: 60 %}
+                    {% assign pt_s = pt_tp[1] | plus: 0 %}
+                    {% assign pt_sv_st = pt_m | plus: pt_s %}
+                  {% else %}
+                    {% assign pt_sv_st = pt_sts | plus: 0 %}
+                  {% endif %}
+                {% else %}
+                  {% assign pt_sv_st = pt_sts | remove: "s" | plus: 0 %}
+                {% endif %}
+              {% endif %}
+            {% endif %}
+
+            {% assign pt_sh_et = 0 %}
+            {% assign pt_sv_et = 0 %}
+            {% if pt_s_raw_et != nil and pt_s_raw_et != false and pt_s_raw_et != true %}
+              {% assign pt_ets = pt_s_raw_et | append: "" | strip %}
+              {% if pt_ets != "" %}
+                {% assign pt_sh_et = 1 %}
+                {% assign pt_any_timing = true %}
+                {% if pt_ets contains ":" %}
+                  {% assign pt_tp = pt_ets | split: ":" %}
+                  {% if pt_tp.size == 3 %}
+                    {% assign pt_h = pt_tp[0] | plus: 0 | times: 3600 %}
+                    {% assign pt_m = pt_tp[1] | plus: 0 | times: 60 %}
+                    {% assign pt_s = pt_tp[2] | plus: 0 %}
+                    {% assign pt_sv_et = pt_h | plus: pt_m | plus: pt_s %}
+                  {% elsif pt_tp.size == 2 %}
+                    {% assign pt_m = pt_tp[0] | plus: 0 | times: 60 %}
+                    {% assign pt_s = pt_tp[1] | plus: 0 %}
+                    {% assign pt_sv_et = pt_m | plus: pt_s %}
+                  {% else %}
+                    {% assign pt_sv_et = pt_ets | plus: 0 %}
+                  {% endif %}
+                {% else %}
+                  {% assign pt_sv_et = pt_ets | remove: "s" | plus: 0 %}
+                {% endif %}
+              {% endif %}
+            {% endif %}
+
+            {% assign pt_srec = pt_pidx | append: "|||" | append: pt_sh_st | append: "|||" | append: pt_sv_st | append: "|||" | append: pt_sh_et | append: "|||" | append: pt_sv_et | append: "|||_" %}
+            {% if pt_raw_segs_str == "" %}
+              {% assign pt_raw_segs_str = pt_srec %}
+            {% else %}
+              {% assign pt_raw_segs_str = pt_raw_segs_str | append: "~~~" | append: pt_srec %}
+            {% endif %}
+          {% endfor %}
+        {% else %}
+          {% assign pt_s_raw_st = pt_entry["start_time"] | default: pt_entry["start"] %}
+          {% assign pt_s_raw_et = pt_entry["end_time"] | default: pt_entry["end"] %}
+
+          {% assign pt_sh_st = 0 %}
+          {% assign pt_sv_st = 0 %}
+          {% if pt_s_raw_st != nil and pt_s_raw_st != false and pt_s_raw_st != true %}
+            {% assign pt_sts = pt_s_raw_st | append: "" | strip %}
+            {% if pt_sts != "" %}
+              {% assign pt_sh_st = 1 %}
+              {% assign pt_any_timing = true %}
+              {% if pt_sts contains ":" %}
+                {% assign pt_tp = pt_sts | split: ":" %}
+                {% if pt_tp.size == 3 %}
+                  {% assign pt_h = pt_tp[0] | plus: 0 | times: 3600 %}
+                  {% assign pt_m = pt_tp[1] | plus: 0 | times: 60 %}
+                  {% assign pt_s = pt_tp[2] | plus: 0 %}
+                  {% assign pt_sv_st = pt_h | plus: pt_m | plus: pt_s %}
+                {% elsif pt_tp.size == 2 %}
+                  {% assign pt_m = pt_tp[0] | plus: 0 | times: 60 %}
+                  {% assign pt_s = pt_tp[1] | plus: 0 %}
+                  {% assign pt_sv_st = pt_m | plus: pt_s %}
+                {% else %}
+                  {% assign pt_sv_st = pt_sts | plus: 0 %}
+                {% endif %}
+              {% else %}
+                {% assign pt_sv_st = pt_sts | remove: "s" | plus: 0 %}
+              {% endif %}
+            {% endif %}
+          {% endif %}
+
+          {% assign pt_sh_et = 0 %}
+          {% assign pt_sv_et = 0 %}
+          {% if pt_s_raw_et != nil and pt_s_raw_et != false and pt_s_raw_et != true %}
+            {% assign pt_ets = pt_s_raw_et | append: "" | strip %}
+            {% if pt_ets != "" %}
+              {% assign pt_sh_et = 1 %}
+              {% assign pt_any_timing = true %}
+              {% if pt_ets contains ":" %}
+                {% assign pt_tp = pt_ets | split: ":" %}
+                {% if pt_tp.size == 3 %}
+                  {% assign pt_h = pt_tp[0] | plus: 0 | times: 3600 %}
+                  {% assign pt_m = pt_tp[1] | plus: 0 | times: 60 %}
+                  {% assign pt_s = pt_tp[2] | plus: 0 %}
+                  {% assign pt_sv_et = pt_h | plus: pt_m | plus: pt_s %}
+                {% elsif pt_tp.size == 2 %}
+                  {% assign pt_m = pt_tp[0] | plus: 0 | times: 60 %}
+                  {% assign pt_s = pt_tp[1] | plus: 0 %}
+                  {% assign pt_sv_et = pt_m | plus: pt_s %}
+                {% else %}
+                  {% assign pt_sv_et = pt_ets | plus: 0 %}
+                {% endif %}
+              {% else %}
+                {% assign pt_sv_et = pt_ets | remove: "s" | plus: 0 %}
+              {% endif %}
+            {% endif %}
+          {% endif %}
+
+          {% assign pt_srec = pt_pidx | append: "|||" | append: pt_sh_st | append: "|||" | append: pt_sv_st | append: "|||" | append: pt_sh_et | append: "|||" | append: pt_sv_et | append: "|||_" %}
+          {% if pt_raw_segs_str == "" %}
+            {% assign pt_raw_segs_str = pt_srec %}
+          {% else %}
+            {% assign pt_raw_segs_str = pt_raw_segs_str | append: "~~~" | append: pt_srec %}
+          {% endif %}
+        {% endif %}
+      {% else %}
+        {% assign pt_srec = pt_pidx | append: "|||0|||0|||0|||0|||_" %}
+        {% if pt_raw_segs_str == "" %}
+          {% assign pt_raw_segs_str = pt_srec %}
+        {% else %}
+          {% assign pt_raw_segs_str = pt_raw_segs_str | append: "~~~" | append: pt_srec %}
+        {% endif %}
+      {% endif %}
+    {% endif %}
+  {% endfor %}
+{% endif %}
+
+{% if include.backlink_docs %}
+  {% for pt_bdoc in include.backlink_docs %}
+    {% if pt_bdoc.collection == "people" %}
+      {% assign pt_bstem = pt_bdoc.path | split: "/" | last | replace: ".md", "" %}
+      {% assign pt_bpid = pt_bdoc.person_id | default: pt_bdoc.slug | default: pt_bstem | strip | remove: "|||" | remove: "~~~" | remove: "," %}
+      {% if pt_bpid != "" %}
+        {% assign pt_btok = "|" | append: pt_bpid | append: "|" %}
+        {% unless pt_seen_pids contains pt_btok %}
+          {% assign pt_existing_pids = pt_pids_csv | split: "," %}
+          {% assign pt_pidx = pt_existing_pids | size %}
+          {% assign pt_seen_pids = pt_seen_pids | append: pt_bpid | append: "|" %}
+          {% if pt_pids_csv == "" %}
+            {% assign pt_pids_csv = pt_bpid %}
+          {% else %}
+            {% assign pt_pids_csv = pt_pids_csv | append: "," | append: pt_bpid %}
+          {% endif %}
+          {% assign pt_prec = pt_bpid | append: "|||||||||_" %}
+          {% if pt_people_str == "" %}
+            {% assign pt_people_str = pt_prec %}
+          {% else %}
+            {% assign pt_people_str = pt_people_str | append: "~~~" | append: pt_prec %}
+          {% endif %}
+          {% assign pt_srec = pt_pidx | append: "|||0|||0|||0|||0|||_" %}
+          {% if pt_raw_segs_str == "" %}
+            {% assign pt_raw_segs_str = pt_srec %}
+          {% else %}
+            {% assign pt_raw_segs_str = pt_raw_segs_str | append: "~~~" | append: pt_srec %}
+          {% endif %}
+        {% endunless %}
+      {% endif %}
+    {% endif %}
+  {% endfor %}
+{% endif %}
+
+{% assign pt_people_recs = pt_people_str | split: "~~~" %}
+{% assign pt_people_count = pt_people_recs | size %}
+
+{% if pt_people_count > 0 %}
+{% include timeline_styles.html %}
+
+{% assign pt_resolved_people_str = "" %}
+{% for pt_prec in pt_people_recs %}
+  {% assign pt_pp = pt_prec | split: "|||" %}
+  {% assign pt_pid = pt_pp[0] %}
+  {% assign pt_cname = pt_pp[1] %}
+  {% assign pt_role = pt_pp[2] %}
+
+  {% assign pt_doc = site.people | where: "person_id", pt_pid | first %}
+  {% unless pt_doc %}
+    {% assign pt_doc = site.people | where: "slug", pt_pid | first %}
+  {% endunless %}
+  {% unless pt_doc %}
+    {% for cand_p in site.people %}
+      {% assign cand_stem = cand_p.path | split: "/" | last | replace: ".md", "" %}
+      {% if cand_stem == pt_pid %}
+        {% assign pt_doc = cand_p %}
+        {% break %}
+      {% endif %}
+    {% endfor %}
+  {% endunless %}
+
+  {% assign pt_url = "" %}
+  {% assign pt_hist = "0" %}
+  {% if pt_doc %}
+    {% assign pt_url = pt_doc.url | remove: "|||" | remove: "~~~" %}
+    {% if pt_cname != "" %}
+      {% assign pt_title = pt_cname %}
+    {% else %}
+      {% assign pt_title = pt_doc.title | strip | remove: "|||" | remove: "~~~" %}
+    {% endif %}
+    {% if pt_doc.historical_figure == true %}
+      {% assign pt_hist = "1" %}
+    {% endif %}
+  {% else %}
+    {% if pt_cname != "" %}
+      {% assign pt_title = pt_cname %}
+    {% else %}
+      {% assign pt_words = pt_pid | replace: "_", " " | split: " " %}
+      {% assign pt_title = "" %}
+      {% for w in pt_words %}
+        {% assign w_cap = w | capitalize %}
+        {% if forloop.first %}
+          {% assign pt_title = w_cap %}
+        {% else %}
+          {% assign pt_title = pt_title | append: " " | append: w_cap %}
+        {% endif %}
+      {% endfor %}
+    {% endif %}
+  {% endif %}
+
+  {% assign pt_rrec = pt_pid | append: "|||" | append: pt_title | append: "|||" | append: pt_url | append: "|||" | append: pt_hist | append: "|||" | append: pt_role | append: "|||_" %}
+  {% if forloop.first %}
+    {% assign pt_resolved_people_str = pt_rrec %}
+  {% else %}
+    {% assign pt_resolved_people_str = pt_resolved_people_str | append: "~~~" | append: pt_rrec %}
+  {% endif %}
+{% endfor %}
+{% assign pt_resolved_people = pt_resolved_people_str | split: "~~~" %}
+
+{% unless pt_any_timing %}
+<section class="video-timeline people-timeline people-timeline--chips-only" aria-label="People in this clip">
+  <div class="video-timeline__header">
+    <h4 class="video-timeline__heading">People in this clip</h4>
+    <div class="video-timeline__meta">
+      <span>{{ pt_people_count }} {% if pt_people_count == 1 %}person{% else %}people{% endif %}</span>
+    </div>
+  </div>
+  <div class="video-timeline__list">
+    {% for pt_rrec in pt_resolved_people %}
+      {% assign pt_rp = pt_rrec | split: "|||" %}
+      {% assign pt_title = pt_rp[1] %}
+      {% assign pt_url = pt_rp[2] %}
+      {% assign pt_hist = pt_rp[3] %}
+      {% assign pt_role = pt_rp[4] %}
+      {% assign pt_cidx = forloop.index0 | modulo: 10 %}
+      {% assign pt_color = pt_palette[pt_cidx] %}
+
+      {% if pt_url != "" %}
+      <a class="video-timeline__item"
+         href="{{ pt_url | relative_url }}"
+         style="--clip-color: {{ pt_color }};">
+        <span aria-hidden="true">{% if pt_hist == "1" %}👤{% else %}🧑{% endif %}</span>
+        <span class="video-timeline__item-title">{{ pt_title | escape }}</span>
+        {% if pt_role != "" %}<span class="video-timeline__role">{{ pt_role | escape }}</span>{% endif %}
+      </a>
+      {% else %}
+      <span class="video-timeline__item video-timeline__item--static"
+            style="--clip-color: {{ pt_color }};">
+        <span aria-hidden="true">🧑</span>
+        <span class="video-timeline__item-title">{{ pt_title | escape }}</span>
+        {% if pt_role != "" %}<span class="video-timeline__role">{{ pt_role | escape }}</span>{% endif %}
+      </span>
+      {% endif %}
+    {% endfor %}
+  </div>
+</section>
+{% else %}
+
+{% assign pt_axis_start = pt_clip_st %}
+{% assign pt_max_sec = pt_axis_start %}
+{% if pt_clip_has_et and pt_clip_et > pt_max_sec %}
+  {% assign pt_max_sec = pt_clip_et %}
+{% endif %}
+
+{% assign pt_raw_segs = pt_raw_segs_str | split: "~~~" %}
+{% assign pt_sort_recs_str = "" %}
+{% for pt_srec in pt_raw_segs %}
+  {% assign pt_sp = pt_srec | split: "|||" %}
+  {% assign pt_pidx = pt_sp[0] | plus: 0 %}
+  {% assign pt_sh_st = pt_sp[1] | plus: 0 %}
+  {% assign pt_sv_st = pt_sp[2] | plus: 0 %}
+  {% assign pt_sh_et = pt_sp[3] | plus: 0 %}
+  {% assign pt_sv_et = pt_sp[4] | plus: 0 %}
+
+  {% assign pt_rp = pt_resolved_people[pt_pidx] | split: "|||" %}
+  {% assign pt_tie = pt_rp[1] | downcase %}
+
+  {% if pt_sh_st == 1 %}
+    {% assign pt_eff_st = pt_sv_st %}
+    {% if pt_eff_st < pt_axis_start %}{% assign pt_eff_st = pt_axis_start %}{% endif %}
+    {% assign pt_sort_key = pt_eff_st | plus: 20000000 %}
+    {% if pt_eff_st > pt_max_sec %}{% assign pt_max_sec = pt_eff_st %}{% endif %}
+    {% if pt_sh_et == 0 and pt_clip_has_et == false %}
+      {% assign pt_st_pad = pt_eff_st | plus: 15 %}
+      {% if pt_st_pad > pt_max_sec %}{% assign pt_max_sec = pt_st_pad %}{% endif %}
+    {% endif %}
+  {% else %}
+    {% assign pt_eff_st = pt_axis_start %}
+    {% if pt_sh_et == 1 %}
+      {% assign pt_sort_key = pt_eff_st | plus: 20000000 %}
+    {% else %}
+      {% assign pt_sort_key = "10000000" %}
+    {% endif %}
+  {% endif %}
+
+  {% if pt_sh_et == 1 %}
+    {% assign pt_eff_et = pt_sv_et %}
+    {% if pt_clip_has_et and pt_eff_et > pt_clip_et %}{% assign pt_eff_et = pt_clip_et %}{% endif %}
+    {% if pt_eff_et > pt_max_sec %}{% assign pt_max_sec = pt_eff_et %}{% endif %}
+  {% endif %}
+
+  {% assign pt_sort_row = pt_sort_key | append: "|||" | append: pt_tie | append: "|||" | append: forloop.index0 | append: "|||_" %}
+  {% if forloop.first %}
+    {% assign pt_sort_recs_str = pt_sort_row %}
+  {% else %}
+    {% assign pt_sort_recs_str = pt_sort_recs_str | append: "~~~" | append: pt_sort_row %}
+  {% endif %}
+{% endfor %}
+
+{% if pt_clip_has_et and pt_clip_et > pt_axis_start %}
+  {% assign pt_axis_end = pt_clip_et %}
+{% elsif pt_max_sec > pt_axis_start %}
+  {% assign pt_axis_end = pt_max_sec %}
+{% else %}
+  {% assign pt_axis_end = pt_axis_start | plus: 100 %}
+{% endif %}
+{% assign pt_axis_span = pt_axis_end | minus: pt_axis_start %}
+{% if pt_axis_span < 1 %}{% assign pt_axis_span = 1 %}{% endif %}
+{% assign pt_open_sentinel = pt_axis_end | plus: 999999 %}
+
+{% assign pt_sorted_segs = pt_sort_recs_str | split: "~~~" | sort %}
+{% assign pt_lane_ends = "" %}
+{% assign pt_seg_lanes_str = "" %}
+
+{% for pt_srow in pt_sorted_segs %}
+  {% assign pt_srp = pt_srow | split: "|||" %}
+  {% assign pt_orig_sidx = pt_srp[2] | plus: 0 %}
+  {% assign pt_sp = pt_raw_segs[pt_orig_sidx] | split: "|||" %}
+  {% assign pt_sh_st = pt_sp[1] | plus: 0 %}
+  {% assign pt_sv_st = pt_sp[2] | plus: 0 %}
+  {% assign pt_sh_et = pt_sp[3] | plus: 0 %}
+  {% assign pt_sv_et = pt_sp[4] | plus: 0 %}
+
+  {% assign pt_c_st = pt_axis_start %}
+  {% if pt_sh_st == 1 and pt_sv_st > pt_axis_start %}
+    {% assign pt_c_st = pt_sv_st %}
+  {% endif %}
+
+  {% if pt_sh_et == 1 %}
+    {% assign pt_c_et_lane = pt_sv_et %}
+    {% if pt_clip_has_et and pt_c_et_lane > pt_clip_et %}{% assign pt_c_et_lane = pt_clip_et %}{% endif %}
+  {% elsif pt_clip_has_et %}
+    {% assign pt_c_et_lane = pt_clip_et %}
+  {% else %}
+    {% assign pt_c_et_lane = pt_open_sentinel %}
+  {% endif %}
+  {% if pt_c_et_lane <= pt_c_st %}
+    {% assign pt_c_et_lane = pt_c_st | plus: 1 %}
+  {% endif %}
+
+  {% assign pt_lanes_arr = pt_lane_ends | split: "," %}
+  {% assign pt_assigned = -1 %}
+  {% assign pt_next_lanes = "" %}
+  {% for pt_le in pt_lanes_arr %}
+    {% assign pt_le_num = pt_le | plus: 0 %}
+    {% if pt_assigned == -1 and pt_le_num <= pt_c_st %}
+      {% assign pt_assigned = forloop.index0 %}
+      {% assign pt_upd = pt_c_et_lane %}
+    {% else %}
+      {% assign pt_upd = pt_le_num %}
+    {% endif %}
+    {% if forloop.first %}
+      {% assign pt_next_lanes = pt_upd | append: "" %}
+    {% else %}
+      {% assign pt_next_lanes = pt_next_lanes | append: "," | append: pt_upd %}
+    {% endif %}
+  {% endfor %}
+
+  {% if pt_assigned == -1 %}
+    {% assign pt_assigned = pt_lanes_arr | size %}
+    {% if pt_lane_ends == "" %}
+      {% assign pt_next_lanes = pt_c_et_lane | append: "" %}
+    {% else %}
+      {% assign pt_next_lanes = pt_lane_ends | append: "," | append: pt_c_et_lane %}
+    {% endif %}
+  {% endif %}
+  {% assign pt_lane_ends = pt_next_lanes %}
+
+  {% if forloop.first %}
+    {% assign pt_seg_lanes_str = pt_assigned | append: "" %}
+  {% else %}
+    {% assign pt_seg_lanes_str = pt_seg_lanes_str | append: "," | append: pt_assigned %}
+  {% endif %}
+{% endfor %}
+
+{% assign pt_total_lanes = pt_lane_ends | split: "," | size %}
+{% if pt_total_lanes < 1 %}{% assign pt_total_lanes = 1 %}{% endif %}
+{% assign pt_track_height = pt_total_lanes | times: 12 | plus: 12 %}
+{% assign pt_seg_lanes = pt_seg_lanes_str | split: "," %}
+
+{% assign pt_ast_hrs = pt_axis_start | divided_by: 3600 %}
+{% assign pt_ast_rem = pt_axis_start | modulo: 3600 %}
+{% assign pt_ast_mins = pt_ast_rem | divided_by: 60 %}
+{% assign pt_ast_secs = pt_ast_rem | modulo: 60 %}
+{% if pt_ast_hrs > 0 %}
+  {% assign pt_ast_fmt = pt_ast_hrs | append: ":" %}
+  {% if pt_ast_mins < 10 %}{% assign pt_ast_fmt = pt_ast_fmt | append: "0" %}{% endif %}
+  {% assign pt_ast_fmt = pt_ast_fmt | append: pt_ast_mins | append: ":" %}
+{% else %}
+  {% assign pt_ast_fmt = pt_ast_mins | append: ":" %}
+{% endif %}
+{% if pt_ast_secs < 10 %}{% assign pt_ast_fmt = pt_ast_fmt | append: "0" %}{% endif %}
+{% assign pt_ast_fmt = pt_ast_fmt | append: pt_ast_secs %}
+
+{% if pt_clip_has_et %}
+  {% assign pt_aet_hrs = pt_clip_et | divided_by: 3600 %}
+  {% assign pt_aet_rem = pt_clip_et | modulo: 3600 %}
+  {% assign pt_aet_mins = pt_aet_rem | divided_by: 60 %}
+  {% assign pt_aet_secs = pt_aet_rem | modulo: 60 %}
+  {% if pt_aet_hrs > 0 %}
+    {% assign pt_aet_fmt = pt_aet_hrs | append: ":" %}
+    {% if pt_aet_mins < 10 %}{% assign pt_aet_fmt = pt_aet_fmt | append: "0" %}{% endif %}
+    {% assign pt_aet_fmt = pt_aet_fmt | append: pt_aet_mins | append: ":" %}
+  {% else %}
+    {% assign pt_aet_fmt = pt_aet_mins | append: ":" %}
+  {% endif %}
+  {% if pt_aet_secs < 10 %}{% assign pt_aet_fmt = pt_aet_fmt | append: "0" %}{% endif %}
+  {% assign pt_aet_fmt = pt_aet_fmt | append: pt_aet_secs %}
+  {% assign pt_end_scale_label = "100% (" | append: pt_aet_fmt | append: ")" %}
+{% else %}
+  {% assign pt_end_scale_label = "100%" %}
+{% endif %}
+
+{% assign pt_is_youtube = false %}
+{% if pt_clip.youtube_id and pt_clip.youtube_id != "" %}
+  {% assign pt_is_youtube = true %}
+{% endif %}
+
+<section class="video-timeline people-timeline"
+         data-timeline-kind="people"
+         aria-label="People in this clip"
+         data-axis-start="{{ pt_axis_start }}"
+         data-fixed-end="{% if pt_clip_has_et %}{{ pt_clip_et }}{% endif %}"
+         data-max-known="{{ pt_max_sec }}">
+  <div class="video-timeline__header">
+    <h4 class="video-timeline__heading">People in this clip</h4>
+    <div class="video-timeline__meta">
+      <span>{{ pt_people_count }} {% if pt_people_count == 1 %}person{% else %}people{% endif %}</span>
+    </div>
+  </div>
+
+  <div class="video-timeline__bar-wrap">
+    <div class="video-timeline__tooltip" hidden></div>
+    <div class="video-timeline__scale" aria-hidden="true">
+      <span class="video-timeline__start-label">0% ({{ pt_ast_fmt }})</span>
+      <span>25%</span>
+      <span>50%</span>
+      <span>75%</span>
+      <span class="video-timeline__end-label">{{ pt_end_scale_label }}</span>
+    </div>
+    <div class="video-timeline__track" style="height: {{ pt_track_height }}px;">
+      <span class="video-timeline__gridline" style="left: 25%;"></span>
+      <span class="video-timeline__gridline" style="left: 50%;"></span>
+      <span class="video-timeline__gridline" style="left: 75%;"></span>
+
+      {% for pt_srow in pt_sorted_segs %}
+        {% assign pt_srp = pt_srow | split: "|||" %}
+        {% assign pt_orig_sidx = pt_srp[2] | plus: 0 %}
+        {% assign pt_sp = pt_raw_segs[pt_orig_sidx] | split: "|||" %}
+        {% assign pt_pidx = pt_sp[0] | plus: 0 %}
+        {% assign pt_sh_st = pt_sp[1] | plus: 0 %}
+        {% assign pt_sv_st = pt_sp[2] | plus: 0 %}
+        {% assign pt_sh_et = pt_sp[3] | plus: 0 %}
+        {% assign pt_sv_et = pt_sp[4] | plus: 0 %}
+
+        {% assign pt_rp = pt_resolved_people[pt_pidx] | split: "|||" %}
+        {% assign pt_title = pt_rp[1] %}
+        {% assign pt_role = pt_rp[4] %}
+
+        {% assign pt_cidx = pt_pidx | modulo: 10 %}
+        {% assign pt_color = pt_palette[pt_cidx] %}
+        {% assign pt_lane_num = pt_seg_lanes[forloop.index0] | plus: 0 %}
+        {% assign pt_top_px = pt_lane_num | times: 12 | plus: 8 %}
+
+        {% assign pt_st_num = pt_axis_start %}
+        {% if pt_sh_st == 1 and pt_sv_st > pt_axis_start %}
+          {% assign pt_st_num = pt_sv_st %}
+        {% endif %}
+
+        {% assign pt_has_known_et = false %}
+        {% assign pt_et_num = pt_axis_end %}
+        {% if pt_sh_et == 1 %}
+          {% assign pt_has_known_et = true %}
+          {% assign pt_et_num = pt_sv_et %}
+          {% if pt_clip_has_et and pt_et_num > pt_clip_et %}{% assign pt_et_num = pt_clip_et %}{% endif %}
+        {% elsif pt_clip_has_et %}
+          {% assign pt_has_known_et = true %}
+          {% assign pt_et_num = pt_clip_et %}
+        {% endif %}
+
+        {% if pt_sh_st == 0 and pt_sh_et == 0 %}
+          {% assign pt_range_fmt = "Full clip" %}
+        {% else %}
+          {% assign pt_st_hrs = pt_st_num | divided_by: 3600 %}
+          {% assign pt_st_rem = pt_st_num | modulo: 3600 %}
+          {% assign pt_st_mins = pt_st_rem | divided_by: 60 %}
+          {% assign pt_st_secs = pt_st_rem | modulo: 60 %}
+          {% if pt_st_hrs > 0 %}
+            {% assign pt_st_fmt = pt_st_hrs | append: ":" %}
+            {% if pt_st_mins < 10 %}{% assign pt_st_fmt = pt_st_fmt | append: "0" %}{% endif %}
+            {% assign pt_st_fmt = pt_st_fmt | append: pt_st_mins | append: ":" %}
+          {% else %}
+            {% assign pt_st_fmt = pt_st_mins | append: ":" %}
+          {% endif %}
+          {% if pt_st_secs < 10 %}{% assign pt_st_fmt = pt_st_fmt | append: "0" %}{% endif %}
+          {% assign pt_st_fmt = pt_st_fmt | append: pt_st_secs %}
+
+          {% if pt_has_known_et %}
+            {% assign pt_et_hrs = pt_et_num | divided_by: 3600 %}
+            {% assign pt_et_rem = pt_et_num | modulo: 3600 %}
+            {% assign pt_et_mins = pt_et_rem | divided_by: 60 %}
+            {% assign pt_et_secs = pt_et_rem | modulo: 60 %}
+            {% if pt_et_hrs > 0 %}
+              {% assign pt_et_fmt = pt_et_hrs | append: ":" %}
+              {% if pt_et_mins < 10 %}{% assign pt_et_fmt = pt_et_fmt | append: "0" %}{% endif %}
+              {% assign pt_et_fmt = pt_et_fmt | append: pt_et_mins | append: ":" %}
+            {% else %}
+              {% assign pt_et_fmt = pt_et_mins | append: ":" %}
+            {% endif %}
+            {% if pt_et_secs < 10 %}{% assign pt_et_fmt = pt_et_fmt | append: "0" %}{% endif %}
+            {% assign pt_et_fmt = pt_et_fmt | append: pt_et_secs %}
+          {% else %}
+            {% assign pt_et_fmt = "End" %}
+          {% endif %}
+          {% assign pt_range_fmt = pt_st_fmt | append: " – " | append: pt_et_fmt %}
+        {% endif %}
+
+        {% assign pt_rel_st = pt_st_num | minus: pt_axis_start %}
+        {% if pt_rel_st < 0 %}{% assign pt_rel_st = 0 %}{% endif %}
+        {% assign pt_left_pct = pt_rel_st | times: 100.0 | divided_by: pt_axis_span | round: 3 %}
+        {% assign pt_span_sec = pt_et_num | minus: pt_st_num %}
+        {% if pt_span_sec < 0 %}{% assign pt_span_sec = 0 %}{% endif %}
+        {% assign pt_width_pct = pt_span_sec | times: 100.0 | divided_by: pt_axis_span | round: 3 %}
+
+        {% capture pt_tip_label %}{{ pt_title }}{% if pt_role != "" %} · {{ pt_role }}{% endif %} ({{ pt_range_fmt }}){% endcapture %}
+
+        {% if pt_is_youtube %}
+          <button type="button"
+                  class="video-timeline__seg{% unless pt_has_known_et %} video-timeline__seg--open{% endunless %}"
+                  data-person-idx="{{ pt_pidx }}"
+                  data-seek="{{ pt_st_num }}"
+                  data-start="{{ pt_st_num }}"
+                  data-end="{% if pt_has_known_et %}{{ pt_et_num }}{% endif %}"
+                  data-label="{{ pt_tip_label | escape }}"
+                  aria-label="Play {{ pt_tip_label | escape }}"
+                  style="top: {{ pt_top_px }}px; left: {{ pt_left_pct }}%; width: {{ pt_width_pct }}%; --clip-color: {{ pt_color }};"></button>
+        {% else %}
+          <span class="video-timeline__seg video-timeline__seg--static{% unless pt_has_known_et %} video-timeline__seg--open{% endunless %}"
+                tabindex="0"
+                data-person-idx="{{ pt_pidx }}"
+                data-start="{{ pt_st_num }}"
+                data-end="{% if pt_has_known_et %}{{ pt_et_num }}{% endif %}"
+                data-label="{{ pt_tip_label | escape }}"
+                aria-label="{{ pt_tip_label | escape }}"
+                style="top: {{ pt_top_px }}px; left: {{ pt_left_pct }}%; width: {{ pt_width_pct }}%; --clip-color: {{ pt_color }};"></span>
+        {% endif %}
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="video-timeline__list">
+    {% for pt_rrec in pt_resolved_people %}
+      {% assign pt_pidx = forloop.index0 %}
+      {% assign pt_rp = pt_rrec | split: "|||" %}
+      {% assign pt_title = pt_rp[1] %}
+      {% assign pt_url = pt_rp[2] %}
+      {% assign pt_hist = pt_rp[3] %}
+      {% assign pt_role = pt_rp[4] %}
+      {% assign pt_cidx = pt_pidx | modulo: 10 %}
+      {% assign pt_color = pt_palette[pt_cidx] %}
+
+      <div class="video-timeline__item"
+           data-person-idx="{{ pt_pidx }}"
+           style="--clip-color: {{ pt_color }};">
+        {% if pt_url != "" %}
+          <a class="video-timeline__person-link" href="{{ pt_url | relative_url }}">
+            <span aria-hidden="true">{% if pt_hist == "1" %}👤{% else %}🧑{% endif %}</span>
+            <span class="video-timeline__item-title">{{ pt_title | escape }}</span>
+          </a>
+        {% else %}
+          <span class="video-timeline__item-title"><span aria-hidden="true">🧑 </span>{{ pt_title | escape }}</span>
+        {% endif %}
+        {% if pt_role != "" %}<span class="video-timeline__role">{{ pt_role | escape }}</span>{% endif %}
+
+        {% for pt_srec in pt_raw_segs %}
+          {% assign pt_sp = pt_srec | split: "|||" %}
+          {% assign pt_s_pidx = pt_sp[0] | plus: 0 %}
+          {% if pt_s_pidx == pt_pidx %}
+            {% assign pt_sh_st = pt_sp[1] | plus: 0 %}
+            {% assign pt_sv_st = pt_sp[2] | plus: 0 %}
+            {% assign pt_sh_et = pt_sp[3] | plus: 0 %}
+            {% assign pt_sv_et = pt_sp[4] | plus: 0 %}
+
+            {% if pt_sh_st == 0 and pt_sh_et == 0 %}
+              <span class="video-timeline__item-time">Full clip</span>
+            {% else %}
+              {% assign pt_st_num = pt_axis_start %}
+              {% if pt_sh_st == 1 and pt_sv_st > pt_axis_start %}
+                {% assign pt_st_num = pt_sv_st %}
+              {% endif %}
+              {% assign pt_has_known_et = false %}
+              {% assign pt_et_num = pt_axis_end %}
+              {% if pt_sh_et == 1 %}
+                {% assign pt_has_known_et = true %}
+                {% assign pt_et_num = pt_sv_et %}
+                {% if pt_clip_has_et and pt_et_num > pt_clip_et %}{% assign pt_et_num = pt_clip_et %}{% endif %}
+              {% elsif pt_clip_has_et %}
+                {% assign pt_has_known_et = true %}
+                {% assign pt_et_num = pt_clip_et %}
+              {% endif %}
+
+              {% assign pt_st_hrs = pt_st_num | divided_by: 3600 %}
+              {% assign pt_st_rem = pt_st_num | modulo: 3600 %}
+              {% assign pt_st_mins = pt_st_rem | divided_by: 60 %}
+              {% assign pt_st_secs = pt_st_rem | modulo: 60 %}
+              {% if pt_st_hrs > 0 %}
+                {% assign pt_st_fmt = pt_st_hrs | append: ":" %}
+                {% if pt_st_mins < 10 %}{% assign pt_st_fmt = pt_st_fmt | append: "0" %}{% endif %}
+                {% assign pt_st_fmt = pt_st_fmt | append: pt_st_mins | append: ":" %}
+              {% else %}
+                {% assign pt_st_fmt = pt_st_mins | append: ":" %}
+              {% endif %}
+              {% if pt_st_secs < 10 %}{% assign pt_st_fmt = pt_st_fmt | append: "0" %}{% endif %}
+              {% assign pt_st_fmt = pt_st_fmt | append: pt_st_secs %}
+
+              {% if pt_has_known_et %}
+                {% assign pt_et_hrs = pt_et_num | divided_by: 3600 %}
+                {% assign pt_et_rem = pt_et_num | modulo: 3600 %}
+                {% assign pt_et_mins = pt_et_rem | divided_by: 60 %}
+                {% assign pt_et_secs = pt_et_rem | modulo: 60 %}
+                {% if pt_et_hrs > 0 %}
+                  {% assign pt_et_fmt = pt_et_hrs | append: ":" %}
+                  {% if pt_et_mins < 10 %}{% assign pt_et_fmt = pt_et_fmt | append: "0" %}{% endif %}
+                  {% assign pt_et_fmt = pt_et_fmt | append: pt_et_mins | append: ":" %}
+                {% else %}
+                  {% assign pt_et_fmt = pt_et_mins | append: ":" %}
+                {% endif %}
+                {% if pt_et_secs < 10 %}{% assign pt_et_fmt = pt_et_fmt | append: "0" %}{% endif %}
+                {% assign pt_et_fmt = pt_et_fmt | append: pt_et_secs %}
+              {% else %}
+                {% assign pt_et_fmt = "End" %}
+              {% endif %}
+              {% assign pt_range_fmt = pt_st_fmt | append: " – " | append: pt_et_fmt %}
+
+              {% if pt_is_youtube %}
+                <button type="button"
+                        class="video-timeline__item-time video-timeline__seek-btn"
+                        data-seek="{{ pt_st_num }}"
+                        title="Jump to {{ pt_st_fmt }} in video">▶ {{ pt_range_fmt }}</button>
+              {% else %}
+                <span class="video-timeline__item-time">{{ pt_range_fmt }}</span>
+              {% endif %}
+            {% endif %}
+          {% endif %}
+        {% endfor %}
+      </div>
+    {% endfor %}
+  </div>
+</section>
+
+<script>
+(function() {
+  var formatTime = function(sec) {
+    var s = Math.max(0, Math.floor(sec));
+    var hrs = Math.floor(s / 3600);
+    var rem = s % 3600;
+    var mins = Math.floor(rem / 60);
+    var secs = rem % 60;
+    var secStr = secs < 10 ? "0" + secs : "" + secs;
+    if (hrs > 0) {
+      var minStr = mins < 10 ? "0" + mins : "" + mins;
+      return hrs + ":" + minStr + ":" + secStr;
+    }
+    return mins + ":" + secStr;
+  };
+
+  var containers = document.querySelectorAll('.people-timeline[data-timeline-kind="people"]');
+  for (var c = 0; c < containers.length; c++) {
+    (function(root) {
+      var segs = root.querySelectorAll(".video-timeline__seg");
+      var items = root.querySelectorAll(".video-timeline__item");
+      var seekEls = root.querySelectorAll("[data-seek]");
+      var tooltip = root.querySelector(".video-timeline__tooltip");
+      var endLabel = root.querySelector(".video-timeline__end-label");
+      var barWrap = root.querySelector(".video-timeline__bar-wrap");
+      var axisStart = parseFloat(root.getAttribute("data-axis-start")) || 0;
+      var fixedEndRaw = root.getAttribute("data-fixed-end");
+      var fixedEnd = (fixedEndRaw !== null && fixedEndRaw !== "") ? parseFloat(fixedEndRaw) : null;
+      var maxKnown = parseFloat(root.getAttribute("data-max-known")) || 0;
+
+      var segsByPerson = {};
+      var itemByPerson = {};
+      var i;
+      for (i = 0; i < segs.length; i++) {
+        var pidx = segs[i].getAttribute("data-person-idx");
+        if (!segsByPerson[pidx]) {
+          segsByPerson[pidx] = [];
+        }
+        segsByPerson[pidx].push(segs[i]);
+      }
+      for (i = 0; i < items.length; i++) {
+        itemByPerson[items[i].getAttribute("data-person-idx")] = items[i];
+      }
+
+      var activatePerson = function(pidx, focalSeg) {
+        root.classList.add("has-active");
+        for (var k in segsByPerson) {
+          if (Object.prototype.hasOwnProperty.call(segsByPerson, k)) {
+            var list = segsByPerson[k];
+            for (var s = 0; s < list.length; s++) {
+              list[s].classList.toggle("is-active", k === pidx);
+            }
+          }
+        }
+        for (var m in itemByPerson) {
+          if (Object.prototype.hasOwnProperty.call(itemByPerson, m)) {
+            itemByPerson[m].classList.toggle("is-active", m === pidx);
+          }
+        }
+        var targetSeg = focalSeg || (segsByPerson[pidx] && segsByPerson[pidx][0]);
+        if (tooltip && targetSeg && barWrap) {
+          tooltip.textContent = targetSeg.getAttribute("data-label") || "";
+          tooltip.hidden = false;
+          var wrapWidth = barWrap.clientWidth || 1;
+          var segCenter = targetSeg.offsetLeft + (targetSeg.offsetWidth / 2);
+          var tipHalf = Math.min(150, (tooltip.offsetWidth || 130) / 2);
+          var clamped = Math.max(tipHalf, Math.min(wrapWidth - tipHalf, segCenter));
+          tooltip.style.left = clamped + "px";
+        }
+      };
+
+      var clearActive = function() {
+        root.classList.remove("has-active");
+        for (var k in segsByPerson) {
+          if (Object.prototype.hasOwnProperty.call(segsByPerson, k)) {
+            var list = segsByPerson[k];
+            for (var s = 0; s < list.length; s++) {
+              list[s].classList.remove("is-active");
+            }
+          }
+        }
+        for (var m in itemByPerson) {
+          if (Object.prototype.hasOwnProperty.call(itemByPerson, m)) {
+            itemByPerson[m].classList.remove("is-active");
+          }
+        }
+        if (tooltip) {
+          tooltip.hidden = true;
+        }
+      };
+
+      for (i = 0; i < segs.length; i++) {
+        (function(segEl) {
+          var pidx = segEl.getAttribute("data-person-idx");
+          segEl.addEventListener("mouseenter", function() { activatePerson(pidx, segEl); });
+          segEl.addEventListener("focus", function() { activatePerson(pidx, segEl); });
+          segEl.addEventListener("mouseleave", clearActive);
+          segEl.addEventListener("blur", clearActive);
+        })(segs[i]);
+      }
+
+      for (i = 0; i < items.length; i++) {
+        (function(itemEl) {
+          var pidx = itemEl.getAttribute("data-person-idx");
+          itemEl.addEventListener("mouseenter", function() { activatePerson(pidx, null); });
+          itemEl.addEventListener("focusin", function() { activatePerson(pidx, null); });
+          itemEl.addEventListener("mouseleave", clearActive);
+          itemEl.addEventListener("focusout", clearActive);
+        })(items[i]);
+      }
+
+      for (i = 0; i < seekEls.length; i++) {
+        (function(btn) {
+          btn.addEventListener("click", function() {
+            var targetSec = parseFloat(btn.getAttribute("data-seek"));
+            if (isNaN(targetSec)) {
+              return;
+            }
+            var player = window.ytplayers && window.ytplayers["videoid_1"];
+            if (player && typeof player.seekTo === "function") {
+              player.seekTo(targetSec, true);
+              if (typeof player.playVideo === "function") {
+                player.playVideo();
+              }
+              var playerWrap = document.querySelector(".standalone-clip-player");
+              if (playerWrap && playerWrap.getBoundingClientRect().top < 0) {
+                playerWrap.scrollIntoView({ behavior: "smooth", block: "center" });
+              }
+            }
+          });
+        })(seekEls[i]);
+      }
+
+      var applyDuration = function(rawDur) {
+        if (!rawDur || rawDur <= 0 || fixedEnd !== null) {
+          return;
+        }
+        var axisEnd = Math.max(rawDur, maxKnown, axisStart + 1);
+        var axisSpan = Math.max(1, axisEnd - axisStart);
+        for (var j = 0; j < segs.length; j++) {
+          var el = segs[j];
+          var st = Math.max(axisStart, parseFloat(el.getAttribute("data-start")) || axisStart);
+          var etRaw = el.getAttribute("data-end");
+          var et = (etRaw !== null && etRaw !== "") ? parseFloat(etRaw) : axisEnd;
+          var leftPct = Math.max(0, Math.min(100, ((st - axisStart) / axisSpan) * 100));
+          var widthPct = Math.max(0, Math.min(100 - leftPct, (Math.max(0, et - st) / axisSpan) * 100));
+          el.style.left = leftPct.toFixed(3) + "%";
+          el.style.width = widthPct.toFixed(3) + "%";
+          el.classList.remove("video-timeline__seg--open");
+        }
+        if (endLabel) {
+          endLabel.textContent = "100% (" + formatTime(axisEnd) + ")";
+        }
+      };
+
+      if (fixedEnd === null) {
+        if (window.ytplayers && window.ytplayers["videoid_1"] && typeof window.ytplayers["videoid_1"].getDuration === "function") {
+          var existingDur = window.ytplayers["videoid_1"].getDuration();
+          if (existingDur && existingDur > 0) {
+            applyDuration(existingDur);
+          }
+        }
+        if (window.players && window.players["videoid_1"]) {
+          var origReady = window.players["videoid_1"].onReady;
+          window.players["videoid_1"].onReady = function(event) {
+            if (typeof origReady === "function") {
+              origReady(event);
+            }
+            if (event && event.target && typeof event.target.getDuration === "function") {
+              applyDuration(event.target.getDuration());
+            }
+          };
+        }
+      }
+    })(containers[c]);
+  }
+})();
+</script>
+{% endunless %}
+{% endif %}

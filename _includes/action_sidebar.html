@@ -36,7 +36,9 @@
     </a>
     {% endunless %}
     {% assign show_clip_btn = false %}
-    {% if page.clips and page.clips.size > 0 %}
+    {% if effective_page_clips and effective_page_clips.size > 0 %}
+      {% assign show_clip_btn = true %}
+    {% elsif page.clips and page.clips.size > 0 %}
       {% assign show_clip_btn = true %}
     {% elsif page.crossref or page.collection %}
       {% assign show_clip_btn = true %}
@@ -58,7 +60,7 @@
       <h4 class="sidebar-box__heading">Also referenced in:</h4>
       <div class="sidebar-box__chips">
       {% for bl in include.backlinks %}
-        <a class="sidebar-box__chip" href="{{ bl.url | relative_url }}">{% include collection_emoji.html collection=bl.collection %}{{ bl.title | escape }}</a>
+        <a class="sidebar-box__chip" href="{{ bl.url | relative_url }}">{% include collection_emoji.html collection=bl.collection doc=bl %}{{ bl.title | escape }}</a>
       {% endfor %}
       </div>
     </div>

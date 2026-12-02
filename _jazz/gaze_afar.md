@@ -1,7 +1,7 @@
 ---
 layout: post
 title: "Gaze Afar"
-clips: [jazz_abc3_gaze_afar]
+clips: []
 featured-img: 'gaze_afar'
 ---
 

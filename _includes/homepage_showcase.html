@@ -1,5 +1,9 @@
 {% assign spotlight_specs = "jazz|Solo Jazz Move of the Day|jazz,historical_figures|Historical Figure of the Week|figures,routines|Routine of the Month|routines" | split: "," %}
-{% assign showcase_categories = "jazz|Solo Jazz|/solo_jazz/|jazz,routines|Routines|/routines/|routines,historical_clips|Historical Clips|/historical_clips/|historical-clips,historical_figures|Historical Figures|/historical_figures/|historical-figures,aerials|Aerials|/aerials/|aerials,events|Events|/events/|events" | split: "," %}
+{% assign showcase_categories = "jazz|Solo Jazz|/solo_jazz/|jazz,routines|Routines|/routines/|routines,historical_clips|Historical Clips|/historical_clips/|historical-clips,historical_figures|Historical Figures|/historical_figures/|historical-figures,people|People|/people/|people,aerials|Aerials|/aerials/|aerials,events|Events|/events/|events" | split: "," %}
+{% include prefetch_tagged_clips.html %}
+{% assign clips_with_people = pf_clips_people %}
+{% assign clips_with_segments = pf_clips_segments %}
+{% assign non_hist_people = site.people | where_exp: "d", "d.historical_figure != true" %}
 {% assign build_epoch = site.time | date: "%s" | plus: 0 %}
 {% assign build_year = site.time | date: "%Y" | plus: 0 %}
 {% assign build_month = site.time | date: "%-m" | plus: 0 %}
@@ -15,7 +19,11 @@
           {% assign sp_key = sp_parts[0] %}
           {% assign sp_label = sp_parts[1] %}
           {% assign sp_theme = sp_parts[2] %}
-          {% assign sp_docs = site[sp_key] %}
+          {% if sp_key == "historical_figures" %}
+            {% assign sp_docs = site.people | where: "historical_figure", true %}
+          {% else %}
+            {% assign sp_docs = site[sp_key] %}
+          {% endif %}
 
           {% assign valid_count = 0 %}
           {% for d in sp_docs %}
@@ -45,8 +53,10 @@
               {% unless doc.layout == "redirect" %}
                 {% assign d_title = doc.title | strip_html | strip %}
                 {% assign d_url = doc.url | relative_url %}
-                {% if doc.clips %}
-                  {% assign d_clips_direct = doc.clips | size %}
+                {% include person_clips_resolve.html person_doc=doc clips_with_people=clips_with_people clips_with_segments=clips_with_segments %}
+                {% assign d_eff_clips = resolved_person_clips %}
+                {% if d_eff_clips %}
+                  {% assign d_clips_direct = d_eff_clips | size %}
                 {% else %}
                   {% assign d_clips_direct = 0 %}
                 {% endif %}
@@ -60,9 +70,10 @@
                 {% assign d_thumb = "" %}
                 {% if doc.featured-img and doc.featured-img != "" %}
                   {% assign d_thumb = "/assets/img/posts/" | append: doc.featured-img | append: "_thumb.jpg" | relative_url %}
-                {% elsif doc.clips and doc.clips.size > 0 %}
-                  {% for cid in doc.clips %}
-                    {% assign c_obj = site.clips | where: "clip_id", cid | first %}
+                {% elsif d_eff_clips and d_eff_clips.size > 0 %}
+                  {% for cid in d_eff_clips %}
+                    {% assign base_cid = cid | split: "#" | first %}
+                    {% assign c_obj = site.clips | where: "clip_id", base_cid | first %}
                     {% if c_obj %}
                       {% if c_obj.featured-img and c_obj.featured-img != "" %}
                         {% assign d_thumb = "/assets/img/posts/" | append: c_obj.featured-img | append: "_thumb.jpg" | relative_url %}
@@ -134,6 +145,9 @@
           <button type="button" class="lucky-bar__btn" data-lucky="routines"><span aria-hidden="true">👯</span><span>Routine</span></button>
           <button type="button" class="lucky-bar__btn" data-lucky="historical_clips"><span aria-hidden="true">📽️</span><span>Historical Clip</span></button>
           <button type="button" class="lucky-bar__btn" data-lucky="historical_figures"><span aria-hidden="true">👤</span><span>Historical Figure</span></button>
+          {% if non_hist_people.size > 0 %}
+          <button type="button" class="lucky-bar__btn" data-lucky="people"><span aria-hidden="true">👥</span><span>Person</span></button>
+          {% endif %}
           <button type="button" class="lucky-bar__btn" data-lucky="aerials"><span aria-hidden="true">🤸</span><span>Aerial</span></button>
           <button type="button" class="lucky-bar__btn" data-lucky="events"><span aria-hidden="true">📅</span><span>Event</span></button>
         </div>
@@ -261,7 +275,13 @@
     {% assign cat_title = cat_parts[1] %}
     {% assign cat_url = cat_parts[2] %}
     {% assign cat_theme = cat_parts[3] %}
-    {% assign cat_docs = site[cat_key] %}
+    {% if cat_key == "historical_figures" %}
+      {% assign cat_docs = site.people | where: "historical_figure", true %}
+    {% elsif cat_key == "people" %}
+      {% assign cat_docs = non_hist_people %}
+    {% else %}
+      {% assign cat_docs = site[cat_key] %}
+    {% endif %}
 
     {% assign topic_count = 0 %}
     {% assign category_clip_count = 0 %}
@@ -270,11 +290,8 @@
     {% for doc in cat_docs %}
       {% unless doc.layout == "redirect" %}
         {% assign topic_count = topic_count | plus: 1 %}
-        {% if doc.clips %}
-          {% assign doc_clips_direct = doc.clips | size %}
-        {% else %}
-          {% assign doc_clips_direct = 0 %}
-        {% endif %}
+        {% include person_clips_resolve.html person_doc=doc clips_with_people=clips_with_people clips_with_segments=clips_with_segments %}
+        {% assign doc_clips_direct = resolved_person_clips | size %}
         {% if doc.crossref and doc.crossref_id %}
           {% assign doc_clips_crossref = site.clips | where: doc.crossref, doc.crossref_id | size %}
         {% else %}

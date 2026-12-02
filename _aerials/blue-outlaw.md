@@ -1,7 +1,7 @@
 ---
 layout: post
 title: "Blue Outlaw"
-clips: [hellzapoppin_blue_outlaw, shimmytown_blue_outlaw, kenny_delilah_blue_outlaw]
+clips: []
 redirect_from:
   - /aerials/2020-02-12-blue-outlaw/
 ---

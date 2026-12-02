@@ -1,7 +1,7 @@
 ---
 layout: post
 title: "Side Fireman's Toss"
-clips: [ch_2017_side_firemans_toss]
+clips: []
 redirect_from:
   - /aerials/2020-02-27-side-fireman-toss/
 ---

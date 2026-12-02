@@ -18,12 +18,14 @@ from clip_utils import (  # noqa: E402
     associate_clip_with_pages,
     build_clip_frontmatter,
     collections_map,
+    ensure_person_page,
     fetch_clip_metadata,
     format_clip_markdown,
     generate_unique_clip_id,
     load_existing_clips,
     parse_media_source,
     parse_meta_pairs,
+    parse_person_specs,
     parse_time_to_seconds,
     prompt_clip_type,
     prompt_event,
@@ -43,6 +45,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate Clip Metadata (YouTube or Instagram)")
     parser.add_argument("clip_id", nargs="?", default=None, help="YouTube ID/URL or Instagram URL")
     parser.add_argument("-e", "--event", default=None, help="Event ID to tag on the clip")
+    parser.add_argument(
+        "-p",
+        "--person",
+        action="append",
+        default=[],
+        metavar="PERSON[@START-END]",
+        help="Identify person in clip (e.g. frankie_manning or chester_whitmore:0:42-3:35); repeatable",
+    )
+    parser.add_argument(
+        "--create-people",
+        action="store_true",
+        help="Create minimal _people/<id>.md stub pages for any --person IDs not yet in _people/",
+    )
     parser.add_argument("-t", "--clip-type", choices=VALID_CLIP_TYPES, default=None)
     parser.add_argument("-m", "--meta", action="append", default=[], metavar="KEY=VALUE")
     parser.add_argument("-n", "--dry-run", action="store_true", help="Print metadata without writing")
@@ -53,6 +68,7 @@ def main(argv: list[str] | None = None) -> int:
     interactive = not args.yes
     try:
         extra_meta = parse_meta_pairs(args.meta)
+        people_list = parse_person_specs(args.person)
         raw_source = args.clip_id or input("Please enter a YouTube ID/URL or Instagram Post/Reel URL: ").strip()
         media = fetch_clip_metadata(raw_source)
     except (ValueError, RuntimeError) as exc:
@@ -107,6 +123,7 @@ def main(argv: list[str] | None = None) -> int:
         media=media,
         clip_type=clip_type,
         event=event_id,
+        people=people_list or None,
         start_time=start_time,
         end_time=end_time,
         upload_date=upload_date or None,
@@ -119,6 +136,10 @@ def main(argv: list[str] | None = None) -> int:
 
     clip_file = write_clip_file(clip_info, root_dir=args.root_dir)
     print(f"Created file: {clip_file} (reference with '{clip_id}')")
+    if args.create_people and people_list:
+        for p_entry in people_list:
+            pid = p_entry["id"] if isinstance(p_entry, dict) else str(p_entry)
+            ensure_person_page(pid, args.root_dir, create_person=True)
     if interactive:
         associate_clip_with_pages(clip_id, root_dir=args.root_dir)
     return 0

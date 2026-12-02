@@ -1,0 +1,7 @@
+{% assign pf_clips_people = site.clips | where_exp: "c", "c.people" %}
+{% assign pf_clips_segments = site.clips | where_exp: "c", "c.segments" %}
+{% assign pf_clips_aerials = site.clips | where_exp: "c", "c.aerials" %}
+{% assign pf_clips_routines = site.clips | where_exp: "c", "c.routines" %}
+{% assign pf_clips_jazz = site.clips | where_exp: "c", "c.jazz" %}
+{% assign pf_clips_hist_clips = site.clips | where_exp: "c", "c.historical_clips" %}
+{% assign pf_clips_events = site.clips | where_exp: "c", "c.events" %}
