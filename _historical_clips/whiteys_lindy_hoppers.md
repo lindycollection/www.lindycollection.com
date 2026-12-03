@@ -12,17 +12,17 @@ Whitey's Lindy Hoppers was one of the most famous groups that helped create and 
 
 It included famous members including:
 
-* [Frankie Manning](/historical_figures/frankie_manning/)
-* [Norma Miller](/historical_figures/norma_miller/)
-* [Al Minns](/historical_figures/al_minns/)
-* [Leon James](/historical_figures/leon_james/)
+* [Frankie Manning]({% link _historical_figures/frankie_manning.md %})
+* [Norma Miller]({% link _historical_figures/norma_miller.md %})
+* [Al Minns]({% link _historical_figures/al_minns.md %})
+* [Leon James]({% link _historical_figures/leon_james.md %})
 
 
 Movies where they were featured:
-* [A Day at the Races](/historical_clips/a_day_at_the_races/)
-* [Keep Punching](/historical_clips/keep-punching/)
-* [Hellzapoppin](/historical_clips/hellzapoppin/)
-* [Film Vodvil](/historical_clips/film_vodvil/)
+* [A Day at the Races]({% link _historical_clips/a_day_at_the_races.md %})
+* [Keep Punching]({% link _historical_clips/keep-punching.md %})
+* [Hellzapoppin]({% link _historical_clips/hellzapoppin.md %})
+* [Film Vodvil]({% link _historical_clips/film_vodvil.md %})
 
 
 [Wikipedia Article](https://en.wikipedia.org/wiki/Whitey%27s_Lindy_Hoppers)

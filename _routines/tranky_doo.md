@@ -32,19 +32,19 @@ The Tranky Doo is one of the three most common routines from the early era with 
 It is performed widely and well know by many dancers. 
 
 
-An early lindy hop routine which can be seen in the [Spirit Moves](/historical_clips/spirit-moves/)
+An early lindy hop routine which can be seen in the [Spirit Moves]({% link _historical_clips/spirit-moves.md %})
 
 
 ## History
 
-The Tranky Doo was choreographed by [Frankie Manning](/historical_figures/frankie_manning/) while he was in the Congaroos.
+The Tranky Doo was choreographed by [Frankie Manning]({% link _historical_figures/frankie_manning.md %}) while he was in the Congaroos.
 
 [Swungover has a good history](https://swungover.wordpress.com/2017/09/25/the-mysterious-history-of-the-tranky-doo/)
 
 And there's a bunch of writeup on the origins on [authenticjazzdance by Harri Heinila](https://authenticjazzdance.wordpress.com/2024/04/28/a-disputed-history-of-the-tranky-doo/).
 
 
-Frankie eventually created a variant which is now known as the [Frankie Doo](/routines/frankie_doo/).
+Frankie eventually created a variant which is now known as the [Frankie Doo]({% link _routines/frankie_doo.md %}).
 
 ## Common Songs
 

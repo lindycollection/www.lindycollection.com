@@ -10,4 +10,4 @@ upload_date: "2019-09-06T21:43:47-07:00"
 ---
 
 
-Kenny and Delilah starting a combination with the Horse, going into the [Basket Toss](/aerials/basket-toss/) specifically [here](/clips/CH2019OLFBasketToss/)
+Kenny and Delilah starting a combination with the Horse, going into the [Basket Toss]({% link _aerials/basket-toss.md %}) specifically [here]({% link _clips/CH2019OLFBasketToss.md %})

@@ -8,7 +8,7 @@ redirect_from:
   - /historical_clips/leonard_reed
 ---
 
-One of the original cheoreographers of the [Shim Sham](/routines/shim_sham/)
+One of the original cheoreographers of the [Shim Sham]({% link _routines/shim_sham.md %})
 
 Other resources about Leonard Reed: 
 

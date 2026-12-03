@@ -15,9 +15,9 @@ clips: [
 
 This is the Shim Sham
 
-Choreographed by Willie Bryant and [Leonard Reed](/historical_figures/leonard_reed/)
+Choreographed by Willie Bryant and [Leonard Reed]({% link _historical_figures/leonard_reed.md %})
 
-This version was popularized by [Frankie Manning](/historical_figures/frankie_manning/).
+This version was popularized by [Frankie Manning]({% link _historical_figures/frankie_manning.md %}).
 
 It's commonly performed to 
 

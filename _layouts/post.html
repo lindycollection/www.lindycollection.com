@@ -33,10 +33,11 @@ layout: compress
     {% assign candidate_docs = site.documents | where_exp: "doc", "doc.url != page.url" %}
     {% assign bl1 = candidate_docs | where_exp: "doc", "doc.clips contains page.clip_id" %}
     {% assign bl2 = candidate_docs | where_exp: "doc", "doc.content contains page.clip_id" %}
-    {% assign backlinks = bl1 | concat: bl2 %}
+    {% assign bl3 = candidate_docs | where_exp: "doc", "doc.content contains check_str" %}
+    {% assign backlinks = bl1 | concat: bl2 | concat: bl3 %}
     {% if link_path and link_path != "" %}
-      {% assign bl3 = candidate_docs | where_exp: "doc", "doc.content contains link_path" %}
-      {% assign backlinks = backlinks | concat: bl3 %}
+      {% assign bl4 = candidate_docs | where_exp: "doc", "doc.content contains link_path" %}
+      {% assign backlinks = backlinks | concat: bl4 %}
     {% endif %}
     {% assign backlinks = backlinks | uniq %}
   {% else %}

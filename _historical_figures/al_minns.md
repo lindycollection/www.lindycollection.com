@@ -20,7 +20,7 @@ Al Minns
 
 [Wikipedia](https://en.wikipedia.org/wiki/Al_Minns)
 
-A member of  [Whitey's Lindy Hoppers](/historical_clips/whiteys_lindy_hoppers/)
+A member of  [Whitey's Lindy Hoppers]({% link _historical_clips/whiteys_lindy_hoppers.md %})
 
 
 Biographic Articles: 

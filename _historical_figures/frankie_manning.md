@@ -84,6 +84,6 @@ Frankie was also a critical force in helping share his knowlege of Lindy Hop wit
 
 
 
-A member of  [Whitey's Lindy Hoppers](/historical_clips/whiteys_lindy_hoppers/) and the Congaroos.
+A member of  [Whitey's Lindy Hoppers]({% link _historical_clips/whiteys_lindy_hoppers.md %}) and the Congaroos.
 
-He choreographed [Tranky Doo](/routines/tranky_doo/) and a variation the [Frankie Doo](/routines/frankie_doo/).
+He choreographed [Tranky Doo]({% link _routines/tranky_doo.md %}) and a variation the [Frankie Doo]({% link _routines/frankie_doo.md %}).
