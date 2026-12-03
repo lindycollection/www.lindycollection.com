@@ -111,7 +111,19 @@
         {% else %}
           {% assign check_str = post.url %}
         {% endif %}
-        {% assign backlinks = site.documents | where_exp: "doc", "doc.url != post.url" | where_exp: "doc", "doc.collection != 'clips'" | where_exp: "doc", "doc.content contains check_str" %}
+        {% assign link_path = post.relative_path | default: post.path %}
+        {% assign link_path_first = link_path | slice: 0 %}
+        {% if link_path_first == '/' %}
+          {% assign link_path = link_path | remove_first: '/' %}
+        {% endif %}
+        {% assign candidate_docs = site.documents | where_exp: "doc", "doc.url != post.url" | where_exp: "doc", "doc.collection != 'clips'" %}
+        {% assign bl_url = candidate_docs | where_exp: "doc", "doc.content contains check_str" %}
+        {% if link_path and link_path != "" %}
+          {% assign bl_link = candidate_docs | where_exp: "doc", "doc.content contains link_path" %}
+          {% assign backlinks = bl_url | concat: bl_link | uniq %}
+        {% else %}
+          {% assign backlinks = bl_url %}
+        {% endif %}
         {% if backlinks.size > 0 %}
           <span>{{ backlinks.size }} Cross References</span>
         {% endif %}

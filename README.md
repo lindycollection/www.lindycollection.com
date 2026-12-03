@@ -99,6 +99,18 @@ Helper scripts in `scripts/` (powered by the shared library `scripts/clip_utils.
     --yes
   ```
 
+### Linking Between Pages in Markdown
+
+You can cross-reference other collection items, posts, or standalone pages in Markdown using Jekyll's built-in `{% link %}` tag (or standard `/<collection>/<slug>/` URLs):
+
+```markdown
+The Frankie Doo was created by [Frankie Manning]({% link _historical_figures/frankie_manning.md %})
+as an evolution of the [Tranky Doo]({% link _routines/tranky_doo.md %}).
+```
+
+- **Build-time validation**: `jekyll build` fails immediately if the referenced `.md` file does not exist or is renamed.
+- **Automatic backlinks**: Both `{% link _<collection>/<page>.md %}` tags and direct `/<collection>/<page>/` URLs are automatically detected for **"Also referenced in:"** sidebar chips (`_layouts/post.html`) and **Cross References** counts (`_includes/card.html`).
+
 ## Creating a New Collection
 
 To add a new content collection to the site:

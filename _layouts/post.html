@@ -24,12 +24,30 @@ layout: compress
   {% else %}
     {% assign check_str = page.url %}
   {% endif %}
+  {% assign link_path = page.relative_path | default: page.path %}
+  {% assign link_path_first = link_path | slice: 0 %}
+  {% if link_path_first == '/' %}
+    {% assign link_path = link_path | remove_first: '/' %}
+  {% endif %}
   {% if page.collection == 'clips' and page.clip_id %}
-    {% assign bl1 = site.documents | where_exp: "doc", "doc.url != page.url" | where_exp: "doc", "doc.clips contains page.clip_id" %}
-    {% assign bl2 = site.documents | where_exp: "doc", "doc.url != page.url" | where_exp: "doc", "doc.content contains page.clip_id" %}
-    {% assign backlinks = bl1 | concat: bl2 | uniq %}
+    {% assign candidate_docs = site.documents | where_exp: "doc", "doc.url != page.url" %}
+    {% assign bl1 = candidate_docs | where_exp: "doc", "doc.clips contains page.clip_id" %}
+    {% assign bl2 = candidate_docs | where_exp: "doc", "doc.content contains page.clip_id" %}
+    {% assign backlinks = bl1 | concat: bl2 %}
+    {% if link_path and link_path != "" %}
+      {% assign bl3 = candidate_docs | where_exp: "doc", "doc.content contains link_path" %}
+      {% assign backlinks = backlinks | concat: bl3 %}
+    {% endif %}
+    {% assign backlinks = backlinks | uniq %}
   {% else %}
-    {% assign backlinks = site.documents | where_exp: "doc", "doc.url != page.url" | where_exp: "doc", "doc.collection != 'clips'" | where_exp: "doc", "doc.content contains check_str" %}
+    {% assign candidate_docs = site.documents | where_exp: "doc", "doc.url != page.url" | where_exp: "doc", "doc.collection != 'clips'" %}
+    {% assign bl_url = candidate_docs | where_exp: "doc", "doc.content contains check_str" %}
+    {% if link_path and link_path != "" %}
+      {% assign bl_link = candidate_docs | where_exp: "doc", "doc.content contains link_path" %}
+      {% assign backlinks = bl_url | concat: bl_link | uniq %}
+    {% else %}
+      {% assign backlinks = bl_url %}
+    {% endif %}
   {% endif %}
 
   {% assign all_video_clips = nil %}
