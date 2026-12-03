@@ -56,7 +56,7 @@ segments:
    - Supported tag lists per segment (each segment must include at least one tag):
      - `people`, `aerials`, `jazz`, `routines`, `historical_clips`, `events`
    - **Omit `title:`** whenever linked topic/people titles already name the segment cleanly (`video_segments_timeline.html` auto-derives display labels from linked topics first, then `people` joined with `&`).
-   - **Never generate `description:` prose** on newly proposed segments (`AGENTS.md` no-AI-content rule). Existing `description:` fields on pre-existing segments are preserved automatically.
+   - **Never auto-generate `description:` prose** as an AI agent (`AGENTS.md` no-AI-content rule). Existing `description:` fields on pre-existing segments are preserved automatically, and human reviewers can enter or edit optional `description:` notes per segment in the interactive Review UI (`human_verified: true`).
 
 3. **Competition Finals, Prelims & Jam Circles**:
    - Typical structure: Group warm-up / all-skate -> 1–2 rounds of individual couple spotlights (1–2 musical phrases each) -> final all-skate.

@@ -1968,6 +1968,29 @@
         }));
         card.appendChild(inputsRow);
 
+        var descWrap = document.createElement("div");
+        descWrap.style.marginTop = "6px";
+        var descLbl = document.createElement("label");
+        descLbl.className = "field-label";
+        descLbl.textContent = "Description (optional)";
+        var descInp = document.createElement("input");
+        descInp.type = "text";
+        descInp.placeholder = "Optional note for this segment…";
+        descInp.value = seg.description || "";
+        descInp.onfocus = function() { selectSegment(idx, false, false); };
+        descInp.oninput = function() {
+          seg.description = descInp.value;
+          scheduleAutoSave();
+        };
+        descInp.onchange = function() {
+          seg.description = descInp.value.trim();
+          descInp.value = seg.description;
+          scheduleAutoSave();
+        };
+        descWrap.appendChild(descLbl);
+        descWrap.appendChild(descInp);
+        card.appendChild(descWrap);
+
         var tagsWrap = document.createElement("div");
         tagsWrap.className = "tags-area";
         var segKeys = ["people", "aerials", "jazz", "routines", "historical_clips", "events"];
@@ -2051,6 +2074,43 @@
         .filter(function(s) { return s.origin === "existing" && s.decision === "rejected"; })
         .map(function(s) { return s.orig_id || s.id; });
 
+      var allApproved = modifiedExisting.concat(approvedSegs).slice().sort(function(a, b) {
+        return parseSec(a.start_time) - parseSec(b.start_time);
+      });
+      var assignedIds = {};
+      allApproved.forEach(function(s) {
+        if (!s._idAuto && s.id) assignedIds[s.id] = true;
+      });
+      var serializedSegments = allApproved.map(function(s) {
+        var finalId = s.id;
+        if (s._idAuto) {
+          var base = (s.id || "segment").replace(/_\d+$/, "");
+          finalId = base;
+          var seq = 2;
+          while (assignedIds[finalId]) {
+            finalId = base + "_" + seq;
+            seq++;
+          }
+          assignedIds[finalId] = true;
+        }
+        var out = {
+          id: finalId,
+          start_time: s.start_time,
+          end_time: s.end_time,
+          evidence: s.evidence || ""
+        };
+        var descTrimmed = String(s.description || "").trim();
+        if (descTrimmed) {
+          out.description = descTrimmed;
+        } else if (s.origin === "existing" && s.description !== undefined) {
+          out.description = "";
+        }
+        ["people", "aerials", "jazz", "routines", "historical_clips", "events"].forEach(function(k) {
+          if (s[k] && s[k].length > 0) out[k] = s[k];
+        });
+        return out;
+      });
+
       return {
         state_snapshot: {
           globalMeta: state.globalMeta,
@@ -2059,21 +2119,11 @@
         },
         proposal: {
           clip_id: state.clipContext.clip_id,
+          human_verified: true,
           global: state.globalMeta,
           replace_existing_segments: true,
           rejected_existing_ids: rejectedExistingIds,
-          segments: modifiedExisting.concat(approvedSegs).map(function(s) {
-            var out = {
-              id: s.id,
-              start_time: s.start_time,
-              end_time: s.end_time,
-              evidence: s.evidence || ""
-            };
-            ["people", "aerials", "jazz", "routines", "historical_clips", "events"].forEach(function(k) {
-              if (s[k] && s[k].length > 0) out[k] = s[k];
-            });
-            return out;
-          }),
+          segments: serializedSegments,
           new_stubs: state.newStubs
         }
       };
@@ -2155,6 +2205,7 @@
         origin: "candidate",
         category: "move",
         decision: "pending",
+        description: "",
         evidence: "Added manually in review UI"
       };
       state.segments.push(newSeg);

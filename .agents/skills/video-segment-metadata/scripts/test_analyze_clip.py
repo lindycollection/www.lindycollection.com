@@ -513,7 +513,9 @@ class TestAnalyzeClip(unittest.TestCase):
         # Existing segment starts approved; AI candidates start pending!
         by_id = {s["id"]: s for s in state_json["segments"]}
         self.assertEqual(by_id["pancake"]["decision"], "approved")
+        self.assertEqual(by_id["pancake"]["description"], "Human-authored existing note.")
         self.assertEqual(by_id["good_move"]["decision"], "pending")
+        self.assertEqual(by_id["good_move"]["description"], "")
         self.assertEqual(by_id["wrong_move"]["decision"], "pending")
         self.assertEqual(
             state_json["media_metadata"]["description"],
@@ -557,20 +559,28 @@ class TestAnalyzeClip(unittest.TestCase):
             self.assertEqual(r.headers.get("Content-Range"), "bytes 10-29/500")
             self.assertEqual(len(r.read()), 20)
 
-        # Simulate human approving `good_move` (+ tagging `verified_dancer`), rejecting `wrong_move`
+        # Simulate human approving `good_move` (+ tagging `verified_dancer` + optional description), rejecting `wrong_move`
         submit_payload = {
             "proposal": {
                 "clip_id": "sample_olf",
+                "human_verified": True,
                 "replace_existing_segments": True,
                 "rejected_existing_ids": [],
                 "segments": [
-                    {"id": "pancake", "start_time": "2:36", "end_time": "2:40", "aerials": ["pancake"]},
+                    {
+                        "id": "pancake",
+                        "start_time": "2:36",
+                        "end_time": "2:40",
+                        "aerials": ["pancake"],
+                        "description": "Human-authored existing note.",
+                    },
                     {
                         "id": "good_move",
                         "start_time": "1:11",
                         "end_time": "1:15",
                         "aerials": ["the-frankie"],
                         "people": ["verified_dancer"],
+                        "description": "Clean entry into split landing.",
                     },
                 ],
                 "new_stubs": cand_proposal["new_stubs"],
@@ -608,6 +618,10 @@ class TestAnalyzeClip(unittest.TestCase):
         )
         self.assertTrue((self.root / "_people" / "verified_dancer.md").is_file())
         self.assertFalse((self.root / "_aerials" / "rejected-stub-aerial.md").exists())
+        applied_fm, _ = ac.load_markdown_frontmatter(self.root / "_clips" / "sample_olf.md")
+        applied_by_id = {s["id"]: s for s in applied_fm["segments"]}
+        self.assertEqual(applied_by_id["good_move"]["description"], "Clean entry into split landing.")
+        self.assertEqual(applied_by_id["pancake"]["description"], "Human-authored existing note.")
 
 
 if __name__ == "__main__":

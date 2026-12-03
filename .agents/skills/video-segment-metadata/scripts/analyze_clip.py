@@ -1410,6 +1410,7 @@ def build_normalized_proposal(
         str(s.get("id")): dict(s) for s in existing_segs if isinstance(s, dict) and s.get("id")
     }
     replace_existing = bool(proposal.get("replace_existing_segments"))
+    human_verified = bool(proposal.get("human_verified"))
     rejected_existing = {str(x) for x in (proposal.get("rejected_existing_ids") or [])}
 
     combined_raw_segs: list[tuple[dict[str, Any], bool]] = []
@@ -1426,7 +1427,7 @@ def build_normalized_proposal(
             raise ValueError(f"Invalid segment entry (expected mapping): {prop_seg!r}")
         sid = str(prop_seg.get("id") or "").strip()
         is_known_existing = sid in existing_by_id and sid not in rejected_existing
-        if prop_seg.get("description") and not is_known_existing:
+        if prop_seg.get("description") and not is_known_existing and not human_verified:
             raise ValueError(
                 f"AGENTS.md violation on segment {prop_seg.get('id')!r}: agent proposals must not generate `description` prose."
             )
@@ -1435,6 +1436,14 @@ def build_normalized_proposal(
             for k in ("start_time", "end_time", "title"):
                 if prop_seg.get(k) is not None:
                     merged_ex[k] = prop_seg[k]
+            if "description" in prop_seg and (
+                human_verified or prop_seg.get("description") == merged_ex.get("description")
+            ):
+                desc_val = str(prop_seg.get("description") or "").strip()
+                if desc_val:
+                    merged_ex["description"] = desc_val
+                else:
+                    merged_ex.pop("description", None)
             for tk in SEGMENT_TAG_KEYS:
                 if tk in prop_seg:
                     merged_ex[tk] = list(prop_seg[tk] or [])
@@ -1449,6 +1458,12 @@ def build_normalized_proposal(
                     for k in ("start_time", "end_time", "title"):
                         if prop_seg.get(k) is not None:
                             merged_s[k] = prop_seg[k]
+                    if "description" in prop_seg and human_verified:
+                        desc_val = str(prop_seg.get("description") or "").strip()
+                        if desc_val:
+                            merged_s["description"] = desc_val
+                        else:
+                            merged_s.pop("description", None)
                     for tk in SEGMENT_TAG_KEYS:
                         if prop_seg.get(tk):
                             cur_list = list(merged_s.get(tk) or [])
@@ -1523,8 +1538,10 @@ def build_normalized_proposal(
         for tk in SEGMENT_TAG_KEYS:
             if tk in resolved_tags:
                 seg_out[tk] = resolved_tags[tk]
-        if is_existing and raw_seg.get("description"):
-            seg_out["description"] = raw_seg["description"]
+        if (is_existing or human_verified) and raw_seg.get("description"):
+            desc_clean = str(raw_seg["description"]).strip()
+            if desc_clean:
+                seg_out["description"] = desc_clean
 
         normalized_segs_with_meta.append(
             (
@@ -1943,6 +1960,7 @@ def build_review_state(
             "origin": "existing",
             "category": "move",
             "decision": "approved",
+            "description": str(ex_seg.get("description") or ex_seg.get("note") or ""),
             "evidence": "Existing segment in clip frontmatter",
         }
         for tk in SEGMENT_TAG_KEYS:
@@ -1968,6 +1986,7 @@ def build_review_state(
             "origin": "candidate",
             "category": cat,
             "decision": str(cand.get("decision") or "pending"),
+            "description": "",
             "evidence": str(cand.get("evidence") or ""),
             "visual_cue": str(cand.get("visual_cue") or ""),
             "pair_group": cand.get("pair_group"),
@@ -1994,6 +2013,7 @@ def build_review_state(
                 "origin": "ambiguous",
                 "category": cat,
                 "decision": "pending",
+                "description": "",
                 "evidence": str(amb.get("evidence") or amb.get("question") or ""),
                 "visual_cue": str(amb.get("visual_cue") or ""),
                 "pair_group": amb.get("pair_group"),
