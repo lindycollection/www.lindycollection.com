@@ -50,8 +50,8 @@ def main(argv: list[str] | None = None) -> int:
         "--person",
         action="append",
         default=[],
-        metavar="PERSON[@START-END]",
-        help="Identify person in clip (e.g. frankie_manning or chester_whitmore:0:42-3:35); repeatable",
+        metavar="PERSON_ID",
+        help="Identify person present across the whole clip (e.g. frankie_manning); repeatable",
     )
     parser.add_argument(
         "--create-people",
@@ -137,9 +137,8 @@ def main(argv: list[str] | None = None) -> int:
     clip_file = write_clip_file(clip_info, root_dir=args.root_dir)
     print(f"Created file: {clip_file} (reference with '{clip_id}')")
     if args.create_people and people_list:
-        for p_entry in people_list:
-            pid = p_entry["id"] if isinstance(p_entry, dict) else str(p_entry)
-            ensure_person_page(pid, args.root_dir, create_person=True)
+        for pid in people_list:
+            ensure_person_page(str(pid), args.root_dir, create_person=True)
     if interactive:
         associate_clip_with_pages(clip_id, root_dir=args.root_dir)
     return 0
