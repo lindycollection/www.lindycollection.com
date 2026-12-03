@@ -555,7 +555,8 @@
     }
     .seg-card[data-decision="rejected"] {
       border-left-color: var(--err);
-      opacity: 0.62;
+      background: #fffafb;
+      opacity: 0.84;
     }
     .seg-card__top {
       display: flex;
@@ -925,8 +926,9 @@
         <div class="filter-bar">
           <div class="tabs" id="filterTabs"></div>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <button type="button" id="btnUndoDecision" hidden title="Undo last approve/reject action (Shortcut: U or Ctrl+Z)">↺ Undo</button>
             <button type="button" id="btnAddSegHere">+ Add Segment at Current Time</button>
-            <button type="button" id="btnRejectPendingSpotlights" title="Shortcuts: Space=Play, R=Replay, [/]=Start/End, A=Approve, X=Reject, J/K=Next/Prev">Skip Unverified Spotlights</button>
+            <button type="button" id="btnRejectPendingSpotlights" title="Shortcuts: Space=Play, R=Replay, [/]=Start/End, A=Approve, X=Reject, U=Undo, J/K=Next/Prev">Skip Unverified Spotlights</button>
           </div>
         </div>
 
@@ -976,10 +978,53 @@
       activeFilter: "all",
       activeCtxTab: "description",
       playbackRate: 1,
-      lastPlayingCueIdx: -1
+      lastPlayingCueIdx: -1,
+      decisionHistory: []
     };
 
     var autoSaveTimer = null;
+
+    function updateUndoButton() {
+      var btn = document.getElementById("btnUndoDecision");
+      if (!btn) return;
+      if (state.decisionHistory.length === 0) {
+        btn.hidden = true;
+      } else {
+        var top = state.decisionHistory[state.decisionHistory.length - 1];
+        btn.hidden = false;
+        btn.textContent = "↺ Undo (" + top.label + ")";
+      }
+    }
+
+    function setSegmentDecision(idx, nextDecision) {
+      var seg = state.segments[idx];
+      if (!seg || seg.decision === nextDecision) return;
+      state.decisionHistory.push({
+        changes: [{ idx: idx, prev: seg.decision }],
+        selectIdx: idx,
+        label: seg.id || ("#" + (idx + 1))
+      });
+      seg.decision = nextDecision;
+      updateUndoButton();
+      scheduleAutoSave();
+      renderAll();
+    }
+
+    function undoLastDecision() {
+      if (state.decisionHistory.length === 0) return;
+      var entry = state.decisionHistory.pop();
+      (entry.changes || []).forEach(function(ch) {
+        if (state.segments[ch.idx]) {
+          state.segments[ch.idx].decision = ch.prev;
+        }
+      });
+      updateUndoButton();
+      scheduleAutoSave();
+      renderAll();
+      if (entry.selectIdx !== undefined) {
+        selectSegment(entry.selectIdx, false, true);
+      }
+    }
 
     function escapeHtml(s) {
       return String(s || "")
@@ -1897,27 +1942,38 @@
         var btnApp = document.createElement("button");
         btnApp.type = "button";
         btnApp.className = "btn-approve" + (seg.decision === "approved" ? " is-on" : "");
-        btnApp.textContent = "✓ Approve";
+        btnApp.textContent = seg.decision === "approved" ? "✓ Approved" : "✓ Approve";
+        btnApp.title = seg.decision === "approved" ? "Click to unapprove (return to Needs Verification)" : "Approve segment";
         btnApp.onclick = function() {
-          seg.decision = "approved";
+          var next = seg.decision === "approved" ? "pending" : "approved";
           selectSegment(idx, false, false);
-          scheduleAutoSave();
-          renderAll();
+          setSegmentDecision(idx, next);
         };
 
         var btnRej = document.createElement("button");
         btnRej.type = "button";
         btnRej.className = "btn-reject" + (seg.decision === "rejected" ? " is-on" : "");
-        btnRej.textContent = "✕ Reject";
+        btnRej.textContent = seg.decision === "rejected" ? "✕ Rejected" : "✕ Reject";
+        btnRej.title = seg.decision === "rejected" ? "Click to unreject (return to Needs Verification)" : "Reject segment";
         btnRej.onclick = function() {
-          seg.decision = "rejected";
+          var next = seg.decision === "rejected" ? "pending" : "rejected";
           selectSegment(idx, false, false);
-          scheduleAutoSave();
-          renderAll();
+          setSegmentDecision(idx, next);
         };
 
         decBtns.appendChild(btnApp);
         decBtns.appendChild(btnRej);
+        if (seg.decision !== "pending") {
+          var btnReset = document.createElement("button");
+          btnReset.type = "button";
+          btnReset.textContent = "↺ Reset";
+          btnReset.title = "Return segment to Needs Verification";
+          btnReset.onclick = function() {
+            selectSegment(idx, false, false);
+            setSegmentDecision(idx, "pending");
+          };
+          decBtns.appendChild(btnReset);
+        }
         top.appendChild(leftGroup);
         top.appendChild(decBtns);
         card.appendChild(top);
@@ -2219,10 +2275,24 @@
       selectSegment(newIdx, false, true);
     };
 
+    document.getElementById("btnUndoDecision").onclick = undoLastDecision;
+
     document.getElementById("btnRejectPendingSpotlights").onclick = function() {
-      state.segments.forEach(function(s) {
-        if (s.category === "spotlight" && s.decision === "pending") s.decision = "rejected";
+      var changes = [];
+      state.segments.forEach(function(s, i) {
+        if (s.category === "spotlight" && s.decision === "pending") {
+          changes.push({ idx: i, prev: s.decision });
+          s.decision = "rejected";
+        }
       });
+      if (changes.length > 0) {
+        state.decisionHistory.push({
+          changes: changes,
+          selectIdx: changes[0].idx,
+          label: changes.length + " spotlights"
+        });
+        updateUndoButton();
+      }
       scheduleAutoSave();
       renderAll();
     };
@@ -2316,21 +2386,25 @@
       } else if (ev.key === "k" || ev.key === "K" || ev.key === "ArrowUp") {
         ev.preventDefault();
         if (pos > 0) selectSegment(vis[pos - 1], true, true);
+      } else if ((ev.ctrlKey || ev.metaKey) && (ev.key === "z" || ev.key === "Z")) {
+        ev.preventDefault();
+        undoLastDecision();
+      } else if (ev.key === "u" || ev.key === "U") {
+        ev.preventDefault();
+        undoLastDecision();
       } else if (ev.key === "a" || ev.key === "A") {
         ev.preventDefault();
         if (state.segments[state.selectedIdx]) {
-          state.segments[state.selectedIdx].decision = "approved";
-          scheduleAutoSave();
-          renderAll();
-          if (pos + 1 < vis.length) selectSegment(vis[pos + 1], true, true);
+          var curA = state.segments[state.selectedIdx];
+          setSegmentDecision(state.selectedIdx, curA.decision === "approved" ? "pending" : "approved");
+          if (curA.decision === "approved" && pos + 1 < vis.length) selectSegment(vis[pos + 1], true, true);
         }
       } else if (ev.key === "x" || ev.key === "X") {
         ev.preventDefault();
         if (state.segments[state.selectedIdx]) {
-          state.segments[state.selectedIdx].decision = "rejected";
-          scheduleAutoSave();
-          renderAll();
-          if (pos + 1 < vis.length) selectSegment(vis[pos + 1], true, true);
+          var curX = state.segments[state.selectedIdx];
+          setSegmentDecision(state.selectedIdx, curX.decision === "rejected" ? "pending" : "rejected");
+          if (curX.decision === "rejected" && pos + 1 < vis.length) selectSegment(vis[pos + 1], true, true);
         }
       }
     });
