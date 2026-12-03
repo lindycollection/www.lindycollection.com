@@ -280,7 +280,106 @@ def find_target_page_file(target_page: str, repo_dir: str = ".") -> str | None:
     return None
 
 
-def append_content_to_file(file_path: str, content: str) -> bool:
+def resolve_internal_page_for_link(url_path: str, repo_dir: str = ".") -> str | None:
+    """Resolve an internal site URL path (without query/fragment) to a repo-relative source file for {% link %}."""
+    cleaned = (url_path or "").strip().strip("/")
+    if not cleaned:
+        index_candidate = os.path.join(repo_dir, "index.md")
+        return "index.md" if os.path.isfile(index_candidate) else None
+
+    parts = [p for p in cleaned.split("/") if p]
+    if any(p == ".." for p in parts):
+        return None
+    if parts[0] in {"assets", ".git", ".github", "_site", "lcvenv", "scripts", "docs"}:
+        return None
+
+    base = cleaned[:-5] if cleaned.endswith(".html") else (cleaned[:-3] if cleaned.endswith(".md") else cleaned)
+    html_candidate = os.path.join(repo_dir, f"{base}.html")
+    if os.path.isfile(html_candidate):
+        return os.path.relpath(html_candidate, repo_dir).replace(os.sep, "/")
+
+    # Only resolve single-segment paths if they match an explicit root page or permalink (not bare collection stems)
+    if len(parts) == 1:
+        md_candidate = os.path.join(repo_dir, f"{base}.md")
+        if os.path.isfile(md_candidate):
+            return os.path.relpath(md_candidate, repo_dir).replace(os.sep, "/")
+        target_slash = f"/{base}/"
+        target_no_slash = f"/{base}"
+        for fname in sorted(os.listdir(repo_dir)):
+            if not (fname.endswith(".md") or fname.endswith(".html")):
+                continue
+            fpath = os.path.join(repo_dir, fname)
+            if not os.path.isfile(fpath):
+                continue
+            try:
+                with open(fpath, "r", encoding="utf-8") as fp:
+                    header = fp.read(4096)
+                if "permalink:" in header and (
+                    f"permalink: {target_slash}" in header
+                    or f'permalink: "{target_slash}"' in header
+                    or f"permalink: {target_no_slash}" in header
+                    or f'permalink: "{target_no_slash}"' in header
+                ):
+                    return os.path.relpath(fpath, repo_dir).replace(os.sep, "/")
+            except Exception:
+                pass
+        post_matches = sorted(glob.glob(os.path.join(repo_dir, "_posts", f"*-{base}.md")))
+        if post_matches:
+            return os.path.relpath(post_matches[0], repo_dir).replace(os.sep, "/")
+        return None
+
+    found = find_target_page_file(base, repo_dir=repo_dir)
+    return found.replace(os.sep, "/") if found else None
+
+
+def convert_internal_markdown_links(markdown_text: str, repo_dir: str = ".") -> str:
+    """Rewrite internal Markdown links (/path/ or https://www.lindycollection.com/path/) to {% link ... %} tags."""
+    if not markdown_text:
+        return markdown_text
+
+    stashed: list[str] = []
+
+    def _stash(match: re.Match) -> str:
+        stashed.append(match.group(0))
+        return f"\x00STASH{len(stashed) - 1}\x00"
+
+    masked = re.sub(r"<!--.*?-->|```.*?```|`[^`\n]+`", _stash, markdown_text, flags=re.DOTALL)
+
+    def _replace_link(match: re.Match) -> str:
+        raw_target = match.group(1).strip()
+        if not raw_target or raw_target.startswith(("{%", "{{", "#", "mailto:")):
+            return match.group(0)
+
+        parts_match = re.match(r'^(\S+)(\s+["\'].*["\'])?$', raw_target)
+        if not parts_match:
+            return match.group(0)
+        url_str, title_part = parts_match.group(1), parts_match.group(2) or ""
+
+        domain_match = re.match(r"^https?://(?:www\.)?lindycollection\.com(?:/(.*))?$", url_str, flags=re.IGNORECASE)
+        if domain_match:
+            rel_url = "/" + (domain_match.group(1) or "")
+        elif url_str.startswith("/") and not url_str.startswith("//"):
+            rel_url = url_str
+        else:
+            return match.group(0)
+
+        suffix_match = re.match(r"^([^?#]*)(.*)$", rel_url)
+        path_part = suffix_match.group(1) if suffix_match else rel_url
+        suffix = suffix_match.group(2) if suffix_match else ""
+
+        target_file = resolve_internal_page_for_link(path_part, repo_dir=repo_dir)
+        if not target_file:
+            return match.group(0)
+
+        return f"]({{% link {target_file} %}}{suffix}{title_part})"
+
+    converted = re.sub(r"(?<!!)\]\(([^)\n]+)\)", _replace_link, masked)
+    for idx, original in enumerate(stashed):
+        converted = converted.replace(f"\x00STASH{idx}\x00", original)
+    return converted
+
+
+def append_content_to_file(file_path: str, content: str, repo_dir: str = ".") -> bool:
     """Append suggested markdown content to the end of a page markdown file."""
     if not (file_path and os.path.exists(file_path)):
         return False
@@ -288,7 +387,7 @@ def append_content_to_file(file_path: str, content: str) -> bool:
         existing = f.read()
 
     stripped_existing = existing.rstrip()
-    stripped_content = content.strip()
+    stripped_content = convert_internal_markdown_links(content.strip(), repo_dir=repo_dir)
     if not stripped_content:
         return False
 
@@ -519,6 +618,8 @@ def main():
                 clip_fm["upload_date"] = upload_date
 
             clip_body = suggested_content if "No additional clip description" not in suggested_content else ""
+            if clip_body:
+                clip_body = convert_internal_markdown_links(clip_body)
             write_frontmatter_file(clip_file, clip_fm, clip_body)
             created_files.append(clip_file)
 

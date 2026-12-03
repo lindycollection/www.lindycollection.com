@@ -109,6 +109,7 @@ as an evolution of the [Tranky Doo]({% link _routines/tranky_doo.md %}).
 ```
 
 - **Build-time & CI validation**: `jekyll build` fails immediately if the referenced file does not exist or is renamed, and `scripts/test_markdown_links.py` enforces `{% link ... %}` over raw internal `/path/` or `https://www.lindycollection.com/...` URLs.
+- **Community submissions**: `.github/scripts/parse_submission.py` automatically converts internal Markdown URLs submitted via `/suggest-changes/` or `/suggest-new-clip/` into `{% link ... %}` tags when opening Pull Requests.
 - **Automatic backlinks**: Both `{% link _<collection>/<page>.md %}` tags and direct `/<collection>/<page>/` URLs are automatically detected for **"Also referenced in:"** sidebar chips (`_layouts/post.html`) and **Cross References** counts (`_includes/card.html`).
 
 ## Creating a New Collection
