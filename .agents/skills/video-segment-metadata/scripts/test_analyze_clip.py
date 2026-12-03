@@ -331,7 +331,16 @@ class TestAnalyzeClip(unittest.TestCase):
         }
         fake_resp = mock.MagicMock()
         fake_resp.read.return_value = json.dumps(
-            {"candidates": [{"content": {"parts": [{"text": json.dumps(fake_analysis)}]}}]}
+            {
+                "id": "v1_test_123",
+                "status": "completed",
+                "steps": [
+                    {
+                        "type": "model_output",
+                        "content": [{"type": "text", "text": json.dumps(fake_analysis)}],
+                    }
+                ],
+            }
         ).encode("utf-8")
         fake_resp.__enter__.return_value = fake_resp
         mock_urlopen.return_value = fake_resp
@@ -350,9 +359,14 @@ class TestAnalyzeClip(unittest.TestCase):
         self.assertEqual(rc, 0)
         sent_req = mock_urlopen.call_args[0][0]
         sent_body = json.loads(sent_req.data.decode("utf-8"))
+        self.assertEqual(sent_body["model"], "gemini-4-hydrogen")
         self.assertEqual(
-            sent_body["contents"][0]["parts"][0]["file_data"]["file_uri"],
-            "https://www.youtube.com/watch?v=ZarMsJhDzM4",
+            sent_body["input"][0],
+            {
+                "type": "video",
+                "uri": "https://www.youtube.com/watch?v=ZarMsJhDzM4",
+                "processing": "agentic",
+            },
         )
         self.assertTrue((self.work / "gemini_analysis.json").is_file())
 
@@ -402,14 +416,198 @@ class TestAnalyzeClip(unittest.TestCase):
                     "--work-dir",
                     str(self.work),
                     "--start",
-                    "0:01",
+                    "0:02",
                     "--end",
                     "0:03",
                 ]
             ),
             0,
         )
-        self.assertTrue((self.work / "proxy_1_3.mp4").is_file())
+        self.assertTrue((self.work / "proxy_2_3.mp4").is_file())
+
+    def test_review_server_range_streaming_preview_and_submit(self) -> None:
+        import socket
+        import threading
+        import time
+        import urllib.request
+
+        ac.main(["--repo-root", str(self.root), "prepare", "sample_olf", "--work-dir", str(self.work)])
+        (self.work / "source.mp4").write_bytes(b"0123456789" * 50)
+        (self.work / "media_metadata.json").write_text(
+            json.dumps(
+                {
+                    "title": "Camp Hollywood 2024 - Open Lindy Final",
+                    "description": "Finals spotlight at 1:10. Video by Brett.",
+                    "uploader": "camphollywood",
+                    "upload_date": "20240902",
+                    "duration_mmss": "5:00",
+                    "transcript": [
+                        {"start": 68, "time": "1:08", "text": "Give it up for our next couple!"},
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        cand_proposal = {
+            "clip_id": "sample_olf",
+            "segments": [
+                {
+                    "id": "good_move",
+                    "start_time": "1:10",
+                    "end_time": "1:14",
+                    "aerials": ["the-frankie"],
+                    "evidence": "Candidate detection 1",
+                },
+                {
+                    "id": "wrong_move",
+                    "start_time": "2:00",
+                    "end_time": "2:04",
+                    "aerials": ["rejected_stub_aerial"],
+                    "evidence": "Inaccurate candidate detection",
+                },
+            ],
+            "new_stubs": [
+                {"collection": "aerials", "id": "rejected_stub_aerial", "title": "Rejected Stub Aerial"},
+                {"collection": "people", "id": "verified_dancer", "title": "Verified Dancer"},
+            ],
+        }
+        prop_file = self.work / "proposal.json"
+        prop_file.write_text(json.dumps(cand_proposal), encoding="utf-8")
+
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+
+        server_rc: list[int] = []
+        t = threading.Thread(
+            target=lambda: server_rc.append(
+                ac.main(
+                    [
+                        "--repo-root",
+                        str(self.root),
+                        "review",
+                        "--proposal",
+                        str(prop_file),
+                        "--work-dir",
+                        str(self.work),
+                        "--port",
+                        str(port),
+                    ]
+                )
+            ),
+            daemon=True,
+        )
+        t.start()
+
+        base = f"http://127.0.0.1:{port}"
+        state_json = None
+        for _ in range(40):
+            try:
+                with urllib.request.urlopen(f"{base}/api/state", timeout=2) as r:
+                    state_json = json.loads(r.read().decode("utf-8"))
+                    break
+            except Exception:
+                time.sleep(0.05)
+        self.assertIsNotNone(state_json)
+        assert state_json is not None
+        # Existing segment starts approved; AI candidates start pending!
+        by_id = {s["id"]: s for s in state_json["segments"]}
+        self.assertEqual(by_id["pancake"]["decision"], "approved")
+        self.assertEqual(by_id["good_move"]["decision"], "pending")
+        self.assertEqual(by_id["wrong_move"]["decision"], "pending")
+        self.assertEqual(
+            state_json["media_metadata"]["description"],
+            "Finals spotlight at 1:10. Video by Brett.",
+        )
+        self.assertEqual(len(state_json["media_metadata"]["transcript"]), 1)
+        self.assertEqual(
+            state_json["media_metadata"]["transcript"][0]["text"],
+            "Give it up for our next couple!",
+        )
+
+        # Verify draft save preserves media_metadata on reload
+        draft_req = urllib.request.Request(
+            f"{base}/api/save-draft",
+            data=json.dumps(
+                {
+                    "state_snapshot": {
+                        "globalMeta": state_json["global_meta"],
+                        "segments": state_json["segments"],
+                        "newStubs": state_json["new_stubs"],
+                    }
+                }
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(draft_req, timeout=2) as r:
+            self.assertTrue(json.loads(r.read().decode("utf-8"))["ok"])
+        with urllib.request.urlopen(f"{base}/api/state", timeout=2) as r:
+            reloaded = json.loads(r.read().decode("utf-8"))
+        self.assertEqual(
+            reloaded["media_metadata"]["description"],
+            "Finals spotlight at 1:10. Video by Brett.",
+        )
+        self.assertEqual(len(reloaded["media_metadata"]["transcript"]), 1)
+
+        # Verify HTTP 206 Partial Content byte-range video streaming
+        range_req = urllib.request.Request(f"{base}/media/source.mp4", headers={"Range": "bytes=10-29"})
+        with urllib.request.urlopen(range_req, timeout=2) as r:
+            self.assertEqual(r.status, 206)
+            self.assertEqual(r.headers.get("Content-Range"), "bytes 10-29/500")
+            self.assertEqual(len(r.read()), 20)
+
+        # Simulate human approving `good_move` (+ tagging `verified_dancer`), rejecting `wrong_move`
+        submit_payload = {
+            "proposal": {
+                "clip_id": "sample_olf",
+                "replace_existing_segments": True,
+                "rejected_existing_ids": [],
+                "segments": [
+                    {"id": "pancake", "start_time": "2:36", "end_time": "2:40", "aerials": ["pancake"]},
+                    {
+                        "id": "good_move",
+                        "start_time": "1:11",
+                        "end_time": "1:15",
+                        "aerials": ["the-frankie"],
+                        "people": ["verified_dancer"],
+                    },
+                ],
+                "new_stubs": cand_proposal["new_stubs"],
+            }
+        }
+        sub_req = urllib.request.Request(
+            f"{base}/api/submit",
+            data=json.dumps(submit_payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(sub_req, timeout=5) as r:
+            sub_res = json.loads(r.read().decode("utf-8"))
+        self.assertTrue(sub_res["ok"])
+        self.assertEqual(sub_res["approved_count"], 2)
+
+        t.join(timeout=5)
+        self.assertEqual(server_rc, [0])
+        self.assertTrue((self.work / "verified_proposal.json").is_file())
+
+        # Applying verified_proposal.json must prune orphan stub `rejected-stub-aerial`!
+        self.assertEqual(
+            ac.main(
+                [
+                    "--repo-root",
+                    str(self.root),
+                    "apply",
+                    "--proposal",
+                    str(self.work / "verified_proposal.json"),
+                    "--work-dir",
+                    str(self.work),
+                ]
+            ),
+            0,
+        )
+        self.assertTrue((self.root / "_people" / "verified_dancer.md").is_file())
+        self.assertFalse((self.root / "_aerials" / "rejected-stub-aerial.md").exists())
 
 
 if __name__ == "__main__":

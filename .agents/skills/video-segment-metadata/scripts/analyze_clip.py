@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import difflib
 from html import unescape
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
 import os
@@ -26,6 +27,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -507,7 +509,7 @@ def _find_yt_dlp_cmd() -> list[str]:
     which_bin = shutil.which("yt-dlp")
     if which_bin:
         return [which_bin]
-    search_parents = [REPO_ROOT.parent, Path.home() / "lindycollection"]
+    search_roots = [REPO_ROOT, REPO_ROOT.parent, Path.home() / "lindycollection"]
     git_marker = REPO_ROOT / ".git"
     if git_marker.is_file():
         raw_gitdir = git_marker.read_text(encoding="utf-8", errors="ignore").strip()
@@ -515,13 +517,17 @@ def _find_yt_dlp_cmd() -> list[str]:
             git_path = Path(raw_gitdir.split(":", 1)[1].strip())
             for anc in git_path.parents:
                 if anc.name == ".git":
-                    search_parents.insert(0, anc.parent.parent)
+                    search_roots.insert(1, anc.parent)
+                    search_roots.insert(2, anc.parent.parent)
                     break
-    for parent in search_parents:
-        for venv_name in ("lcvenv", "lc_venv", ".venv", "venv"):
-            cand = parent / venv_name / "bin" / "yt-dlp"
+    for root in search_roots:
+        for venv_name in (".venv", "venv", "lcvenv", "lc_venv"):
+            cand = root / venv_name / "bin" / "yt-dlp"
             if cand.is_file():
                 return [str(cand)]
+    local_bin = Path.home() / ".local" / "bin" / "yt-dlp"
+    if local_bin.is_file():
+        return [str(local_bin)]
     raise RuntimeError(
         "yt-dlp is not installed in the active environment. Activate lcvenv or install yt-dlp (`pip install yt-dlp`)."
     )
@@ -673,7 +679,7 @@ def generate_contact_sheets(
     if end_sec is not None:
         if end_sec <= start_sec:
             raise ValueError(f"end_sec ({end_sec}) must be > start_sec ({start_sec})")
-        ffmpeg_cmd.extend(["-to", str(end_sec - start_sec) if start_sec > 0 else str(end_sec)])
+        ffmpeg_cmd.extend(["-t", str(end_sec - start_sec)])
     ffmpeg_cmd.extend(
         [
             "-i",
@@ -801,7 +807,7 @@ def cmd_proxy(args: argparse.Namespace) -> int:
     if end_sec is not None:
         if end_sec <= start_sec:
             raise ValueError(f"end ({end_sec}) must be > start ({start_sec})")
-        cmd.extend(["-to", str(end_sec - start_sec) if start_sec > 0 else str(end_sec)])
+        cmd.extend(["-t", str(end_sec - start_sec)])
     cmd.extend(
         [
             "-i",
@@ -966,11 +972,178 @@ def _build_gemini_prompt(
     )
 
 
+def _find_gemini_cli() -> str | None:
+    """Locate the `gemini-api` CLI binary if installed."""
+    which_bin = shutil.which("gemini-api")
+    if which_bin:
+        return which_bin
+    for cand in (
+        Path.home() / ".local" / "bin" / "gemini-api",
+        Path.home() / ".gemini-api" / "bin" / "gemini-api",
+    ):
+        if cand.is_file():
+            return str(cand)
+    return None
+
+
+def _extract_interaction_text(interaction: dict[str, Any]) -> str:
+    """Extract concatenated text from trailing `model_output` steps of an Interaction response."""
+    if isinstance(interaction.get("output_text"), str) and interaction["output_text"].strip():
+        return interaction["output_text"].strip()
+    chunks: list[str] = []
+    for step in interaction.get("steps") or []:
+        if step.get("type") == "model_output":
+            for content in step.get("content") or []:
+                if content.get("type") == "text" and content.get("text"):
+                    chunks.append(str(content["text"]))
+    return "".join(chunks).strip()
+
+
+def _strip_json_fences(raw_text: str) -> str:
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    return cleaned.strip()
+
+
+def _run_gemini_via_rest(
+    video_part: dict[str, Any], prompt_text: str, model: str, api_key: str
+) -> dict[str, Any]:
+    """Call Gemini 4 Interactions API (`POST /v1beta/interactions`) with agentic video processing."""
+    base_url = "https://generativelanguage.googleapis.com/v1beta/interactions"
+    headers = {
+        "x-goog-api-key": api_key,
+        "Api-Revision": "2026-05-20",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": model,
+        "input": [video_part, {"type": "text", "text": prompt_text}],
+        "response_format": {"type": "text", "mime_type": "application/json"},
+        "background": True,
+    }
+    req = urllib.request.Request(
+        base_url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST"
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=300) as resp:
+            interaction = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Gemini Interactions API HTTP {exc.code}: {detail}") from exc
+
+    interaction_id = interaction.get("id")
+    for _ in range(180):
+        status = interaction.get("status")
+        if status == "completed" or (status is None and interaction.get("steps")):
+            break
+        if status in {"failed", "cancelled", "incomplete", "budget_exceeded"}:
+            raise RuntimeError(f"Gemini interaction {interaction_id} ended with status={status!r}: {interaction.get('error')}")
+        if not interaction_id:
+            break
+        time.sleep(5)
+        poll_req = urllib.request.Request(
+            f"{base_url}/{urllib.parse.quote(str(interaction_id))}",
+            headers={"x-goog-api-key": api_key, "Api-Revision": "2026-05-20"},
+            method="GET",
+        )
+        with urllib.request.urlopen(poll_req, timeout=120) as resp:
+            interaction = json.loads(resp.read().decode("utf-8"))
+    else:
+        raise TimeoutError(f"Timed out waiting for Gemini interaction {interaction_id} to complete.")
+
+    text_out = _extract_interaction_text(interaction)
+    if not text_out:
+        raise RuntimeError(f"Gemini Interactions API returned empty model_output: {json.dumps(interaction)[:500]}")
+    return json.loads(_strip_json_fences(text_out))
+
+
+def _run_gemini_via_cli(
+    cli_bin: str,
+    video_input: str,
+    is_local_file: bool,
+    prompt_text: str,
+    model: str,
+    work_dir: Path,
+) -> dict[str, Any]:
+    """Invoke the `gemini-api` CLI (supporting OS keychain / ~/.config/gemini-api/config.yaml auth)."""
+    if is_local_file:
+        up_proc = subprocess.run(
+            [cli_bin, "files", "upload", video_input, "--wait", "--no-interactive"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if up_proc.returncode != 0:
+            raise RuntimeError(f"gemini-api files upload failed ({up_proc.returncode}): {up_proc.stderr.strip()}")
+        video_uri = up_proc.stdout.strip().splitlines()[-1].strip()
+        video_part: dict[str, Any] = {"type": "video", "uri": video_uri, "mime_type": "video/mp4", "processing": "agentic"}
+    else:
+        video_part = {"type": "video", "uri": video_input, "processing": "agentic"}
+
+    body_path = work_dir / "_gemini_cli_body.json"
+    body_path.write_text(
+        json.dumps(
+            {
+                "input": [video_part, {"type": "text", "text": prompt_text}],
+                "response_format": {"type": "text", "mime_type": "application/json"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    run_proc = subprocess.run(
+        [
+            cli_bin,
+            "agent",
+            "run",
+            "-m",
+            model,
+            "--background",
+            "--stream=false",
+            "--no-interactive",
+            "--jq",
+            ".id",
+            "--body",
+            f"@{body_path}",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if run_proc.returncode != 0:
+        raise RuntimeError(f"gemini-api agent run failed ({run_proc.returncode}): {run_proc.stderr.strip()}")
+    run_id = run_proc.stdout.strip().splitlines()[-1].strip()
+    for _ in range(180):
+        st_proc = subprocess.run(
+            [cli_bin, "agent", "status", run_id, "--stream=false", "-o", "json", "--no-interactive"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if st_proc.returncode != 0:
+            raise RuntimeError(f"gemini-api agent status failed ({st_proc.returncode}): {st_proc.stderr.strip()}")
+        interaction = json.loads(st_proc.stdout)
+        status = interaction.get("status")
+        if status == "completed":
+            text_out = _extract_interaction_text(interaction)
+            if not text_out:
+                raise RuntimeError(f"gemini-api returned empty model_output for {run_id}")
+            return json.loads(_strip_json_fences(text_out))
+        if status in {"failed", "cancelled", "incomplete", "budget_exceeded"}:
+            raise RuntimeError(f"gemini-api interaction {run_id} ended with status={status!r}")
+        time.sleep(5)
+    raise TimeoutError(f"Timed out waiting for gemini-api interaction {run_id}.")
+
+
 def cmd_gemini(args: argparse.Namespace) -> int:
-    api_key = args.api_key or os.environ.get("GEMINI_API_KEY")
-    if not api_key:
+    api_key = args.api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+    cli_bin = _find_gemini_cli()
+    if not api_key and not cli_bin:
         raise RuntimeError(
-            "GEMINI_API_KEY is not set. Either set GEMINI_API_KEY or use `frames` / `proxy` with multimodal `read_file`."
+            "Neither GEMINI_API_KEY nor the `gemini-api` CLI was found. "
+            "Export GEMINI_API_KEY (or install `gemini-api` CLI and run `gemini-api configure --api-key ...`), "
+            "or use `frames` / `proxy` with multimodal `read_file`."
         )
     work_dir = args.work_dir.resolve()
     clip_ctx = json.loads((work_dir / "clip_context.json").read_text(encoding="utf-8"))
@@ -978,55 +1151,44 @@ def cmd_gemini(args: argparse.Namespace) -> int:
     media_path = work_dir / "media_metadata.json"
     media_meta = json.loads(media_path.read_text(encoding="utf-8")) if media_path.is_file() else {}
 
-    media = clip_ctx.get("media") or {}
-    if media.get("platform") == "youtube" and media.get("youtube_id") and not args.use_local_video:
-        file_part = {
-            "file_data": {
-                "mime_type": "video/*",
-                "file_uri": f"https://www.youtube.com/watch?v={media['youtube_id']}",
-            }
-        }
-    else:
-        local_video = work_dir / "source.mp4"
-        if not local_video.is_file():
-            raise FileNotFoundError(
-                f"Local video required for non-YouTube clip at {local_video}. Run `fetch --download-video` first."
-            )
-        uploaded_uri = _upload_file_to_gemini(local_video, api_key=api_key)
-        file_part = {"file_data": {"mime_type": "video/mp4", "file_uri": uploaded_uri}}
-
     prompt_text = _build_gemini_prompt(clip_ctx, catalog, media_meta)
-    payload = {
-        "contents": [{"parts": [file_part, {"text": prompt_text}]}],
-        "generationConfig": {
-            "temperature": 0.1,
-            "responseMimeType": "application/json",
-        },
-    }
-    endpoint = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{urllib.parse.quote(args.model)}:generateContent?key={urllib.parse.quote(api_key)}"
-    )
-    req = urllib.request.Request(
-        endpoint,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=300) as resp:
-            raw_resp = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"Gemini API HTTP {exc.code}: {detail}") from exc
+    media = clip_ctx.get("media") or {}
+    is_yt_direct = bool(media.get("platform") == "youtube" and media.get("youtube_id") and not args.use_local_video)
 
-    candidates = raw_resp.get("candidates") or []
-    parts = (candidates[0].get("content") or {}).get("parts") or [] if candidates else []
-    text_out = "".join(p.get("text", "") for p in parts).strip()
-    if not text_out:
-        raise RuntimeError(f"Gemini API returned empty content: {json.dumps(raw_resp)[:500]}")
+    if cli_bin and not api_key:
+        if is_yt_direct:
+            video_target = f"https://www.youtube.com/watch?v={media['youtube_id']}"
+            parsed = _run_gemini_via_cli(cli_bin, video_target, False, prompt_text, args.model, work_dir)
+        else:
+            local_video = work_dir / "source.mp4"
+            if not local_video.is_file():
+                raise FileNotFoundError(
+                    f"Local video required at {local_video}. Run `fetch --download-video` first."
+                )
+            parsed = _run_gemini_via_cli(cli_bin, str(local_video), True, prompt_text, args.model, work_dir)
+    else:
+        assert api_key is not None
+        if is_yt_direct:
+            video_part: dict[str, Any] = {
+                "type": "video",
+                "uri": f"https://www.youtube.com/watch?v={media['youtube_id']}",
+                "processing": "agentic",
+            }
+        else:
+            local_video = work_dir / "source.mp4"
+            if not local_video.is_file():
+                raise FileNotFoundError(
+                    f"Local video required for non-YouTube clip at {local_video}. Run `fetch --download-video` first."
+                )
+            uploaded_uri = _upload_file_to_gemini(local_video, api_key=api_key)
+            video_part = {
+                "type": "video",
+                "uri": uploaded_uri,
+                "mime_type": "video/mp4",
+                "processing": "agentic",
+            }
+        parsed = _run_gemini_via_rest(video_part, prompt_text, args.model, api_key)
 
-    parsed = json.loads(text_out)
     out_file = work_dir / "gemini_analysis.json"
     out_file.write_text(json.dumps(parsed, indent=2), encoding="utf-8")
     print(f"Saved Gemini video analysis -> {out_file}")
@@ -1247,21 +1409,39 @@ def build_normalized_proposal(
     existing_by_id: dict[str, dict[str, Any]] = {
         str(s.get("id")): dict(s) for s in existing_segs if isinstance(s, dict) and s.get("id")
     }
+    replace_existing = bool(proposal.get("replace_existing_segments"))
+    rejected_existing = {str(x) for x in (proposal.get("rejected_existing_ids") or [])}
 
-    combined_raw_segs: list[tuple[dict[str, Any], bool]] = [
-        (dict(s), True) for s in existing_segs if isinstance(s, dict)
-    ]
+    combined_raw_segs: list[tuple[dict[str, Any], bool]] = []
+    if not replace_existing:
+        combined_raw_segs = [
+            (dict(s), True)
+            for s in existing_segs
+            if isinstance(s, dict) and str(s.get("id") or "") not in rejected_existing
+        ]
     existing_ids_ordered = {str(s.get("id")) for s, _ in combined_raw_segs if s.get("id")}
 
     for prop_seg in proposal.get("segments") or []:
         if not isinstance(prop_seg, dict):
             raise ValueError(f"Invalid segment entry (expected mapping): {prop_seg!r}")
-        if prop_seg.get("description") and str(prop_seg.get("id") or "") not in existing_by_id:
+        sid = str(prop_seg.get("id") or "").strip()
+        is_known_existing = sid in existing_by_id and sid not in rejected_existing
+        if prop_seg.get("description") and not is_known_existing:
             raise ValueError(
                 f"AGENTS.md violation on segment {prop_seg.get('id')!r}: agent proposals must not generate `description` prose."
             )
-        sid = str(prop_seg.get("id") or "").strip()
-        if sid and sid in existing_ids_ordered:
+        if replace_existing and is_known_existing:
+            merged_ex = dict(existing_by_id[sid])
+            for k in ("start_time", "end_time", "title"):
+                if prop_seg.get(k) is not None:
+                    merged_ex[k] = prop_seg[k]
+            for tk in SEGMENT_TAG_KEYS:
+                if tk in prop_seg:
+                    merged_ex[tk] = list(prop_seg[tk] or [])
+                elif tk in merged_ex:
+                    del merged_ex[tk]
+            combined_raw_segs.append((merged_ex, True))
+        elif sid and sid in existing_ids_ordered:
             # Merge tags into existing segment with matching ID
             for idx, (ex_s, is_ex) in enumerate(combined_raw_segs):
                 if str(ex_s.get("id")) == sid:
@@ -1367,6 +1547,21 @@ def build_normalized_proposal(
 
     if ordered_segs:
         new_fm["segments"] = ordered_segs
+
+    # Prune unreferenced new_stubs so rejected candidate tags never leave orphan stub pages
+    referenced_by_col: dict[str, set[str]] = {c: set() for c in TOPIC_COLLECTIONS}
+    if new_fm.get("event"):
+        referenced_by_col["events"].add(str(new_fm["event"]))
+    for gk in GLOBAL_LIST_TAG_KEYS:
+        for gv in new_fm.get(gk) or []:
+            referenced_by_col[gk].add(str(gv))
+    for seg in ordered_segs:
+        for tk in SEGMENT_TAG_KEYS:
+            for tv in seg.get(tk) or []:
+                referenced_by_col[tk].add(str(tv))
+    normalized_stubs = [
+        st for st in normalized_stubs if st["id"] in referenced_by_col.get(st["collection"], set())
+    ]
 
     for tail_key, tail_val in orig_fm.items():
         if tail_key not in new_fm and tail_key not in GLOBAL_LIST_TAG_KEYS and tail_key != "segments":
@@ -1648,6 +1843,359 @@ def cmd_validate(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# Subcommand 9: review (Interactive Browser Verification Server)
+# ---------------------------------------------------------------------------
+
+
+def _load_media_metadata(work_dir: Path | None, clip_ctx: dict[str, Any]) -> dict[str, Any]:
+    """Load fetched YouTube/Instagram metadata and transcript cues from work_dir if available."""
+    meta: dict[str, Any] = {}
+    has_fetched = False
+    if work_dir and (work_dir / "media_metadata.json").is_file():
+        try:
+            loaded = json.loads((work_dir / "media_metadata.json").read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                meta.update(loaded)
+                has_fetched = True
+        except Exception:
+            pass
+
+    if not meta.get("transcript") and work_dir and (work_dir / "transcript.txt").is_file():
+        cues: list[dict[str, Any]] = []
+        for raw_line in (work_dir / "transcript.txt").read_text(encoding="utf-8", errors="replace").splitlines():
+            line = raw_line.strip()
+            m = re.match(r"^\[(\d+:\d{2}(?::\d{2})?)\]\s*(.+)$", line)
+            if m:
+                sec = parse_timestamp_seconds(m.group(1)) or 0
+                cues.append({"start": sec, "time": m.group(1), "text": m.group(2)})
+            elif line:
+                cues.append({"start": 0, "time": "0:00", "text": line})
+        if cues:
+            meta["transcript"] = cues
+
+    fm = clip_ctx.get("frontmatter") or {}
+    media = clip_ctx.get("media") or {}
+    transcript = meta.get("transcript") if isinstance(meta.get("transcript"), list) else []
+    return {
+        "title": meta.get("title") or fm.get("title") or clip_ctx.get("clip_id") or "",
+        "description": meta.get("description") or "",
+        "uploader": meta.get("uploader") or "",
+        "channel": meta.get("channel") or "",
+        "upload_date": meta.get("upload_date") or "",
+        "duration": meta.get("duration"),
+        "duration_mmss": meta.get("duration_mmss") or "",
+        "chapters": meta.get("chapters") if isinstance(meta.get("chapters"), list) else [],
+        "tags": meta.get("tags") if isinstance(meta.get("tags"), list) else [],
+        "transcript": transcript,
+        "transcript_cue_count": len(transcript),
+        "url": meta.get("url") or media.get("url") or "",
+        "platform": meta.get("platform") or media.get("platform") or "",
+        "has_fetched_metadata": has_fetched,
+    }
+
+
+def build_review_state(
+    proposal_data: dict[str, Any],
+    clip_ctx: dict[str, Any],
+    catalog: dict[str, list[dict[str, Any]]],
+    work_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Assemble initial browser review state where every AI detection starts as `pending`."""
+    media_meta = _load_media_metadata(work_dir, clip_ctx)
+    if work_dir and (work_dir / "review_state.json").is_file():
+        saved = json.loads((work_dir / "review_state.json").read_text(encoding="utf-8"))
+        return {
+            "clip_context": clip_ctx,
+            "media_metadata": media_meta,
+            "has_local_video": bool(work_dir and (work_dir / "source.mp4").is_file()),
+            "catalog": catalog,
+            "global_meta": saved.get("globalMeta") or {},
+            "segments": saved.get("segments") or [],
+            "new_stubs": saved.get("newStubs") or [],
+        }
+
+    orig_fm = clip_ctx.get("frontmatter") or {}
+    g_prop = proposal_data.get("global") or {}
+    global_meta: dict[str, Any] = {
+        "clip_type": g_prop.get("clip_type") or orig_fm.get("clip_type") or "",
+        "event": g_prop.get("event") or orig_fm.get("event") or "",
+        "evidence": g_prop.get("evidence") or "",
+    }
+    for gk in GLOBAL_LIST_TAG_KEYS:
+        vals: list[str] = []
+        for raw_v in [*(orig_fm.get(gk) or []), *(g_prop.get(gk) or [])]:
+            if isinstance(raw_v, str) and raw_v not in vals:
+                vals.append(raw_v)
+        global_meta[gk] = vals
+
+    ui_segments: list[dict[str, Any]] = []
+    for ex_idx, ex_seg in enumerate(orig_fm.get("segments") or [], 1):
+        if not isinstance(ex_seg, dict):
+            continue
+        st_s = parse_timestamp_seconds(ex_seg.get("start_time")) or 0
+        et_s = parse_timestamp_seconds(ex_seg.get("end_time")) or (st_s + 3)
+        sid = str(ex_seg.get("id") or f"existing_{ex_idx}")
+        item: dict[str, Any] = {
+            "id": sid,
+            "orig_id": sid,
+            "start_time": str(format_timestamp_mmss(st_s)),
+            "end_time": str(format_timestamp_mmss(et_s)),
+            "origin": "existing",
+            "category": "move",
+            "decision": "approved",
+            "evidence": "Existing segment in clip frontmatter",
+        }
+        for tk in SEGMENT_TAG_KEYS:
+            if ex_seg.get(tk):
+                item[tk] = list(ex_seg[tk]) if isinstance(ex_seg[tk], list) else [str(ex_seg[tk])]
+        ui_segments.append(item)
+
+    existing_ids = {s["id"] for s in ui_segments}
+    for c_idx, cand in enumerate(proposal_data.get("segments") or [], 1):
+        if not isinstance(cand, dict):
+            continue
+        sid = str(cand.get("id") or f"candidate_{c_idx}")
+        if sid in existing_ids:
+            continue
+        st_s = parse_timestamp_seconds(cand.get("start_time")) or 0
+        et_s = parse_timestamp_seconds(cand.get("end_time")) or (st_s + 3)
+        cat = str(cand.get("category") or ("spotlight" if cand.get("people") and not any(cand.get(k) for k in SEGMENT_TAG_KEYS if k != "people") else "move"))
+        item = {
+            "id": sid,
+            "_idAuto": bool(cand.get("_idAuto", False)),
+            "start_time": str(format_timestamp_mmss(st_s)),
+            "end_time": str(format_timestamp_mmss(et_s)),
+            "origin": "candidate",
+            "category": cat,
+            "decision": str(cand.get("decision") or "pending"),
+            "evidence": str(cand.get("evidence") or ""),
+            "visual_cue": str(cand.get("visual_cue") or ""),
+            "pair_group": cand.get("pair_group"),
+            "candidate_options": cand.get("candidate_options") or [],
+        }
+        for tk in SEGMENT_TAG_KEYS:
+            if cand.get(tk):
+                item[tk] = list(cand[tk]) if isinstance(cand[tk], list) else [str(cand[tk])]
+        ui_segments.append(item)
+
+    for a_idx, amb in enumerate(proposal_data.get("ambiguous_candidates") or [], 1):
+        if not isinstance(amb, dict) or amb.get("start_time") is None or amb.get("end_time") is None:
+            continue
+        st_s = parse_timestamp_seconds(amb.get("start_time")) or 0
+        et_s = parse_timestamp_seconds(amb.get("end_time")) or (st_s + 5)
+        kind = str(amb.get("kind") or "spotlight_people")
+        cat = "spotlight" if "spotlight" in kind else "move"
+        ui_segments.append(
+            {
+                "id": str(amb.get("id") or f"{cat}_{a_idx}"),
+                "_idAuto": True,
+                "start_time": str(format_timestamp_mmss(st_s)),
+                "end_time": str(format_timestamp_mmss(et_s)),
+                "origin": "ambiguous",
+                "category": cat,
+                "decision": "pending",
+                "evidence": str(amb.get("evidence") or amb.get("question") or ""),
+                "visual_cue": str(amb.get("visual_cue") or ""),
+                "pair_group": amb.get("pair_group"),
+                "candidate_options": amb.get("candidate_options") or [],
+            }
+        )
+
+    ui_segments.sort(key=lambda s: parse_timestamp_seconds(s["start_time"]) or 0)
+    return {
+        "clip_context": clip_ctx,
+        "media_metadata": media_meta,
+        "has_local_video": bool(work_dir and (work_dir / "source.mp4").is_file()),
+        "catalog": catalog,
+        "global_meta": global_meta,
+        "segments": ui_segments,
+        "new_stubs": list(proposal_data.get("new_stubs") or []),
+    }
+
+
+def _serve_file_with_range(handler: BaseHTTPRequestHandler, file_path: Path, content_type: str) -> None:
+    """Serve a binary file supporting HTTP 206 Partial Content Range requests for HTML5 <video> seeking."""
+    total_size = file_path.stat().st_size
+    range_header = handler.headers.get("Range")
+    start, end = 0, total_size - 1
+    status = 200
+
+    if range_header and range_header.startswith("bytes="):
+        m = re.match(r"bytes=(\d*)-(\d*)", range_header)
+        if m:
+            if m.group(1):
+                start = int(m.group(1))
+            if m.group(2):
+                end = min(total_size - 1, int(m.group(2)))
+            if start <= end < total_size:
+                status = 206
+
+    length = end - start + 1
+    handler.send_response(status)
+    handler.send_header("Content-Type", content_type)
+    handler.send_header("Accept-Ranges", "bytes")
+    handler.send_header("Content-Length", str(length))
+    if status == 206:
+        handler.send_header("Content-Range", f"bytes {start}-{end}/{total_size}")
+    handler.end_headers()
+
+    with file_path.open("rb") as fh:
+        fh.seek(start)
+        remaining = length
+        while remaining > 0:
+            chunk = fh.read(min(65536, remaining))
+            if not chunk:
+                break
+            try:
+                handler.wfile.write(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                break
+            remaining -= len(chunk)
+
+
+def cmd_review(args: argparse.Namespace) -> int:
+    repo_root = args.repo_root.resolve()
+    work_dir = args.work_dir.resolve()
+    work_dir.mkdir(parents=True, exist_ok=True)
+    proposal_path = Path(args.proposal).resolve() if args.proposal else (work_dir / "proposal.json")
+    proposal_data = json.loads(proposal_path.read_text(encoding="utf-8")) if proposal_path.is_file() else {}
+
+    if args.reset_draft and (work_dir / "review_state.json").is_file():
+        (work_dir / "review_state.json").unlink()
+
+    clip_ctx, catalog, duration_sec = _load_context_and_duration(proposal_data, work_dir, args.target, repo_root)
+    html_path = Path(__file__).resolve().parents[1] / "resources" / "review_ui.html"
+    if not html_path.is_file():
+        raise FileNotFoundError(f"Review UI HTML template missing at {html_path}")
+
+    server_ref: dict[str, ThreadingHTTPServer] = {}
+
+    class ReviewHandler(BaseHTTPRequestHandler):
+        def log_message(self, fmt: str, *log_args: Any) -> None:
+            pass
+
+        def _send_json(self, obj: dict[str, Any], code: int = 200) -> None:
+            body = json.dumps(obj).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            self.send_header("Pragma", "no-cache")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self) -> None:  # noqa: N802
+            parsed_path = urllib.parse.urlparse(self.path).path
+            if parsed_path in {"/", "/index.html"}:
+                html_bytes = html_path.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+                self.send_header("Pragma", "no-cache")
+                self.send_header("Content-Length", str(len(html_bytes)))
+                self.end_headers()
+                self.wfile.write(html_bytes)
+                return
+            if parsed_path == "/api/state":
+                state_obj = build_review_state(proposal_data, clip_ctx, catalog, work_dir=work_dir)
+                self._send_json(state_obj)
+                return
+            if parsed_path == "/media/source.mp4":
+                mp4_path = work_dir / "source.mp4"
+                if not mp4_path.is_file():
+                    self.send_error(404, "source.mp4 not found")
+                    return
+                _serve_file_with_range(self, mp4_path, "video/mp4")
+                return
+            self.send_error(404, "Not found")
+
+        def do_POST(self) -> None:  # noqa: N802
+            parsed_path = urllib.parse.urlparse(self.path).path
+            content_len = int(self.headers.get("Content-Length") or 0)
+            raw_body = self.rfile.read(content_len).decode("utf-8") if content_len > 0 else "{}"
+            body = json.loads(raw_body)
+
+            if parsed_path == "/api/save-draft":
+                if "state_snapshot" in body:
+                    (work_dir / "review_state.json").write_text(
+                        json.dumps(body["state_snapshot"], indent=2), encoding="utf-8"
+                    )
+                if "proposal" in body:
+                    (work_dir / "verified_proposal.json").write_text(
+                        json.dumps(body["proposal"], indent=2), encoding="utf-8"
+                    )
+                self._send_json({"ok": True})
+                return
+
+            if parsed_path in {"/api/preview", "/api/submit"}:
+                prop = body.get("proposal") or {}
+                try:
+                    fresh_catalog = build_site_catalog(repo_root=repo_root)
+                    norm = build_normalized_proposal(
+                        prop, clip_ctx, fresh_catalog, duration_sec=duration_sec, repo_root=repo_root
+                    )
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": str(exc)})
+                    return
+
+                if parsed_path == "/api/preview":
+                    self._send_json(
+                        {
+                            "ok": True,
+                            "diff": norm["clip_diff"],
+                            "report_md": render_proposal_markdown(norm),
+                            "stub_count": len(norm["normalized_stubs"]),
+                        }
+                    )
+                    return
+
+                # /api/submit: persist verified proposal + report and stop server cleanly
+                if "state_snapshot" in body:
+                    (work_dir / "review_state.json").write_text(
+                        json.dumps(body["state_snapshot"], indent=2), encoding="utf-8"
+                    )
+                (work_dir / "verified_proposal.json").write_text(
+                    json.dumps(prop, indent=2), encoding="utf-8"
+                )
+                report_md = render_proposal_markdown(norm)
+                (work_dir / "proposal_report.md").write_text(report_md + "\n", encoding="utf-8")
+                segs_count = len(norm["updated_frontmatter"].get("segments") or [])
+                self._send_json(
+                    {
+                        "ok": True,
+                        "approved_count": segs_count,
+                        "clip_path": norm["clip_path"],
+                    }
+                )
+                print("\n=== Human Verification Submitted ===")
+                print(f"Saved verified proposal -> {work_dir / 'verified_proposal.json'}")
+                print(report_md)
+                if not args.keep_alive and "srv" in server_ref:
+                    threading.Thread(target=server_ref["srv"].shutdown, daemon=True).start()
+                return
+
+            self.send_error(404, "Not found")
+
+    srv = ThreadingHTTPServer((args.host, args.port), ReviewHandler)
+    server_ref["srv"] = srv
+    actual_port = srv.server_address[1]
+    url = f"http://{args.host}:{actual_port}/"
+    print(f"Review UI running at: {url}", flush=True)
+    print(
+        "Open the URL above in your browser to play each segment (1x / 0.5x / 0.25x), edit tags/timestamps, "
+        "approve/reject detections, and click 'Finish & Send Verified Proposal'.",
+        flush=True,
+    )
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # Argument Parser & Entrypoint
 # ---------------------------------------------------------------------------
 
@@ -1687,12 +2235,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_proxy.add_argument("--end", default=None)
     p_proxy.set_defaults(func=cmd_proxy)
 
-    p_gem = sub.add_parser("gemini", help="Run multimodal video+audio analysis via Gemini API (GEMINI_API_KEY).")
+    p_gem = sub.add_parser("gemini", help="Run agentic video+audio analysis via Gemini 4 Interactions API / gemini-api CLI.")
     p_gem.add_argument("--work-dir", type=Path, required=True)
-    p_gem.add_argument("--api-key", default=None, help="Gemini API key (defaults to GEMINI_API_KEY env var).")
-    p_gem.add_argument("--model", default="gemini-2.5-pro", help="Gemini model name (default: gemini-2.5-pro).")
+    p_gem.add_argument("--api-key", default=None, help="Gemini API key (defaults to GEMINI_API_KEY env var or gemini-api CLI).")
+    p_gem.add_argument("--model", default="gemini-4-hydrogen", help="Gemini 4 model name (default: gemini-4-hydrogen).")
     p_gem.add_argument("--use-local-video", action="store_true", help="Upload <work-dir>/source.mp4 instead of YT URL.")
     p_gem.set_defaults(func=cmd_gemini)
+
+    p_rev = sub.add_parser(
+        "review", help="Launch local interactive browser UI to play, edit, and approve/reject candidate detections."
+    )
+    p_rev.add_argument("--proposal", default=None, help="Path to candidate detections JSON (defaults to <work-dir>/proposal.json).")
+    p_rev.add_argument("--work-dir", type=Path, required=True)
+    p_rev.add_argument("--target", default=None)
+    p_rev.add_argument("--host", default="127.0.0.1")
+    p_rev.add_argument("--port", type=int, default=8765, help="Local TCP port (0 for random free port; default 8765).")
+    p_rev.add_argument("--reset-draft", action="store_true", help="Ignore any previously saved review_state.json draft.")
+    p_rev.add_argument("--keep-alive", action="store_true", help="Keep server running after submit.")
+    p_rev.set_defaults(func=cmd_review)
 
     p_prop = sub.add_parser("propose", help="Validate proposal JSON and render verification report + YAML diff.")
     p_prop.add_argument("--proposal", required=True, help="Path to structured proposal JSON.")

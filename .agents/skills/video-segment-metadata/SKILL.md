@@ -54,8 +54,8 @@ python3 .agents/skills/video-segment-metadata/scripts/analyze_clip.py fetch --wo
 
 Choose the analysis path based on `GEMINI_API_KEY` availability:
 
-- **Path A — `GEMINI_API_KEY` is set**:
-  Run native video + audio analysis via the Gemini API (passes YouTube URLs directly without needing a video download, or uploads `<WORK_DIR>/source.mp4` for Instagram clips):
+- **Path A — `GEMINI_API_KEY` or `gemini-api` CLI is configured**:
+  Run native agentic video + audio analysis via the Gemini 4 Interactions API (`gemini-4-hydrogen` with `"processing": "agentic"`, passing YouTube URLs directly without needing a video download, or uploading `<WORK_DIR>/source.mp4` for Instagram clips):
   ```bash
   python3 .agents/skills/video-segment-metadata/scripts/analyze_clip.py gemini --work-dir "<WORK_DIR>"
   ```
@@ -75,33 +75,43 @@ Choose the analysis path based on `GEMINI_API_KEY` availability:
 
 Consult [`references/schema_and_guidelines.md`](./references/schema_and_guidelines.md) for competition spotlight rules (skipping warm-ups/all-skates, omitting `people:` on inner move segments enclosed by that couple's spotlight, and collection slug rules).
 
-### Step 4: Filter High-Confidence Matches & Offer Interactive Disambiguation
+### Step 4: Populate Candidate Detections (`<WORK_DIR>/proposal.json`)
 
-1. Keep **only high-confidence matches** in `<WORK_DIR>/proposal.json`.
-2. If lower-confidence or ambiguous candidates exist (e.g., clearly bounded competition spotlights whose couples aren't explicitly ordered in text/audio, or an ambiguous move/dancer):
-   - Inform the user how many ambiguous candidates were found and **ask if they would like to interactively answer questions to resolve them**.
-   - If the user opts in, use `ask_question` (one question at a time) with clickable timestamp links (`https://www.youtube.com/watch?v=<youtube_id>&t=<start_sec>s`), brief visual cues (attire, positioning, bib), and candidate options to resolve them before finalizing the proposal.
+Write all detected candidates into `<WORK_DIR>/proposal.json`:
+- Place move/routine/person segment detections in `"segments"` (they automatically start in `Needs Verification` state in the review UI so unverified detections never slip through).
+- Place unnamed competitor spotlights or uncertain variations in `"ambiguous_candidates"` (with `"visual_cue"` and optional `"candidate_options"` quick-assign buttons; use `"pair_group"` when the same couple appears in Round 1 and Round 2 so tagging Round 1 auto-fills Round 2).
 
-### Step 5: Validate & Present Proposal for Human Verification (Do Not Edit Repo Yet)
+### Step 5: Launch Interactive Verification Flow (`review` -> `propose`)
 
-Validate `<WORK_DIR>/proposal.json` against the site catalog and generate the human-review report + unified YAML diff:
+Launch the local interactive verification UI so the human can audition every detection at `1x` / `0.5x` / `0.25x` with segment looping, nudge `start_time`/`end_time` from the player, swap/add catalog tags or new stubs, and mark each detection `✓ Approve` or `✕ Reject`:
 
 ```bash
-python3 .agents/skills/video-segment-metadata/scripts/analyze_clip.py propose \
+# Launch local browser verification UI (binds 127.0.0.1:8765; exits automatically on Submit):
+python3 .agents/skills/video-segment-metadata/scripts/analyze_clip.py review \
   --proposal "<WORK_DIR>/proposal.json" \
   --work-dir "<WORK_DIR>"
 ```
 
-Present the generated report (global tags, segment table with clickable `?t=` links, frontmatter-only stubs to create, and YAML diff) in chat, and **wait for human confirmation or edits**.
+*(Note: Binding a host-accessible port requires `BypassSandbox: true`. Leave `IsDaemon: false` so clicking **Finish & Send Verified Proposal** in the browser automatically saves `<WORK_DIR>/verified_proposal.json`, stops the server, and wakes the agent.)*
+
+You can also validate and render a Markdown diff report directly from `<WORK_DIR>/verified_proposal.json` (or `<WORK_DIR>/proposal.json` for quick CLI-only review):
+
+```bash
+python3 .agents/skills/video-segment-metadata/scripts/analyze_clip.py propose \
+  --proposal "<WORK_DIR>/verified_proposal.json" \
+  --work-dir "<WORK_DIR>"
+```
+
+Confirm the verified diff with the user before writing repository files.
 
 ### Step 6: Apply Approved Changes & Verify Build
 
-Once the human approves (updating `<WORK_DIR>/proposal.json` with any requested adjustments):
+Once the human approves `<WORK_DIR>/verified_proposal.json`:
 
 ```bash
 # 1. Write approved frontmatter-only stubs and update _clips/<clip_id>.md
 python3 .agents/skills/video-segment-metadata/scripts/analyze_clip.py apply \
-  --proposal "<WORK_DIR>/proposal.json" \
+  --proposal "<WORK_DIR>/verified_proposal.json" \
   --work-dir "<WORK_DIR>"
 
 # 2. Validate clip schema and catalog cross-references
