@@ -101,14 +101,14 @@ Helper scripts in `scripts/` (powered by the shared library `scripts/clip_utils.
 
 ### Linking Between Pages in Markdown
 
-You can cross-reference other collection items, posts, or standalone pages in Markdown using Jekyll's built-in `{% link %}` tag (or standard `/<collection>/<slug>/` URLs):
+Cross-reference other collection items, posts, or standalone pages in Markdown using Jekyll's built-in `{% link %}` tag:
 
 ```markdown
 The Frankie Doo was created by [Frankie Manning]({% link _historical_figures/frankie_manning.md %})
 as an evolution of the [Tranky Doo]({% link _routines/tranky_doo.md %}).
 ```
 
-- **Build-time validation**: `jekyll build` fails immediately if the referenced `.md` file does not exist or is renamed.
+- **Build-time & CI validation**: `jekyll build` fails immediately if the referenced file does not exist or is renamed, and `scripts/test_markdown_links.py` enforces `{% link ... %}` over raw internal `/path/` or `https://www.lindycollection.com/...` URLs.
 - **Automatic backlinks**: Both `{% link _<collection>/<page>.md %}` tags and direct `/<collection>/<page>/` URLs are automatically detected for **"Also referenced in:"** sidebar chips (`_layouts/post.html`) and **Cross References** counts (`_includes/card.html`).
 
 ## Creating a New Collection
@@ -141,7 +141,7 @@ To add a new content collection to the site:
 
 GitHub Actions workflows in [`.github/workflows/`](.github/workflows/) validate builds and post visual previews on Pull Requests:
 
-- **[`build_test.yaml`](.github/workflows/build_test.yaml)**: Builds the Jekyll site via `ghrocker`, verifies that `scripts/build_assets.py` produces no uncommitted asset diffs, runs unit tests, and checks internal links with `linkchecker`. Builds on `gh-pages` (pushes and the weekly scheduled run) save a `gh-pages-site-build` artifact; Pull Request runs download that saved base `_site` instead of rebuilding `gh-pages`, render Before/After screenshots and visual diffs of changed pages via Playwright, and publish the preview comment directly for in-repo PRs (uploading `pr-screenshots` for fork PRs).
+- **[`build_test.yaml`](.github/workflows/build_test.yaml)**: Builds the Jekyll site via `ghrocker`, verifies that `scripts/build_assets.py` produces no uncommitted asset diffs, runs unit tests (including `{% link %}` enforcement in `scripts/test_markdown_links.py`), and checks internal links with `linkchecker`. Builds on `gh-pages` (pushes and the weekly scheduled run) save a `gh-pages-site-build` artifact; Pull Request runs download that saved base `_site` instead of rebuilding `gh-pages`, render Before/After screenshots and visual diffs of changed pages via Playwright, and publish the preview comment directly for in-repo PRs (uploading `pr-screenshots` for fork PRs).
 - **[`pr_screenshots_comment.yaml`](.github/workflows/pr_screenshots_comment.yaml)**: Runs via `workflow_run` in a trusted context after `Build Test` completes on fork PRs (safely supporting external contributors without executing untrusted code with write permissions) to publish WebP images to the squashed `pr-screenshots` orphan branch and update the sticky PR comment, and marks closed PR folders for pruning after 30 days.
 - **[`process-submission.yml`](.github/workflows/process-submission.yml)**: Validates community issue submissions and opens Pull Requests under CC-BY-NC-SA 4.0.
 
