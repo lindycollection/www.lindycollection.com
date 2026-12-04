@@ -416,21 +416,58 @@ permalink: /suggest-new-clip/
         </label>
       </div>
       <div>
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
-          <label class="seg-field-label" for="segGeminiModel" style="margin:0;">Gemini Model</label>
-          <button type="button" id="segBtnFetchModels" style="font-size:11px;padding:2px 7px;">↻ Check Available Models</button>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <label class="seg-field-label" for="segGeminiModel" style="margin:0;">Gemini Model &amp; Quota</label>
+            <a href="https://aistudio.google.com/rate-limit" target="_blank" rel="noopener" style="font-size:11px;color:#2563eb;">AI Studio Quota Dashboard ↗</a>
+          </div>
+          <button type="button" id="segBtnFetchModels" style="font-size:11px;padding:2px 8px;">↻ Check Quota &amp; Models</button>
         </div>
-        <select id="segGeminiModel">
-          <option value="gemini-4-hydrogen">gemini-4-hydrogen (Recommended — Fast Video &amp; Audio)</option>
-          <option value="gemini-4-argon">gemini-4-argon (Efficient Frontier Reasoning)</option>
-          <option value="gemini-4-neon">gemini-4-neon (Frontier Intelligence, Fast)</option>
-          <option value="gemini-4-carbon">gemini-4-carbon (Max Reasoning Depth)</option>
-          <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Fastest / Lowest Cost)</option>
+        <select id="segGeminiModel" hidden>
+          <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
+          <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+          <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
+          <option value="gemini-4-argon">gemini-4-argon</option>
+          <option value="gemini-4-neon">gemini-4-neon</option>
+          <option value="gemini-4-carbon">gemini-4-carbon</option>
         </select>
+        <div id="segGeminiModelCards" class="seg-model-list" role="radiogroup" aria-label="Gemini Model Selection"></div>
+        <div style="font-size:11px;color:#64748b;margin-top:4px;">
+          Models with no remaining quota on your API key are grayed out automatically when checked or when a limit is hit. (Free tier supports up to 8h of YouTube video/day; daily RPD resets at midnight PT.)
+        </div>
       </div>
-      <div>
-        <label class="seg-field-label" for="segGeminiHints">Optional Context (YouTube description, finalists list, or known moves)</label>
-        <textarea id="segGeminiHints" rows="3" placeholder="Optional: paste finalists or description to help Gemini populate quick-assign options…"></textarea>
+
+      <div style="display:grid;grid-template-columns:1fr;gap:8px;">
+        <div>
+          <label class="seg-field-label" for="segGeminiPromptPreset">Video Structure / Prompt Type</label>
+          <select id="segGeminiPromptPreset">
+            <option value="competition_spotlights">Group Competition / Jam Circle — Rotating couple spotlights + specific aerials/moves</option>
+            <option value="showcase_rehearsed">Showcase / Rehearsed Routine — Whole-video dancer tags + specific aerials/moves</option>
+            <option value="classic_routine">Classic Jazz / Lindy Routine — Whole-video routine &amp; performers + move sections</option>
+            <option value="tutorial_recap">Tutorial / Class Recap — Whole-video instructors + taught move breakdowns</option>
+            <option value="social_general">Social Dance / Historical / General Clip — Flexible dancer &amp; move detection</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="seg-field-label" for="segGeminiHints">Optional Clip Notes (finalists list, YouTube description, or known dancers/moves — inserted into prompt below)</label>
+          <textarea id="segGeminiHints" rows="2" placeholder="Optional: paste finalists, dancer names, or description timestamps…"></textarea>
+        </div>
+
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+            <div style="display:flex;align-items:center;gap:6px;">
+              <label class="seg-field-label" for="segGeminiPromptText" style="margin:0;">Prompt to Send to Gemini (review &amp; edit before running)</label>
+              <span id="segPromptEditedBadge" class="seg-prompt-edited-pill" hidden>Edited</span>
+            </div>
+            <button type="button" id="segBtnResetPrompt" style="font-size:11px;padding:2px 8px;">↺ Reset to Preset</button>
+          </div>
+          <textarea id="segGeminiPromptText" class="seg-prompt-textarea" rows="9" spellcheck="false"></textarea>
+          <details class="seg-prompt-footer-details" id="segPromptFooterDetails">
+            <summary>Preview appended Site Catalog &amp; JSON Output Schema (attached automatically)</summary>
+            <pre class="seg-prompt-footer-pre" id="segPromptFooterPreview"></pre>
+          </details>
+        </div>
       </div>
       <div id="segGeminiStatus" hidden></div>
       <div style="display:flex;justify-content:flex-end;gap:8px;">

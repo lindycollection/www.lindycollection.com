@@ -1226,7 +1226,139 @@
     } catch (e) {}
   }
 
-  function buildBrowserGeminiPrompt() {
+  var KEY_QUOTA_CACHE = "lindy_gemini_quota_v1";
+
+  var MODEL_PROFILES = {
+    "gemini-4-hydrogen": {
+      freeTier: true,
+      tierLabel: "Free + Paid Tier",
+      strengths: "Best overall balance of visual/audio timing accuracy and speed (~20–40s); handles spotlights, MC audio, and common aerials reliably.",
+      weaknesses: "Can occasionally confuse visually similar fast flips (e.g., Frankie vs. Kaye Flip) without slow-mo check."
+    },
+    "gemini-3.8-flash": {
+      freeTier: true,
+      tierLabel: "Free + Paid Tier",
+      strengths: "Generous Free-tier quota and fast turnaround; strong backup if Hydrogen hits rate limits; solid on showcases and clear spotlight cuts.",
+      weaknesses: "Slightly less nuanced than Gemini 4 on crowded jam circles or subtle solo jazz footwork transitions."
+    },
+    "gemini-3.5-flash-lite": {
+      freeTier: true,
+      tierLabel: "Free + Paid Tier",
+      strengths: "Highest RPM/RPD quota headroom and fastest response (~10–20s); good for quick first-pass spotlight boundaries or tutorials.",
+      weaknesses: "Lower visual detail recall — more likely to miss brief 2–3s aerials or misalign rapid phrase-battle switches."
+    },
+    "gemini-4-argon": {
+      freeTier: false,
+      tierLabel: "Paid Tier Only",
+      strengths: "Stronger visual-temporal reasoning than Hydrogen for matching returning couples by attire across multi-round finals.",
+      weaknesses: "0 Free-tier quota (requires Paid billing); slower and higher token cost than Hydrogen."
+    },
+    "gemini-4-neon": {
+      freeTier: false,
+      tierLabel: "Paid Tier Only",
+      strengths: "Frontier accuracy on dense choreographed showcases, rapid aerial combinations, and MC name synthesis with fast completion.",
+      weaknesses: "0 Free-tier quota (requires Paid billing); higher per-clip token cost."
+    },
+    "gemini-4-carbon": {
+      freeTier: false,
+      tierLabel: "Paid Tier Only",
+      strengths: "Maximum visual & analytical precision for difficult historical footage, complex team routines, and ambiguous multi-couple tracking.",
+      weaknesses: "0 Free-tier quota (requires Paid billing); slowest latency (deep thinking tokens) and highest cost."
+    }
+  };
+
+  var DEFAULT_MODEL_ORDER = [
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-4-argon",
+    "gemini-4-neon",
+    "gemini-4-carbon"
+  ];
+
+  var PROMPT_PRESET_RULES = {
+    competition_spotlights:
+      "VIDEO TYPE — GROUP COMPETITION / JAM CIRCLE (SPOTLIGHTS + MOVES):\n" +
+      "1. Structure typically includes group warm-ups / all-skates plus individual couple or dancer spotlight rounds.\n" +
+      "2. DO NOT tag individual competitors during group warm-ups or all-skates; leave `global.people` empty unless a single person/couple is featured across the entire video.\n" +
+      "3. Tag each couple/dancer specifically on their individual spotlight segment(s) (`start_time` to `end_time`).\n" +
+      "4. If dancers are named in the title, notes, on-screen text, or MC audio, place them in `segments` (and `new_stubs` if not yet in the catalog). Never guess identities by face alone — record unnamed spotlights in `ambiguous_candidates` (`kind: \"spotlight_people\"`) with a clear `visual_cue` (attire, lead/follow side, bib number, couple order) and `candidate_options` if a finalists list is provided.\n" +
+      "5. Also detect unmistakable aerials, solo jazz steps, or signature moves as tight `segments` (even when nested inside a spotlight).",
+
+    showcase_rehearsed:
+      "VIDEO TYPE — SHOWCASE / REHEARSED ROUTINE (WHOLE-VIDEO DANCERS + SPECIFIC AERIALS/MOVES):\n" +
+      "1. This is a rehearsed showcase, classic/cabaret routine, or performance by the SAME couple, soloist, or team across the entire video.\n" +
+      "2. Tag the performing dancer(s) in top-level `global.people` for the whole video (adding `new_stubs` if named in the title/notes/audio and not yet in the catalog), plus `global.clip_type` (`\"performance\"` or `\"routine\"`), `global.event`, and `global.routines` if performing a named routine.\n" +
+      "3. DO NOT split the video into redundant dancer-spotlight segments for the main performers since they dance throughout the clip.\n" +
+      "4. Focus `segments` on SPECIFIC aerials / air steps, signature solo jazz vernacular steps, or distinct choreography highlights with tight `start_time`–`end_time` windows (typically 3–10s per aerial).\n" +
+      "5. If an aerial or move appears at a clear timestamp but its exact catalog name is uncertain, record it in `ambiguous_candidates` (`kind: \"move\"`) with a descriptive `visual_cue` (entry, rotation, landing) and `candidate_options` from the aerials/jazz catalog.",
+
+    classic_routine:
+      "VIDEO TYPE — CLASSIC JAZZ / LINDY ROUTINE (SHIM SHAM, BIG APPLE, TRANKY DOO, CALIFORNIA ROUTINE, ETC.):\n" +
+      "1. Tag the routine slug in `global.routines`, `global.clip_type: \"routine\"`, `global.event` (if known), and whole-video performer(s) in `global.people` if the same soloist/couple/group performs throughout.\n" +
+      "2. Segment distinct vernacular jazz steps, chorus sections, or aerials (such as the aerial sequence in the California Routine) with accurate `start_time`–`end_time` timestamps.\n" +
+      "3. Place high-confidence cataloged steps/aerials in `segments`, and uncertain move identifications in `ambiguous_candidates` (`kind: \"move\"`).",
+
+    tutorial_recap:
+      "VIDEO TYPE — TUTORIAL / CLASS RECAP (WHOLE-VIDEO INSTRUCTORS + MOVE BREAKDOWNS):\n" +
+      "1. Tag the instructor(s) in top-level `global.people` for the whole video, set `global.clip_type` (`\"tutorial\"` or `\"recap\"`), and set `global.event` if applicable.\n" +
+      "2. Do not create per-instructor spotlight segments if the same teachers lead the entire clip.\n" +
+      "3. Create `segments` for each distinct taught move, variation, technique drill, or full-speed demonstration with music.",
+
+    social_general:
+      "VIDEO TYPE — SOCIAL DANCE / HISTORICAL / GENERAL CLIP:\n" +
+      "1. Determine whether a single couple/dancer is featured throughout the entire clip (tag in `global.people`) or multiple couples rotate into the frame/jam (tag individual `segments` spotlights).\n" +
+      "2. Never guess dancer identities without title, notes, or audio evidence; use `ambiguous_candidates` with attire/position cues when unnamed.\n" +
+      "3. Identify unmistakable aerials, solo jazz steps, routines, or historical clip references with tight `start_time`–`end_time` timestamps."
+  };
+
+  function inferPromptPresetForClip() {
+    var ct = String((state.globalMeta && state.globalMeta.clip_type) || "").toLowerCase();
+    var title = String(state.clipTitle || "").toLowerCase();
+    if (ct === "tutorial" || ct === "recap" || /\b(tutorial|recap|lesson|workshop|class|breakdown|how to)\b/.test(title)) {
+      return "tutorial_recap";
+    }
+    if (/\b(shim sham|big apple|tranky doo|california routine|jitterbug stroll|mama'?s stew|al\s*&\s*leon|dean collins shim sham|first stops)\b/.test(title) || ct === "routine") {
+      return "classic_routine";
+    }
+    if (ct === "performance" || /\b(showcase|classic|cabaret|choreography|exhibition|demo|performance|feather|team)\b/.test(title)) {
+      return "showcase_rehearsed";
+    }
+    if (ct === "competition" || /\b(prelim|prelims|final|finals|semi|strictly|jack\s*&?\s*jill|j&j|mix\s*&?\s*match|all[\s-]?skate|jam|battle|invitational|open lindy)\b/.test(title)) {
+      return "competition_spotlights";
+    }
+    return "social_general";
+  }
+
+  function buildEditablePromptText(presetKey, notesOverride) {
+    var pKey = PROMPT_PRESET_RULES[presetKey] ? presetKey : "competition_spotlights";
+    var notesVal = notesOverride !== undefined ? notesOverride : (state.pastedDescription || "");
+    var existingSegSummary = "";
+    var existingApproved = (state.segments || []).filter(function(s) { return s.origin === "existing" && s.decision !== "rejected"; });
+    if (existingApproved.length > 0) {
+      existingSegSummary = "\nExisting Verified Segments Already Tagged on Clip (avoid duplicating exact ranges unless adding missing people/moves):\n" +
+        existingApproved.map(function(s) {
+          return "- " + s.id + " (" + s.start_time + "–" + s.end_time + ")";
+        }).join("\n") + "\n";
+    }
+
+    return (
+      "You are analyzing a Lindy Hop / swing dance YouTube video clip for www.lindycollection.com.\n" +
+      "Carefully watch the visual frames and listen to the audio track (MC announcements, musical phrases, applause).\n\n" +
+      PROMPT_PRESET_RULES[pKey] + "\n\n" +
+      "FORMATTING RULES:\n" +
+      "- Format every segment `start_time` and `end_time` as 'M:SS' or 'H:MM:SS' with `end_time` strictly greater than `start_time`.\n" +
+      "- Match existing site catalog slugs (`id`) whenever a person, aerial, solo jazz move, routine, or event already exists in the catalog; propose `new_stubs` only for clearly named entities missing from the catalog.\n\n" +
+      "CLIP CONTEXT:\n" +
+      "Title: " + (state.clipTitle || "(untitled)") + "\n" +
+      "Channel: " + (state.channelName || "(unknown)") + "\n" +
+      (state.globalMeta && state.globalMeta.event ? "Known Event: " + state.globalMeta.event + "\n" : "") +
+      "Reviewer Notes / Pasted Description:\n" + (notesVal.trim() || "(none)") +
+      existingSegSummary
+    );
+  }
+
+  function buildPromptSchemaFooter() {
     var compactCatalog = {};
     COLLECTIONS.forEach(function(c) {
       var map = state.catalogByColId[c.key] || {};
@@ -1236,18 +1368,6 @@
     });
 
     return (
-      "You are analyzing a Lindy Hop / swing dance YouTube video clip for www.lindycollection.com.\n" +
-      "Carefully watch the video and listen to the audio (MC announcements, musical phrases, applause).\n\n" +
-      "CRITICAL RULES:\n" +
-      "1. Distinguish HIGH-CONFIDENCE matches (explicitly supported by title, on-screen text, MC audio, or unmistakable execution of a cataloged routine/aerial/solo jazz step) from AMBIGUOUS / LOWER-CONFIDENCE candidates (e.g., unnamed competition spotlights).\n" +
-      "2. Never guess dancer identities by face alone without corroborating evidence; record unnamed spotlights in `ambiguous_candidates` with a helpful `visual_cue` (attire, lead/follow side, bib number) and `candidate_options`.\n" +
-      "3. In competitions or jam circles: DO NOT tag individual competitors during group warm-ups or all-skates; tag each couple/dancer specifically on their individual spotlight segment(s).\n" +
-      "4. Top-level `global` people/topics apply ONLY when present across the ENTIRE video.\n" +
-      "5. Format all segment `start_time` and `end_time` values as 'M:SS' or 'H:MM:SS'.\n\n" +
-      "CLIP CONTEXT:\n" +
-      "Title: " + (state.clipTitle || "") + "\n" +
-      "Channel: " + (state.channelName || "") + "\n" +
-      "Reviewer Notes / Pasted Description:\n" + (state.pastedDescription || "(none)") + "\n\n" +
       "EXISTING SITE CATALOG (prefer exact `id` when matching existing topics/people):\n" +
       JSON.stringify(compactCatalog) + "\n\n" +
       "Return ONLY valid JSON with this exact top-level structure:\n" +
@@ -1259,6 +1379,316 @@
       '  "ambiguous_candidates": [{"start_time": "2:40", "end_time": "3:01", "kind": "spotlight_people|move", "visual_cue": "", "candidate_options": [], "evidence": ""}]\n' +
       '}'
     );
+  }
+
+  function buildBrowserGeminiPrompt() {
+    var promptArea = document.getElementById("segGeminiPromptText");
+    var userPart = (promptArea && promptArea.value.trim())
+      ? promptArea.value.trim()
+      : buildEditablePromptText(inferPromptPresetForClip(), state.pastedDescription || "");
+    return userPart + "\n\n" + buildPromptSchemaFooter();
+  }
+
+  function syncGeminiPromptUi(forceReset) {
+    var presetSel = document.getElementById("segGeminiPromptPreset");
+    var hintsInp = document.getElementById("segGeminiHints");
+    var promptArea = document.getElementById("segGeminiPromptText");
+    var editedBadge = document.getElementById("segPromptEditedBadge");
+    var footerPre = document.getElementById("segPromptFooterPreview");
+
+    if (footerPre) {
+      footerPre.textContent = buildPromptSchemaFooter();
+    }
+    if (!presetSel || !promptArea) return;
+
+    if (forceReset) {
+      state.promptManuallyEdited = false;
+      var inferred = inferPromptPresetForClip();
+      presetSel.value = inferred;
+      state.promptPreset = inferred;
+    } else if (!state.promptPreset) {
+      var autoPreset = inferPromptPresetForClip();
+      presetSel.value = autoPreset;
+      state.promptPreset = autoPreset;
+    }
+
+    if (!state.promptManuallyEdited) {
+      var notes = hintsInp ? hintsInp.value : (state.pastedDescription || "");
+      promptArea.value = buildEditablePromptText(presetSel.value, notes);
+    }
+    if (editedBadge) {
+      editedBadge.hidden = !state.promptManuallyEdited;
+    }
+  }
+
+  // ---------------- Quota Probing & Model Card Selector ----------------
+  var availableModelIds = DEFAULT_MODEL_ORDER.slice();
+
+  function getKeyFingerprint(apiKey) {
+    if (!apiKey) return "";
+    var h = 5381;
+    for (var i = 0; i < apiKey.length; i++) {
+      h = ((h << 5) + h) ^ apiKey.charCodeAt(i);
+    }
+    return "k_" + (h >>> 0).toString(16) + "_" + apiKey.length;
+  }
+
+  function loadQuotaCacheForKey(apiKey) {
+    var fp = getKeyFingerprint(apiKey);
+    if (!fp) return { checkedAt: 0, models: {} };
+    try {
+      var raw = JSON.parse(window.sessionStorage.getItem(KEY_QUOTA_CACHE) || "{}");
+      return raw[fp] || { checkedAt: 0, models: {} };
+    } catch (e) {
+      return { checkedAt: 0, models: {} };
+    }
+  }
+
+  function saveQuotaCacheForKey(apiKey, entry) {
+    var fp = getKeyFingerprint(apiKey);
+    if (!fp) return;
+    try {
+      var raw = JSON.parse(window.sessionStorage.getItem(KEY_QUOTA_CACHE) || "{}");
+      raw[fp] = entry;
+      window.sessionStorage.setItem(KEY_QUOTA_CACHE, JSON.stringify(raw));
+    } catch (e) {}
+  }
+
+  function nextMidnightPacificMs() {
+    // Approximate next midnight America/Los_Angeles (UTC-8 / UTC-7) -> 08:00 UTC next boundary
+    var now = new Date();
+    var target = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 8, 0, 0));
+    if (target.getTime() <= now.getTime()) {
+      target = new Date(target.getTime() + 24 * 3600 * 1000);
+    }
+    return target.getTime();
+  }
+
+  function classifyQuotaFailure(httpStatus, errTxt, retryAfterHeader) {
+    var combined = String(errTxt || "");
+    var retrySec = 0;
+    if (retryAfterHeader && /^\d+$/.test(String(retryAfterHeader).trim())) {
+      retrySec = parseInt(String(retryAfterHeader).trim(), 10);
+    }
+    try {
+      var parsed = JSON.parse(combined);
+      var errObj = Array.isArray(parsed) ? (parsed[0] && parsed[0].error) : parsed.error;
+      if (errObj) {
+        combined = (errObj.message || "") + " " + JSON.stringify(errObj.details || []);
+        (errObj.details || []).forEach(function(d) {
+          if (d && d.retryDelay) {
+            var m = String(d.retryDelay).match(/^(\d+(?:\.\d+)?)s$/);
+            if (m) retrySec = Math.max(retrySec, Math.ceil(parseFloat(m[1])));
+          }
+        });
+      }
+    } catch (e) {}
+
+    if (httpStatus === 403 || httpStatus === 404) {
+      return {
+        status: "no_quota",
+        badge: httpStatus === 404 ? "⊘ Not Available on API" : "⊘ Not Permitted on Key",
+        permanentZero: true,
+        cooldownUntil: 0
+      };
+    }
+    if (/limit:\s*0\b|"quota_limit_value"\s*:\s*"0"/i.test(combined)) {
+      return {
+        status: "no_quota",
+        badge: "⊘ 0 Quota (Paid Tier Only)",
+        permanentZero: true,
+        cooldownUntil: 0
+      };
+    }
+    if (/PerDay|RequestsPerDay|TokensPerDay|RPD|8 hours of YouTube|daily/i.test(combined)) {
+      return {
+        status: "no_quota",
+        badge: "⊘ No Daily Quota Left (resets midnight PT)",
+        permanentZero: false,
+        cooldownUntil: nextMidnightPacificMs()
+      };
+    }
+    var waitS = retrySec > 0 ? retrySec : 60;
+    return {
+      status: "no_quota",
+      badge: "⊘ Rate Limit Reached (retry ~" + waitS + "s)",
+      permanentZero: false,
+      cooldownUntil: Date.now() + waitS * 1000
+    };
+  }
+
+  function isModelQuotaBlocked(qInfo) {
+    if (!qInfo || qInfo.status !== "no_quota") return false;
+    if (qInfo.permanentZero) return true;
+    if (qInfo.cooldownUntil && qInfo.cooldownUntil <= Date.now()) return false;
+    return true;
+  }
+
+  function recordModelUsageTokens(apiKey, modelId, tokensUsed) {
+    if (!apiKey || !modelId) return;
+    var cache = loadQuotaCacheForKey(apiKey);
+    var m = cache.models[modelId] || { status: "ok", badge: "● Quota Available", runs: 0, tokens: 0 };
+    m.status = "ok";
+    m.runs = (m.runs || 0) + 1;
+    m.tokens = (m.tokens || 0) + (Number(tokensUsed) || 0);
+    m.badge = "● Quota Available";
+    cache.models[modelId] = m;
+    saveQuotaCacheForKey(apiKey, cache);
+  }
+
+  function recordModelQuotaFailure(apiKey, modelId, httpStatus, errTxt, retryAfterHeader) {
+    if (!apiKey || !modelId) return;
+    var cache = loadQuotaCacheForKey(apiKey);
+    var prev = cache.models[modelId] || {};
+    var classified = classifyQuotaFailure(httpStatus, errTxt, retryAfterHeader);
+    classified.runs = prev.runs || 0;
+    classified.tokens = prev.tokens || 0;
+    cache.models[modelId] = classified;
+    saveQuotaCacheForKey(apiKey, cache);
+    renderGeminiModelCards();
+  }
+
+  function syncHiddenModelSelect(selectedModel) {
+    var modelSel = document.getElementById("segGeminiModel");
+    if (!modelSel) return;
+    modelSel.innerHTML = "";
+    availableModelIds.forEach(function(nm) {
+      var o = document.createElement("option");
+      o.value = nm;
+      o.textContent = nm;
+      modelSel.appendChild(o);
+    });
+    if (selectedModel && availableModelIds.indexOf(selectedModel) !== -1) {
+      modelSel.value = selectedModel;
+    }
+  }
+
+  function renderGeminiModelCards(checkingMap) {
+    var container = document.getElementById("segGeminiModelCards");
+    var modelSel = document.getElementById("segGeminiModel");
+    var keyInp = document.getElementById("segGeminiApiKey");
+    var btnRun = document.getElementById("segBtnRunGemini");
+    if (!container || !modelSel) return;
+
+    var apiKey = (keyInp ? keyInp.value : "").trim();
+    var cache = loadQuotaCacheForKey(apiKey);
+    var currentVal = modelSel.value || "gemini-4-hydrogen";
+
+    // Auto-advance selection if currentVal is blocked by 0/exhausted quota
+    if (isModelQuotaBlocked(cache.models[currentVal])) {
+      var fallback = availableModelIds.find(function(nm) {
+        return !isModelQuotaBlocked(cache.models[nm]);
+      });
+      if (fallback) {
+        currentVal = fallback;
+      }
+    }
+    syncHiddenModelSelect(currentVal);
+
+    container.innerHTML = "";
+    var anySelectable = false;
+
+    availableModelIds.forEach(function(nm) {
+      var prof = MODEL_PROFILES[nm] || {
+        freeTier: true,
+        tierLabel: "Gemini Multimodal",
+        strengths: "Supports multimodal video + audio understanding on the Interactions API.",
+        weaknesses: "Unprofiled model variant; verify timestamp precision during review."
+      };
+      var qInfo = cache.models[nm];
+      var isChecking = !!(checkingMap && checkingMap[nm]);
+      var blocked = !isChecking && isModelQuotaBlocked(qInfo);
+      if (!blocked) anySelectable = true;
+
+      var card = document.createElement("label");
+      card.className = "seg-model-card" +
+        (blocked ? " is-no-quota" : "") +
+        (!blocked && nm === currentVal ? " is-selected" : "");
+
+      var radio = document.createElement("input");
+      radio.type = "radio";
+      radio.name = "segGeminiModelChoice";
+      radio.value = nm;
+      radio.disabled = blocked;
+      radio.checked = !blocked && nm === currentVal;
+      radio.onchange = function() {
+        if (blocked) return;
+        modelSel.value = nm;
+        renderGeminiModelCards();
+      };
+
+      var main = document.createElement("div");
+      main.className = "seg-model-card__main";
+
+      var top = document.createElement("div");
+      top.className = "seg-model-card__top";
+
+      var nameSpan = document.createElement("span");
+      nameSpan.className = "seg-model-card__name";
+      nameSpan.textContent = nm + (nm === "gemini-4-hydrogen" ? " ★" : "");
+
+      var badges = document.createElement("span");
+      badges.className = "seg-model-card__badges";
+
+      var tierPill = document.createElement("span");
+      tierPill.className = "seg-tier-pill " + (prof.freeTier ? "seg-tier-pill--free" : "seg-tier-pill--paid");
+      tierPill.textContent = prof.tierLabel;
+      badges.appendChild(tierPill);
+
+      var qPill = document.createElement("span");
+      if (isChecking) {
+        qPill.className = "seg-quota-pill seg-quota-pill--checking";
+        qPill.textContent = "Checking quota…";
+      } else if (blocked) {
+        qPill.className = "seg-quota-pill seg-quota-pill--none";
+        var remWait = qInfo.cooldownUntil && !qInfo.permanentZero
+          ? Math.max(1, Math.round((qInfo.cooldownUntil - Date.now()) / 1000))
+          : 0;
+        if (remWait > 0 && remWait < 3600) {
+          qPill.textContent = "⊘ Rate Limit (retry ~" + remWait + "s)";
+        } else {
+          qPill.textContent = qInfo.badge || "⊘ No Quota Left";
+        }
+      } else if (qInfo && qInfo.status === "ok") {
+        qPill.className = "seg-quota-pill seg-quota-pill--ok";
+        var usageSuffix = "";
+        if (qInfo.runs > 0) {
+          var tokFmt = qInfo.tokens >= 1000 ? (qInfo.tokens / 1000).toFixed(1) + "k tok" : qInfo.tokens + " tok";
+          usageSuffix = " · " + qInfo.runs + " run" + (qInfo.runs === 1 ? "" : "s") + " (" + tokFmt + " used)";
+        }
+        qPill.textContent = "● Quota Available" + usageSuffix;
+      } else {
+        qPill.className = "seg-quota-pill seg-quota-pill--unknown";
+        qPill.textContent = apiKey ? "Click Check Quota" : "Enter API key to check";
+      }
+      badges.appendChild(qPill);
+
+      top.appendChild(nameSpan);
+      top.appendChild(badges);
+
+      var notes = document.createElement("div");
+      notes.className = "seg-model-card__notes";
+      notes.innerHTML =
+        "<strong>Strengths:</strong> " + escapeText(prof.strengths) +
+        "<br><strong>Weaknesses:</strong> " + escapeText(prof.weaknesses);
+
+      main.appendChild(top);
+      main.appendChild(notes);
+      card.appendChild(radio);
+      card.appendChild(main);
+      container.appendChild(card);
+    });
+
+    if (btnRun && !state.geminiAbortCtrl) {
+      btnRun.disabled = !anySelectable;
+    }
+  }
+
+  function escapeText(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
   }
 
   function extractInteractionText(interaction) {
@@ -1467,10 +1897,13 @@
     }
   }
 
-  async function readGeminiInteractionStream(resp, onStageChange) {
+  async function readGeminiInteractionStream(resp, onStageChange, onUsageReport) {
     var contentType = String(resp.headers.get("content-type") || "").toLowerCase();
     if (contentType.indexOf("event-stream") === -1 || !resp.body || !resp.body.getReader) {
       var fullObj = await resp.json();
+      if (fullObj && fullObj.usage && fullObj.usage.total_tokens && onUsageReport) {
+        onUsageReport(fullObj.usage.total_tokens);
+      }
       if (fullObj && (fullObj.status === "failed" || fullObj.status === "cancelled" || fullObj.status === "incomplete" || fullObj.status === "budget_exceeded")) {
         var failDetail = (fullObj.error && fullObj.error.message) ||
           (Array.isArray(fullObj.errors) && fullObj.errors[0] && fullObj.errors[0].message) ||
@@ -1512,7 +1945,13 @@
       var et = evt.event_type || eventName;
       if (et === "error" || evt.error) {
         var eMsg = (evt.error && evt.error.message) || JSON.stringify(evt.error || evt);
-        throw new Error("Gemini stream error: " + eMsg);
+        var eCode = (evt.error && evt.error.code) || "";
+        var streamErr = new Error("Gemini stream error: " + eMsg);
+        if (eCode === "resource_exhausted" || /quota|RESOURCE_EXHAUSTED|rate.?limit/i.test(eMsg)) {
+          streamErr.isQuotaError = true;
+          streamErr.rawQuotaPayload = JSON.stringify({ error: evt.error || { message: eMsg } });
+        }
+        throw streamErr;
       }
       if (et === "step.start" && evt.step) {
         if (evt.step.type === "thought" && onStageChange) {
@@ -1537,6 +1976,9 @@
         totalChars += legacyChunk.length;
       } else if (et === "interaction.completed" && evt.interaction) {
         completedInteraction = evt.interaction;
+        if (evt.interaction.usage && evt.interaction.usage.total_tokens && onUsageReport) {
+          onUsageReport(evt.interaction.usage.total_tokens);
+        }
         if (evt.interaction.status === "failed") {
           var cErr = (evt.interaction.error && evt.interaction.error.message) || "failed";
           throw new Error("Gemini interaction ended with status failed: " + cErr);
@@ -1605,6 +2047,7 @@
     btnCancel.hidden = false;
 
     var startedAt = Date.now();
+    var reportedTokens = 0;
     var currentStageMsg = "Connecting & loading YouTube video in Gemini (" + model + ")";
     function renderProgressNow() {
       var secs = Math.round((Date.now() - startedAt) / 1000);
@@ -1654,10 +2097,15 @@
 
       if (!resp.ok) {
         var errTxt = await resp.text();
+        if (resp.status === 429 || resp.status === 403 || resp.status === 404) {
+          recordModelQuotaFailure(apiKey, model, resp.status, errTxt, resp.headers.get("retry-after"));
+        }
         throw new Error(formatGeminiHttpError(resp.status, errTxt));
       }
 
-      return await readGeminiInteractionStream(resp, setStage);
+      return await readGeminiInteractionStream(resp, setStage, function(toks) {
+        reportedTokens = toks;
+      });
     }
 
     try {
@@ -1667,6 +2115,10 @@
         rawText = await executeYoutubeInteraction(true);
       } catch (firstAttemptErr) {
         var firstMsg = String(firstAttemptErr && firstAttemptErr.message ? firstAttemptErr.message : firstAttemptErr);
+        if (firstAttemptErr && firstAttemptErr.isQuotaError) {
+          recordModelQuotaFailure(apiKey, model, 429, firstAttemptErr.rawQuotaPayload || firstMsg, "");
+          throw firstAttemptErr;
+        }
         if (!ctrl.signal.aborted && /problem processing your request|response_format|schema|INVALID_ARGUMENT/i.test(firstMsg) && !/API key|API_KEY|PERMISSION_DENIED|UNAUTHENTICATED|429|quota/i.test(firstMsg)) {
           setStage("Retrying YouTube video analysis in standard JSON mode");
           rawText = await executeYoutubeInteraction(false);
@@ -1675,12 +2127,13 @@
         }
       }
 
+      recordModelUsageTokens(apiKey, model, reportedTokens);
       var parsed = parseJsonFromModelText(rawText);
       var count = mergeGeminiAnalysisIntoState(parsed);
 
       document.getElementById("segGeminiModal").hidden = true;
       showSegBanner(
-        "✨ Gemini proposed " + count + " candidate segment(s)" +
+        "✨ Gemini (" + model + ") proposed " + count + " candidate segment(s)" +
         (parsed.video_structure_summary ? " (" + parsed.video_structure_summary + ")" : "") +
         " — play each item and click ✓ Approve on verified matches.",
         "ok"
@@ -1690,6 +2143,9 @@
         if (fp >= 0) selectSegment(fp, false, true);
       }
     } catch (err) {
+      if (err && err.isQuotaError) {
+        recordModelQuotaFailure(apiKey, model, 429, err.rawQuotaPayload || err.message, "");
+      }
       var errMsg = String(err && err.message ? err.message : err);
       if (ctrl.signal.aborted || err.name === "AbortError") {
         errMsg = "Cancelled by reviewer.";
@@ -1701,60 +2157,133 @@
       statusEl.textContent = errMsg;
     } finally {
       clearInterval(progressInterval);
-      btnRun.disabled = false;
-      btnCancel.hidden = true;
       state.geminiAbortCtrl = null;
+      btnCancel.hidden = true;
+      renderGeminiModelCards();
     }
   }
 
-  async function refreshAvailableGeminiModels() {
+  async function probeSingleModelQuota(apiKey, modelName) {
+    try {
+      var resp = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+        method: "POST",
+        headers: {
+          "x-goog-api-key": apiKey,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          model: modelName,
+          input: "ok",
+          generation_config: { max_output_tokens: 16 },
+          store: false
+        })
+      });
+      if (resp.ok) {
+        return { status: "ok", badge: "● Quota Available", permanentZero: false, cooldownUntil: 0 };
+      }
+      var errTxt = await resp.text();
+      return classifyQuotaFailure(resp.status, errTxt, resp.headers.get("retry-after"));
+    } catch (e) {
+      return { status: "unknown", badge: "Check failed", permanentZero: false, cooldownUntil: 0 };
+    }
+  }
+
+  async function probeModelsAndQuota(forceRefresh) {
     var keyInp = document.getElementById("segGeminiApiKey");
-    var modelSel = document.getElementById("segGeminiModel");
     var statusEl = document.getElementById("segGeminiStatus");
+    var btnFetch = document.getElementById("segBtnFetchModels");
     var apiKey = (keyInp ? keyInp.value : "").trim();
+
     if (!apiKey) {
-      statusEl.hidden = false;
-      statusEl.className = "seg-banner seg-banner--err";
-      statusEl.textContent = "Enter your Google AI Studio API key first to list available models.";
+      renderGeminiModelCards();
+      if (forceRefresh) {
+        statusEl.hidden = false;
+        statusEl.className = "seg-banner seg-banner--err";
+        statusEl.textContent = "Enter your Google AI Studio API key first to check available models & quota.";
+      }
       return;
     }
+
+    var existingCache = loadQuotaCacheForKey(apiKey);
+    var isFresh = existingCache.checkedAt && (Date.now() - existingCache.checkedAt) < 10 * 60 * 1000;
+    if (!forceRefresh && isFresh) {
+      renderGeminiModelCards();
+      return;
+    }
+
+    if (btnFetch) btnFetch.disabled = true;
     try {
       var resp = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
         headers: { "x-goog-api-key": apiKey }
       });
-      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      if (!resp.ok) {
+        var listErr = await resp.text();
+        throw new Error(formatGeminiHttpError(resp.status, listErr));
+      }
       var data = await resp.json();
-      var prev = modelSel.value;
-      var defaultLabels = {
-        "gemini-4-hydrogen": "gemini-4-hydrogen (Recommended — Fast Video & Audio)",
-        "gemini-4-argon": "gemini-4-argon (Efficient Frontier Reasoning)",
-        "gemini-4-neon": "gemini-4-neon (Frontier Intelligence, Fast)",
-        "gemini-4-carbon": "gemini-4-carbon (Max Reasoning Depth)",
-        "gemini-3.5-flash-lite": "gemini-3.5-flash-lite (Fastest / Lowest Cost)"
-      };
-      var names = ["gemini-4-hydrogen", "gemini-4-argon", "gemini-4-neon", "gemini-4-carbon", "gemini-3.5-flash-lite"];
+      var listedSet = {};
+      var discovered = DEFAULT_MODEL_ORDER.slice();
       (data.models || []).forEach(function(m) {
         var nm = String(m.name || "").replace(/^models\//, "");
-        if (/^gemini-/i.test(nm) && !/embedding|tts|imagen|veo|1\.5|2\.0|2\.5/i.test(nm) && names.indexOf(nm) === -1) {
-          names.push(nm);
+        listedSet[nm] = true;
+        if (
+          /^gemini-(4|3\.8|3\.6|3\.5)/i.test(nm) &&
+          !/embedding|tts|imagen|veo|live|transcribe|image|audio|customtools/i.test(nm) &&
+          discovered.indexOf(nm) === -1
+        ) {
+          discovered.push(nm);
         }
       });
-      modelSel.innerHTML = "";
-      names.forEach(function(nm) {
-        var o = document.createElement("option");
-        o.value = nm;
-        o.textContent = defaultLabels[nm] || nm;
-        modelSel.appendChild(o);
+      availableModelIds = discovered;
+
+      var checkingMap = {};
+      availableModelIds.forEach(function(nm) { checkingMap[nm] = true; });
+      renderGeminiModelCards(checkingMap);
+
+      var probeResults = await Promise.all(
+        availableModelIds.map(function(nm) {
+          return probeSingleModelQuota(apiKey, nm).then(function(res) {
+            return { model: nm, result: res };
+          });
+        })
+      );
+
+      var updatedCache = loadQuotaCacheForKey(apiKey);
+      updatedCache.checkedAt = Date.now();
+      var okCount = 0;
+      probeResults.forEach(function(item) {
+        var prevInfo = updatedCache.models[item.model] || {};
+        item.result.runs = prevInfo.runs || 0;
+        item.result.tokens = prevInfo.tokens || 0;
+        updatedCache.models[item.model] = item.result;
+        if (!isModelQuotaBlocked(item.result) && item.result.status === "ok") {
+          okCount++;
+        }
       });
-      if (names.indexOf(prev) !== -1) modelSel.value = prev;
-      statusEl.hidden = false;
-      statusEl.className = "seg-banner seg-banner--ok";
-      statusEl.textContent = "✓ Connected to Google AI Studio (" + names.length + " Gemini models available).";
+      saveQuotaCacheForKey(apiKey, updatedCache);
+      renderGeminiModelCards();
+
+      if (statusEl && (forceRefresh || okCount === 0)) {
+        statusEl.hidden = false;
+        statusEl.className = okCount > 0 ? "seg-banner seg-banner--ok" : "seg-banner seg-banner--err";
+        statusEl.textContent = okCount > 0
+          ? "✓ Quota checked: " + okCount + " of " + availableModelIds.length + " models have active quota on this API key (exhausted/paid-only models grayed out)."
+          : "⚠️ None of the checked Gemini models have remaining quota on this API key right now.";
+      }
     } catch (err) {
-      statusEl.hidden = false;
-      statusEl.className = "seg-banner seg-banner--err";
-      statusEl.textContent = "Could not list models (" + (err.message || err) + "). Verify your AI Studio API key.";
+      renderGeminiModelCards();
+      if (statusEl) {
+        statusEl.hidden = false;
+        statusEl.className = "seg-banner seg-banner--err";
+        statusEl.textContent = "Could not check models/quota (" + (err.message || err) + ").";
+      }
+    } finally {
+      if (btnFetch) btnFetch.disabled = false;
     }
+  }
+
+  function refreshAvailableGeminiModels() {
+    return probeModelsAndQuota(true);
   }
 
   // ---------------- Wire Workspace DOM Controls ----------------
@@ -1936,6 +2465,65 @@
     };
 
     // Gemini Modal
+    var keyInputEl = document.getElementById("segGeminiApiKey");
+    var presetSelEl = document.getElementById("segGeminiPromptPreset");
+    var hintsInpEl = document.getElementById("segGeminiHints");
+    var promptTextEl = document.getElementById("segGeminiPromptText");
+    var resetPromptBtn = document.getElementById("segBtnResetPrompt");
+
+    if (keyInputEl) {
+      keyInputEl.addEventListener("change", function() {
+        var val = keyInputEl.value.trim();
+        if (val) {
+          probeModelsAndQuota(false);
+        } else {
+          renderGeminiModelCards();
+        }
+      });
+    }
+
+    if (presetSelEl) {
+      presetSelEl.addEventListener("change", function() {
+        if (state.promptManuallyEdited) {
+          var ok = window.confirm("Replace your custom prompt edits with the selected preset?");
+          if (!ok) {
+            presetSelEl.value = state.promptPreset || inferPromptPresetForClip();
+            return;
+          }
+          state.promptManuallyEdited = false;
+        }
+        state.promptPreset = presetSelEl.value;
+        syncGeminiPromptUi(false);
+      });
+    }
+
+    if (hintsInpEl) {
+      hintsInpEl.addEventListener("input", function() {
+        state.pastedDescription = hintsInpEl.value;
+        renderInfoPane();
+        saveLocalDraft();
+        if (!state.promptManuallyEdited) {
+          syncGeminiPromptUi(false);
+        }
+      });
+    }
+
+    if (promptTextEl) {
+      promptTextEl.addEventListener("input", function() {
+        state.promptManuallyEdited = true;
+        var badge = document.getElementById("segPromptEditedBadge");
+        if (badge) badge.hidden = false;
+      });
+    }
+
+    if (resetPromptBtn) {
+      resetPromptBtn.onclick = function() {
+        state.promptManuallyEdited = false;
+        if (presetSelEl) state.promptPreset = presetSelEl.value;
+        syncGeminiPromptUi(false);
+      };
+    }
+
     document.getElementById("segBtnOpenGemini").onclick = function() {
       var keyInp = document.getElementById("segGeminiApiKey");
       var savedKey = getStoredGeminiKey();
@@ -1945,11 +2533,16 @@
         if (remChk) remChk.checked = !!window.localStorage.getItem(KEY_LOCAL_GEMINI);
       } catch (e) {}
       var hintsInp = document.getElementById("segGeminiHints");
-      if (hintsInp && state.pastedDescription && !hintsInp.value) {
-        hintsInp.value = state.pastedDescription;
+      if (hintsInp) {
+        hintsInp.value = state.pastedDescription || "";
       }
+      syncGeminiPromptUi(false);
+      renderGeminiModelCards();
       document.getElementById("segGeminiStatus").hidden = true;
       document.getElementById("segGeminiModal").hidden = false;
+      if (keyInp && keyInp.value.trim()) {
+        probeModelsAndQuota(false);
+      }
     };
     document.getElementById("segBtnCloseGemini").onclick = function() {
       if (state.geminiAbortCtrl) state.geminiAbortCtrl.abort();
@@ -1963,6 +2556,7 @@
       forgetGeminiKey();
       document.getElementById("segGeminiApiKey").value = "";
       document.getElementById("segGeminiRememberKey").checked = false;
+      renderGeminiModelCards();
       var st = document.getElementById("segGeminiStatus");
       st.hidden = false;
       st.className = "seg-banner seg-banner--info";
@@ -2032,6 +2626,7 @@
           if (d.author_name) state.channelName = d.author_name;
           if (!state.clipTitle && d.title) state.clipTitle = d.title;
           renderInfoPane();
+          if (!state.promptManuallyEdited) syncGeminiPromptUi(false);
         }
       })
       .catch(function() {});
@@ -2052,6 +2647,8 @@
     state.clipUrl = clipObj.u || "";
     state.channelName = "";
     state.pastedDescription = "";
+    state.promptPreset = "";
+    state.promptManuallyEdited = false;
     state.newStubs = [];
     state.decisionHistory = [];
     state.activeFilter = "all";
@@ -2130,6 +2727,8 @@
     state.clipUrl = "";
     state.channelName = "";
     state.pastedDescription = "";
+    state.promptPreset = "";
+    state.promptManuallyEdited = false;
     state.newStubs = [];
     state.decisionHistory = [];
     state.activeFilter = "all";
