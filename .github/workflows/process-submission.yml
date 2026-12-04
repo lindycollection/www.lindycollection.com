@@ -2,12 +2,18 @@ name: Process Content Submission
 
 on:
   issues:
-    types: [opened]
+    types: [opened, reopened]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: 'Existing GitHub Issue number to re-process (e.g. 334)'
+        required: true
+        type: string
 
 jobs:
   process_submission:
     name: Validate License & Create PR
-    if: contains(github.event.issue.labels.*.name, 'content-suggestion') || startsWith(github.event.issue.title, '[Site Suggestion]')
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.issue.labels.*.name, 'content-suggestion') || startsWith(github.event.issue.title, '[Site Suggestion]')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -29,13 +35,44 @@ jobs:
       - name: Install YAML Dependencies
         run: pip install pyyaml python-frontmatter
 
+      - name: Load Issue Payload (Manual Dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          DISPATCH_ISSUE: ${{ inputs.issue_number }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          repo = os.environ["GITHUB_REPOSITORY"]
+          num = os.environ["DISPATCH_ISSUE"].strip().lstrip("#")
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{repo}/issues/{num}",
+              headers={
+                  "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+                  "Accept": "application/vnd.github+json",
+                  "User-Agent": "LindyCollection-Submission-Workflow",
+              },
+          )
+          with urllib.request.urlopen(req) as resp:
+              data = json.loads(resp.read().decode("utf-8"))
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as fh:
+              for k, v in (
+                  ("DISPATCH_ISSUE_NUMBER", str(data["number"])),
+                  ("DISPATCH_ISSUE_TITLE", data.get("title") or ""),
+                  ("DISPATCH_ISSUE_BODY", data.get("body") or ""),
+              ):
+                  delim = f"EOF_{os.urandom(8).hex()}"
+                  fh.write(f"{k}<<{delim}\n{v}\n{delim}\n")
+          PY
+
       # Security: Untrusted issue data is passed strictly via env variables to prevent shell injection
       - name: Parse Submission & Verify License
         id: parse
         env:
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
-          ISSUE_TITLE: ${{ github.event.issue.title }}
-          ISSUE_BODY: ${{ github.event.issue.body }}
+          ISSUE_NUMBER: ${{ github.event.issue.number || env.DISPATCH_ISSUE_NUMBER }}
+          ISSUE_TITLE: ${{ github.event.issue.title || env.DISPATCH_ISSUE_TITLE }}
+          ISSUE_BODY: ${{ github.event.issue.body || env.DISPATCH_ISSUE_BODY }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -62,7 +99,7 @@ jobs:
         if: steps.parse.outputs.status == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_NUMBER: ${{ steps.parse.outputs.issue_number }}
           BRANCH_NAME: ${{ steps.parse.outputs.branch_name }}
           PR_TITLE: ${{ steps.parse.outputs.pr_title }}
           PR_BODY: ${{ steps.parse.outputs.pr_body }}
