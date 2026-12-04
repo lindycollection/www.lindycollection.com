@@ -86,58 +86,40 @@ def parse_time_to_seconds(time_str: str | None) -> int | None:
     return int(seconds)
 
 
-def _parse_person_range_token(range_token: str) -> dict[str, int]:
-    """Parse a single 'START-END' token (supporting open-ended 'START-' or '-END') into seconds."""
-    token = range_token.strip()
-    if "-" not in token:
-        raise ValueError(
-            f"Invalid person time range {range_token!r}: expected 'START-END' (e.g. '0:42-3:35', '42-', or '-48')."
-        )
-    raw_st, raw_et = token.split("-", 1)
-    st = parse_time_to_seconds(raw_st) if raw_st.strip() else None
-    et = parse_time_to_seconds(raw_et) if raw_et.strip() else None
-    if st is None and et is None:
-        raise ValueError(f"Invalid person time range {range_token!r}: both start and end are empty.")
-    if st is not None and et is not None and et <= st:
-        raise ValueError(f"Invalid person time range {range_token!r}: end_time ({et}) must be > start_time ({st}).")
-    seg: dict[str, int] = {}
-    if st is not None:
-        seg["start_time"] = st
-    if et is not None:
-        seg["end_time"] = et
-    return seg
-
-
-def parse_person_spec(raw_spec: str) -> str | dict[str, object]:
+def parse_person_spec(raw_spec: str) -> str:
     """
-    Parse a CLI person spec into clip frontmatter form:
-      - 'frankie_manning' -> 'frankie_manning' (full clip default)
-      - 'chester_whitmore:0:42-3:35' or 'chester_whitmore@42-215' -> {'id': 'chester_whitmore', 'start_time': 42, 'end_time': 215}
-      - 'norma_miller:10-40,180-225' -> {'id': 'norma_miller', 'segments': [{'start_time': 10, 'end_time': 40}, ...]}
+    Parse a CLI person spec into a whole-clip frontmatter `person_id` slug:
+      - 'frankie_manning' -> 'frankie_manning'
+    Interval-bounded appearances belong in `segments:` rather than top-level `people:`.
     """
     cleaned = (raw_spec or "").strip()
     if not cleaned:
         raise ValueError("Person specification cannot be empty.")
-    m = re.match(r"^([A-Za-z0-9_-]+?)(?:[@=:]\s*(.+))?$", cleaned)
-    if not m:
+    if any(sep in cleaned for sep in ("@", "=", ":")):
+        raise ValueError(
+            f"Top-level 'people' only accepts whole-clip person IDs (got {raw_spec!r}). "
+            "Use 'segments:' in clip frontmatter for interval-bounded appearances."
+        )
+    if not re.match(r"^[A-Za-z0-9_ -]+$", cleaned):
         raise ValueError(f"Invalid person specification: {raw_spec!r}")
-    person_id = slugify(m.group(1), separator="_")
+    person_id = slugify(cleaned, separator="_")
     if not person_id:
         raise ValueError(f"Invalid person ID in {raw_spec!r}")
-    raw_ranges = (m.group(2) or "").strip()
-    if not raw_ranges:
-        return person_id
-
-    parts = [p.strip() for p in raw_ranges.split(",") if p.strip()]
-    segments = [_parse_person_range_token(p) for p in parts]
-    if len(segments) == 1:
-        return {"id": person_id, **segments[0]}
-    return {"id": person_id, "segments": segments}
+    return person_id
 
 
-def parse_person_specs(specs: list[str] | None) -> list[object]:
-    """Parse multiple CLI --person arguments into a frontmatter `people` list."""
-    return [parse_person_spec(s) for s in (specs or []) if s and s.strip()]
+def parse_person_specs(specs: list[str] | None) -> list[str]:
+    """Parse multiple CLI --person arguments into a deduplicated whole-clip frontmatter `people` list."""
+    seen: set[str] = set()
+    result: list[str] = []
+    for s in specs or []:
+        if not s or not s.strip():
+            continue
+        pid = parse_person_spec(s)
+        if pid not in seen:
+            seen.add(pid)
+            result.append(pid)
+    return result
 
 
 def parse_meta_pairs(pairs: list[str] | None) -> dict[str, object]:
@@ -407,7 +389,7 @@ def create_event_page(event_id: str, title: str | None = None, root_dir: Path = 
     event_path = events_dir / f"{event_id}.md"
     display_title = (title or "").strip() or _default_event_title(event_id)
     post = frontmatter.Post(
-        display_title, layout="post", title=display_title, clips=[], crossref="event", crossref_id=event_id
+        "", layout="post", title=display_title, clips=[], crossref="event", crossref_id=event_id
     )
     event_path.write_text(frontmatter.dumps(post, sort_keys=False) + "\n", encoding="utf-8")
     return event_path
@@ -465,7 +447,7 @@ def create_person_page(
     meta: dict[str, object] = {"layout": "post", "title": display_title}
     if categories:
         meta["categories"] = list(categories)
-    post = frontmatter.Post(display_title, **meta)
+    post = frontmatter.Post("", **meta)
     person_path.write_text(frontmatter.dumps(post, sort_keys=False) + "\n", encoding="utf-8")
     return person_path
 

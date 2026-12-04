@@ -82,7 +82,6 @@ layout: compress
   {% endif %}
 
   {% assign effective_page_clips = page.clips %}
-  {% assign effective_clip_times = "" %}
   {% assign effective_clip_segments = "" %}
   {% unless page.collection == 'clips' %}
     {% include prefetch_tagged_clips.html %}
@@ -93,7 +92,6 @@ layout: compress
     {% if resolved_person_clips.size > 0 %}
       {% assign effective_page_clips = resolved_person_clips %}
     {% endif %}
-    {% assign effective_clip_times = resolved_person_clip_times %}
     {% assign effective_clip_segments = resolved_clip_segments %}
   {% endunless %}
 
@@ -263,7 +261,7 @@ layout: compress
             {% include video_timeline.html clips=all_video_clips current_url=page.url %}
           {% endif %}
 
-          {% include clip_view.html clips=effective_page_clips clip_times=effective_clip_times clip_segments=effective_clip_segments %}
+          {% include clip_view.html clips=effective_page_clips clip_segments=effective_clip_segments %}
           {% if page.crossref %}
           {% include crossref.html type=page.crossref crossref_id=page.crossref_id %}
           {% endif %}

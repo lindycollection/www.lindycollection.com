@@ -81,44 +81,27 @@ Helper scripts in `scripts/` (powered by the shared library `scripts/clip_utils.
   # Interactive mode:
   python3 scripts/add_clip.py
 
-  # Or non-interactive with flags (including optional person identification & timestamps):
+  # Or non-interactive with flags (including optional whole-clip person identification):
   python3 scripts/add_clip.py "<VIDEO_URL_OR_ID>" \
     --event <event_id> \
     --person <person_id> \
-    --person <other_person_id>:0:42-3:35 \
     --clip-type competition \
     --yes
   ```
 
-### Identifying People & Appearance Timestamps in Clips
+### Identifying People in Clips
 
 Individual people are stored in `_people/` as a single source of truth:
 - Regular entries in `_people/<person_id>.md` output to `/people/<person_id>/`.
 - Founding/historical figures live in `_people/historical_figures/<person_id>.md`, which automatically applies `historical_figure: true` and `permalink: /:path/` (`/historical_figures/<person_id>/`) via `_config.yml` `defaults:` with no redundant frontmatter required.
 - People default to the `dancer` category unless classified otherwise via a `categories:` frontmatter list (supporting multiple subcategories, e.g. `categories: [dancer, musician]` or `categories: [musician]`).
 
-Clips in `_clips/<clip_id>.md` can identify featured people via a `people:` frontmatter list. Anyone listed without `start_time` / `end_time` defaults to being present for the entire clip; when partial timestamps are provided (in integer seconds or `"MM:SS"` / `"HH:MM:SS"`), the clip page automatically renders an interactive **"People in this clip"** timeline:
+Clips in `_clips/<clip_id>.md` can identify people featured across the entire video via a top-level `people:` frontmatter list (for time-bounded appearances such as competition spotlights, use `segments:` below instead):
 
 ```yaml
 people:
-  # Present for the entire clip (default):
   - frankie_manning
-
-  # Present for a specific window of the video:
-  - id: chazz_young
-    start_time: 0
-    end_time: 48
-  - id: chester_whitmore
-    start_time: 42
-    end_time: 215
-
-  # Multiple appearances in the same clip:
-  - id: norma_miller
-    segments:
-      - start_time: 10
-        end_time: 40
-      - start_time: 180
-        end_time: 225
+  - norma_miller
 ```
 
 ### Multi-Highlight Videos (`segments:`) & Hash Deep-Links

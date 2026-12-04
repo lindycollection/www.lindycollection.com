@@ -83,29 +83,21 @@ class TestClipUtils(unittest.TestCase):
 
     def test_parse_person_specs(self):
         self.assertEqual(cu.parse_person_spec("frankie_manning"), "frankie_manning")
+        self.assertEqual(cu.parse_person_spec("Chester Whitmore"), "chester_whitmore")
         self.assertEqual(
-            cu.parse_person_spec("chester_whitmore:0:42-3:35"),
-            {"id": "chester_whitmore", "start_time": 42, "end_time": 215},
+            cu.parse_person_specs(["frankie_manning", "frankie_manning", "norma_miller"]),
+            ["frankie_manning", "norma_miller"],
         )
-        self.assertEqual(
-            cu.parse_person_spec("chazz_young@-48"),
-            {"id": "chazz_young", "end_time": 48},
-        )
-        self.assertEqual(
-            cu.parse_person_spec("chester_whitmore=42-"),
-            {"id": "chester_whitmore", "start_time": 42},
-        )
-        self.assertEqual(
-            cu.parse_person_spec("norma_miller:10-40,180-225"),
-            {
-                "id": "norma_miller",
-                "segments": [{"start_time": 10, "end_time": 40}, {"start_time": 180, "end_time": 225}],
-            },
-        )
+        for timed_spec in (
+            "chester_whitmore:0:42-3:35",
+            "chazz_young@-48",
+            "chester_whitmore=42-",
+            "norma_miller:10-40,180-225",
+        ):
+            with self.assertRaises(ValueError):
+                cu.parse_person_spec(timed_spec)
         with self.assertRaises(ValueError):
-            cu.parse_person_spec("bad_range:100-50")
-        with self.assertRaises(ValueError):
-            cu.parse_person_spec("missing_dash:42")
+            cu.parse_person_spec("")
 
 
 class TestAddClipAndPlaylist(unittest.TestCase):
@@ -255,9 +247,9 @@ class TestAddClipAndPlaylist(unittest.TestCase):
             [
                 "https://www.youtube.com/watch?v=XxZ_GFF2ElE",
                 "--person",
-                "chazz_young:0-48",
+                "chazz_young",
                 "--person",
-                "chester_whitmore:0:42-3:35",
+                "chester_whitmore",
                 "--person",
                 "frankie_manning",
                 "--create-people",
@@ -271,13 +263,14 @@ class TestAddClipAndPlaylist(unittest.TestCase):
         self.assertEqual(
             clip_meta["people"],
             [
-                {"id": "chazz_young", "start_time": 0, "end_time": 48},
-                {"id": "chester_whitmore", "start_time": 42, "end_time": 215},
+                "chazz_young",
+                "chester_whitmore",
                 "frankie_manning",
             ],
         )
         person_doc = frontmatter.load(self.root / "_people" / "chester_whitmore.md")
         self.assertEqual(person_doc.metadata["title"], "Chester Whitmore")
+        self.assertEqual(person_doc.content.strip(), "")
         self.assertNotIn("historical_figure", person_doc.metadata)
 
         hist_path = cu.create_person_page(
