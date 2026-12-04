@@ -2130,25 +2130,18 @@
         .filter(function(s) { return s.origin === "existing" && s.decision === "rejected"; })
         .map(function(s) { return s.orig_id || s.id; });
 
-      var allApproved = modifiedExisting.concat(approvedSegs).slice().sort(function(a, b) {
-        return parseSec(a.start_time) - parseSec(b.start_time);
-      });
+      // Keep segment IDs stable in the order found/identified so #<id> deep-links never shift on insertion
+      var allApproved = modifiedExisting.concat(approvedSegs);
       var assignedIds = {};
-      allApproved.forEach(function(s) {
-        if (!s._idAuto && s.id) assignedIds[s.id] = true;
-      });
       var serializedSegments = allApproved.map(function(s) {
-        var finalId = s.id;
-        if (s._idAuto) {
-          var base = (s.id || "segment").replace(/_\d+$/, "");
-          finalId = base;
+        var finalId = s.id || "segment";
+        if (assignedIds[finalId]) {
+          var base = finalId.replace(/_\d+$/, "");
           var seq = 2;
-          while (assignedIds[finalId]) {
-            finalId = base + "_" + seq;
-            seq++;
-          }
-          assignedIds[finalId] = true;
+          while (assignedIds[base + "_" + seq]) seq++;
+          finalId = base + "_" + seq;
         }
+        assignedIds[finalId] = true;
         var out = {
           id: finalId,
           start_time: s.start_time,

@@ -51,7 +51,7 @@ segments:
 
 2. **Segment (`segments:`) Cross-References**:
    - Required fields:
-     - `id`: Unique, descriptive `snake_case` identifier (e.g. `irina_rafal_spot_1`, `irina_rafal_spot_2`, `frankie_flip`, `apple_jacks`). Used for `/clips/<clip_id>/#<id>` deep-links.
+     - `id`: Unique, descriptive `snake_case` identifier (e.g. `irina_rafal_spot`, `irina_rafal_spot_2`, `frankie_flip`, `apple_jacks`). Used for `/clips/<clip_id>/#<id>` deep-links. Keep existing `id`s stable in the order found/identified—do **not** renumber existing segment IDs chronologically when inserting earlier segments so `#<id>` deep-links remain permanent.
      - `start_time` & `end_time`: Quoted `"M:SS"` or `"H:MM:SS"` strings (e.g. `"2:20"`, `"4:39"`), with `0 <= start_time < end_time <= duration`.
    - Supported tag lists per segment (each segment must include at least one tag):
      - `people`, `aerials`, `jazz`, `routines`, `historical_clips`, `events`
