@@ -12,6 +12,7 @@ segments:
     end_time: "2:23"
     aerials:
       - knicker-bocker
+    description: Reverse Knickerbocker
   - id: frankie
     start_time: "2:33"
     end_time: "2:36"
@@ -39,6 +40,7 @@ segments:
     end_time: "3:22"
     aerials:
       - pancake
+    description: This has a modified catch with the lead turning away into the walk off.
   - id: matt_natalia_spot
     start_time: "3:23"
     end_time: "3:39"
@@ -56,6 +58,12 @@ segments:
     people:
       - anthony_chen
       - irina_amzashvili
+  - id: aj_jennifer_spot_2
+    start_time: "4:10"
+    end_time: "4:25"
+    people:
+      - aj_howard
+      - jennifer_runyan
   - id: side_firemans_toss
     start_time: "4:13"
     end_time: "4:16"
@@ -66,6 +74,22 @@ segments:
     end_time: "4:25"
     aerials:
       - big-wheel
+  - id: kaye_flip
+    start_time: "4:49"
+    end_time: "4:53"
+    aerials:
+      - kaye-flip
+  - id: pancake_3
+    start_time: "5:05"
+    end_time: "5:09"
+    aerials:
+      - pancake
+  - id: nils_bianca_spot_2
+    start_time: "5:10"
+    end_time: "5:24"
+    people:
+      - nils_andren
+      - bianca_locatelli
   - id: delilah_stephen_spot_2
     start_time: "5:24"
     end_time: "5:40"
@@ -77,6 +101,12 @@ segments:
     end_time: "5:40"
     aerials:
       - cradle-to-carry-off
+  - id: matt_natalia_spot_2
+    start_time: "5:53"
+    end_time: "6:09"
+    people:
+      - matt_richey
+      - natalia_eristavi
   - id: anthony_irina_spot_2
     start_time: "6:23"
     end_time: "6:39"
