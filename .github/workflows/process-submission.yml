@@ -26,6 +26,9 @@ jobs:
         with:
           python-version: '3.x'
 
+      - name: Install YAML Dependencies
+        run: pip install pyyaml python-frontmatter
+
       # Security: Untrusted issue data is passed strictly via env variables to prevent shell injection
       - name: Parse Submission & Verify License
         id: parse

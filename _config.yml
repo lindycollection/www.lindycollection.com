@@ -35,6 +35,7 @@ exclude:
   - vendor
   - npm-debug.log
   - scripts
+  - .venv
 
 include: ['_pages']
 permalink: /:title/

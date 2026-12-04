@@ -18,8 +18,553 @@ import re
 import sys
 import json
 import glob
+import unicodedata
 import urllib.request
 from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+
+VALID_CLIP_TYPES = {
+    "tutorial",
+    "interview",
+    "competition",
+    "performance",
+    "routine",
+    "social",
+    "recap",
+    "historical",
+}
+TOPIC_COLLECTIONS = ("people", "events", "routines", "aerials", "jazz", "historical_clips")
+GLOBAL_LIST_TAG_KEYS = ("people", "routines", "jazz", "aerials", "historical_clips", "events")
+SEGMENT_TAG_KEYS = ("people", "aerials", "jazz", "routines", "historical_clips", "events")
+COLLECTION_SLUG_SEPARATOR = {
+    "aerials": "-",
+    "people": "_",
+    "events": "_",
+    "routines": "_",
+    "jazz": "_",
+    "historical_clips": "_",
+}
+
+
+class _QuotedTimestamp(str):
+    """Marker subclass so PyYAML always emits MM:SS / H:MM:SS timestamps double-quoted."""
+
+
+class _ClipSafeDumper(yaml.SafeDumper):
+    pass
+
+
+def _quoted_timestamp_representer(dumper: yaml.SafeDumper, data: _QuotedTimestamp) -> yaml.ScalarNode:
+    return dumper.represent_scalar("tag:yaml.org,2002:str", str(data), style='"')
+
+
+_ClipSafeDumper.add_representer(_QuotedTimestamp, _quoted_timestamp_representer)
+
+
+def slugify_collection_id(raw: str, sep: str = "_") -> str:
+    norm = unicodedata.normalize("NFKD", str(raw or "")).encode("ascii", "ignore").decode("ascii")
+    norm = norm.lower().replace("'", "").replace("\u2019", "").replace("&", " and ")
+    cleaned = re.sub(r"[^a-z0-9]+", sep, norm).strip(sep)
+    return re.sub(rf"{re.escape(sep)}+", sep, cleaned)
+
+
+def parse_timestamp_seconds(val: Any) -> int | None:
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        sec = int(round(float(val)))
+        if sec < 0:
+            raise ValueError(f"Negative timestamp not allowed: {val!r}")
+        return sec
+    s = str(val).strip()
+    if not s:
+        return None
+    if s.lower().endswith("s") and s[:-1].replace(".", "", 1).isdigit():
+        sec = int(round(float(s[:-1])))
+        if sec < 0:
+            raise ValueError(f"Negative timestamp not allowed: {val!r}")
+        return sec
+    if re.fullmatch(r"\d+(?:\.\d+)?", s):
+        return int(round(float(s)))
+    if ":" in s:
+        parts = s.split(":")
+        if len(parts) not in (2, 3) or not all(re.fullmatch(r"\d+(?:\.\d+)?", p) for p in parts):
+            raise ValueError(f"Invalid timestamp string: {val!r}")
+        if len(parts) == 2:
+            mins, secs = int(parts[0]), int(round(float(parts[1])))
+            return mins * 60 + secs
+        hrs, mins, secs = int(parts[0]), int(parts[1]), int(round(float(parts[2])))
+        return hrs * 3600 + mins * 60 + secs
+    raise ValueError(f"Unsupported timestamp format: {val!r}")
+
+
+def format_timestamp_mmss(seconds: int) -> _QuotedTimestamp:
+    if seconds < 0:
+        raise ValueError(f"Timestamp must be >= 0, got {seconds}")
+    hrs, rem = divmod(int(seconds), 3600)
+    mins, secs = divmod(rem, 60)
+    if hrs > 0:
+        return _QuotedTimestamp(f"{hrs}:{mins:02d}:{secs:02d}")
+    return _QuotedTimestamp(f"{mins}:{secs:02d}")
+
+
+def load_yaml_frontmatter_and_body(md_path: str | Path) -> tuple[dict[str, Any], str]:
+    text = Path(md_path).read_text(encoding="utf-8")
+    if not text.startswith("---"):
+        return {}, text
+    parts = text.split("---", 2)
+    if len(parts) < 3:
+        return {}, text
+    meta = yaml.safe_load(parts[1]) or {}
+    body = parts[2].lstrip("\r\n")
+    return (meta if isinstance(meta, dict) else {}), body
+
+
+def dump_yaml_frontmatter_and_body(meta: dict[str, Any], body: str = "") -> str:
+    yaml_text = yaml.dump(
+        meta,
+        Dumper=_ClipSafeDumper,
+        sort_keys=False,
+        allow_unicode=True,
+        default_flow_style=False,
+        width=1000,
+    ).rstrip()
+    clean_body = body.strip()
+    if clean_body:
+        return f"---\n{yaml_text}\n---\n\n{clean_body}\n"
+    return f"---\n{yaml_text}\n---\n"
+
+
+def build_repo_catalog(repo_dir: str | Path = ".") -> dict[str, set[str]]:
+    """Return known canonical IDs/slugs per collection in repo_dir."""
+    root = Path(repo_dir)
+    cat: dict[str, set[str]] = {c: set() for c in TOPIC_COLLECTIONS}
+    for col in TOPIC_COLLECTIONS:
+        col_dir = root / f"_{col}"
+        if not col_dir.is_dir():
+            continue
+        for md_file in col_dir.rglob("*.md"):
+            stem = md_file.stem
+            cat[col].add(stem)
+            try:
+                fm, _ = load_yaml_frontmatter_and_body(md_file)
+                if fm.get("slug"):
+                    cat[col].add(str(fm["slug"]).strip())
+                if fm.get("crossref_id"):
+                    cat[col].add(str(fm["crossref_id"]).strip())
+            except Exception:
+                pass
+    return cat
+
+
+def _strip_enclosed_inner_people(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Strip redundant inner `people` when strictly enclosed by an outer segment with the exact same `people` set."""
+    parsed = []
+    for seg in segments:
+        st = parse_timestamp_seconds(seg.get("start_time")) or 0
+        et = parse_timestamp_seconds(seg.get("end_time")) or st
+        ppl = set(seg.get("people") or [])
+        parsed.append((st, et, ppl))
+
+    cleaned: list[dict[str, Any]] = []
+    for i, seg in enumerate(segments):
+        st_i, et_i, ppl_i = parsed[i]
+        out = dict(seg)
+        if ppl_i:
+            for j, (st_j, et_j, ppl_j) in enumerate(parsed):
+                if i == j or not ppl_j:
+                    continue
+                if st_j <= st_i and et_i <= et_j and (et_j - st_j) > (et_i - st_i) and ppl_i == ppl_j:
+                    has_non_people = any(out.get(k) for k in SEGMENT_TAG_KEYS if k != "people")
+                    if has_non_people:
+                        out.pop("people", None)
+                    break
+        cleaned.append(out)
+    return cleaned
+
+
+def apply_segments_and_stubs_payload(
+    clip_file: str | Path,
+    raw_json_str: str,
+    repo_dir: str | Path = ".",
+) -> tuple[list[str], bool, str]:
+    """
+    Validate and apply a `---SEGMENTS JSON---` payload to an existing or newly created YouTube clip file.
+    Returns (created_stub_relpaths, clip_was_modified, markdown_summary_bullets).
+    Raises ValueError with a contributor-friendly message on any validation error.
+    """
+    cleaned_json = raw_json_str.strip()
+    if cleaned_json.startswith("```"):
+        cleaned_json = re.sub(r"^```(?:json)?\s*", "", cleaned_json)
+        cleaned_json = re.sub(r"\s*```$", "", cleaned_json).strip()
+    if not cleaned_json:
+        raise ValueError("Missing JSON payload in `---SEGMENTS JSON---` section.")
+
+    try:
+        payload = json.loads(cleaned_json)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Invalid JSON in `---SEGMENTS JSON---`: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("Segments payload must be a JSON object.")
+
+    root = Path(repo_dir)
+    clip_path = Path(clip_file)
+    if not clip_path.is_absolute():
+        clip_path = root / clip_path
+    if not clip_path.is_file():
+        raise ValueError(f"Target clip file `{clip_file}` does not exist.")
+
+    orig_text = clip_path.read_text(encoding="utf-8")
+    orig_fm, orig_body = load_yaml_frontmatter_and_body(clip_path)
+    if not orig_fm.get("youtube_id"):
+        raise ValueError("Segment tagging is currently supported for YouTube clips only (`youtube_id` required).")
+
+    catalog_ids = build_repo_catalog(root)
+
+    # 1. Validate candidate new_stubs (strictly frontmatter-only, empty body per AGENTS.md)
+    stub_defs_by_col_id: dict[tuple[str, str], dict[str, Any]] = {}
+    for raw_stub in payload.get("new_stubs") or []:
+        if not isinstance(raw_stub, dict):
+            raise ValueError("Invalid entry in `new_stubs` (expected object).")
+        if raw_stub.get("body") or raw_stub.get("content") or raw_stub.get("markdown"):
+            raise ValueError("Stub pages must contain frontmatter only (empty Markdown body).")
+        col = str(raw_stub.get("collection") or "").strip()
+        if col not in TOPIC_COLLECTIONS:
+            raise ValueError(f"Unsupported stub collection `{col}`.")
+        sep = COLLECTION_SLUG_SEPARATOR[col]
+        sid = slugify_collection_id(str(raw_stub.get("id") or raw_stub.get("title") or ""), sep=sep)
+        title = sanitize_no_email(str(raw_stub.get("title") or "").strip())
+        if not sid or not title:
+            raise ValueError(f"Stub in `{col}` requires a valid `id` and `title`.")
+        if sid in catalog_ids[col]:
+            continue
+        is_hist = bool(raw_stub.get("historical_figure")) if col == "people" else False
+        rel_stub_path = (
+            f"_people/historical_figures/{sid}.md" if (col == "people" and is_hist) else f"_{col}/{sid}.md"
+        )
+        stub_fm: dict[str, Any] = {"layout": "post", "title": title}
+        if col == "people":
+            cats = [
+                slugify_collection_id(str(c), "_")
+                for c in (raw_stub.get("categories") or [])
+                if str(c).strip() and str(c).strip().lower() != "dancer"
+            ]
+            if cats:
+                stub_fm["categories"] = cats
+        elif col == "events":
+            stub_fm["clips"] = []
+            stub_fm["crossref"] = "event"
+            stub_fm["crossref_id"] = sid
+        else:
+            stub_fm["clips"] = []
+        stub_defs_by_col_id[(col, sid)] = {
+            "collection": col,
+            "id": sid,
+            "title": title,
+            "rel_path": rel_stub_path,
+            "markdown": dump_yaml_frontmatter_and_body(stub_fm, body=""),
+        }
+
+    def resolve_id(col: str, raw_val: Any, ctx_label: str) -> str:
+        if isinstance(raw_val, dict):
+            raise ValueError(f"`{ctx_label}` must contain string IDs only, not nested interval objects.")
+        raw_s = str(raw_val or "").strip()
+        if not raw_s:
+            raise ValueError(f"Empty tag ID in `{ctx_label}`.")
+        if raw_s in catalog_ids[col]:
+            return raw_s
+        sep = COLLECTION_SLUG_SEPARATOR[col]
+        cand = slugify_collection_id(raw_s, sep=sep)
+        if cand in catalog_ids[col]:
+            return cand
+        if (col, cand) in stub_defs_by_col_id:
+            return cand
+        raise ValueError(f"Unknown `{col}` ID `{raw_s}` in `{ctx_label}` (not found in catalog or `new_stubs`).")
+
+    # 2. Merge global metadata
+    new_fm: dict[str, Any] = {}
+    clip_id_val = str(orig_fm.get("clip_id") or clip_path.stem)
+    new_fm["clip_id"] = clip_id_val
+    new_fm["layout"] = orig_fm.get("layout", "post")
+    new_fm["title"] = orig_fm.get("title", clip_id_val)
+    new_fm["youtube_id"] = orig_fm["youtube_id"]
+
+    g_prop = payload.get("global") or {}
+    if not isinstance(g_prop, dict):
+        raise ValueError("`global` must be an object when provided.")
+
+    clip_type = g_prop.get("clip_type") if "clip_type" in g_prop else orig_fm.get("clip_type")
+    if clip_type:
+        ct_str = str(clip_type).strip().lower()
+        if ct_str not in VALID_CLIP_TYPES:
+            raise ValueError(f"Invalid `clip_type`: `{ct_str}`.")
+        new_fm["clip_type"] = ct_str
+
+    event_raw = g_prop.get("event") if "event" in g_prop else orig_fm.get("event")
+    if event_raw:
+        new_fm["event"] = resolve_id("events", event_raw, "global.event")
+
+    for copy_k in ("start_time", "end_time", "upload_date", "featured-img"):
+        if copy_k in orig_fm and orig_fm[copy_k] is not None:
+            new_fm[copy_k] = orig_fm[copy_k]
+
+    replace_global_lists = bool(payload.get("replace_global_tags"))
+    for gk in GLOBAL_LIST_TAG_KEYS:
+        merged_g: list[str] = []
+        base_g = [] if replace_global_lists else (orig_fm.get(gk) or [])
+        if not isinstance(base_g, list):
+            base_g = [base_g]
+        for item in base_g:
+            s_it = str(item).strip()
+            if s_it and s_it not in merged_g:
+                merged_g.append(s_it)
+        if gk in g_prop and g_prop[gk] is not None:
+            prop_items = g_prop[gk] if isinstance(g_prop[gk], list) else [g_prop[gk]]
+            if replace_global_lists:
+                merged_g = []
+            for p_it in prop_items:
+                rid = resolve_id(gk, p_it, f"global.{gk}")
+                if rid not in merged_g:
+                    merged_g.append(rid)
+        if merged_g:
+            new_fm[gk] = merged_g
+
+    # 3. Merge and validate segments (keeping segment IDs permanently stable in the order found/identified)
+    existing_segs = orig_fm.get("segments") or []
+    existing_by_id = {
+        str(s.get("id")): dict(s) for s in existing_segs if isinstance(s, dict) and s.get("id")
+    }
+    replace_existing = bool(payload.get("replace_existing_segments"))
+    rejected_existing = {str(x) for x in (payload.get("rejected_existing_ids") or [])}
+
+    combined_raw: list[tuple[dict[str, Any], bool]] = []
+    if not replace_existing:
+        combined_raw = [
+            (dict(s), True)
+            for s in existing_segs
+            if isinstance(s, dict) and str(s.get("id") or "") not in rejected_existing
+        ]
+    existing_ids_ordered = {str(s.get("id")) for s, _ in combined_raw if s.get("id")}
+
+    for prop_seg in payload.get("segments") or []:
+        if not isinstance(prop_seg, dict):
+            raise ValueError("Invalid segment entry (expected object).")
+        sid = str(prop_seg.get("id") or "").strip()
+        is_known_existing = sid in existing_by_id and sid not in rejected_existing
+        if replace_existing and is_known_existing:
+            merged_ex = dict(existing_by_id[sid])
+            for k in ("start_time", "end_time", "title"):
+                if prop_seg.get(k) is not None:
+                    merged_ex[k] = prop_seg[k]
+            if "description" in prop_seg:
+                desc_val = sanitize_no_email(str(prop_seg.get("description") or "").replace("\n", " ").strip())
+                if desc_val:
+                    merged_ex["description"] = desc_val
+                else:
+                    merged_ex.pop("description", None)
+            for tk in SEGMENT_TAG_KEYS:
+                if tk in prop_seg:
+                    merged_ex[tk] = list(prop_seg[tk] or [])
+                elif tk in merged_ex:
+                    del merged_ex[tk]
+            combined_raw.append((merged_ex, True))
+        elif sid and sid in existing_ids_ordered:
+            for idx, (ex_s, is_ex) in enumerate(combined_raw):
+                if str(ex_s.get("id")) == sid:
+                    merged_s = dict(ex_s)
+                    for k in ("start_time", "end_time", "title"):
+                        if prop_seg.get(k) is not None:
+                            merged_s[k] = prop_seg[k]
+                    if "description" in prop_seg:
+                        desc_val = sanitize_no_email(str(prop_seg.get("description") or "").replace("\n", " ").strip())
+                        if desc_val:
+                            merged_s["description"] = desc_val
+                        else:
+                            merged_s.pop("description", None)
+                    for tk in SEGMENT_TAG_KEYS:
+                        if prop_seg.get(tk):
+                            cur_l = list(merged_s.get(tk) or [])
+                            for it in prop_seg[tk]:
+                                if it not in cur_l:
+                                    cur_l.append(it)
+                            merged_s[tk] = cur_l
+                    combined_raw[idx] = (merged_s, is_ex)
+                    break
+        else:
+            combined_raw.append((dict(prop_seg), False))
+
+    used_seg_ids: set[str] = set()
+    normalized_with_bounds: list[tuple[int, int, dict[str, Any]]] = []
+    for idx, (raw_seg, is_existing) in enumerate(combined_raw, 1):
+        st_sec = parse_timestamp_seconds(raw_seg.get("start_time"))
+        et_sec = parse_timestamp_seconds(raw_seg.get("end_time"))
+        if st_sec is None or et_sec is None:
+            raise ValueError(f"Segment #{idx} (`{raw_seg.get('id')}`) requires both `start_time` and `end_time`.")
+        if et_sec <= st_sec:
+            raise ValueError(
+                f"Segment #{idx} (`{raw_seg.get('id')}`) has `end_time` ({et_sec}s) <= `start_time` ({st_sec}s)."
+            )
+
+        resolved_tags: dict[str, list[str]] = {}
+        for tk in SEGMENT_TAG_KEYS:
+            vals = raw_seg.get(tk) or []
+            if not isinstance(vals, list):
+                vals = [vals]
+            clean_vals: list[str] = []
+            for v in vals:
+                rv = resolve_id(tk, v, f"segments[{raw_seg.get('id') or idx}].{tk}")
+                if rv not in clean_vals:
+                    clean_vals.append(rv)
+            if clean_vals:
+                resolved_tags[tk] = clean_vals
+
+        if not resolved_tags and not is_existing:
+            raise ValueError(f"Segment #{idx} (`{raw_seg.get('id')}`) must include at least one person or topic tag.")
+
+        raw_sid = slugify_collection_id(str(raw_seg.get("id") or ""), sep="_")
+        if not raw_sid:
+            seed = (
+                resolved_tags.get("aerials")
+                or resolved_tags.get("jazz")
+                or resolved_tags.get("routines")
+                or resolved_tags.get("people")
+                or [f"seg_{idx}"]
+            )
+            raw_sid = slugify_collection_id("_".join(seed[:2]), sep="_") or f"seg_{idx}"
+        unique_sid = raw_sid
+        if unique_sid in used_seg_ids:
+            base_sid = re.sub(r"_\d+$", "", unique_sid) or "seg"
+            seq = 2
+            while f"{base_sid}_{seq}" in used_seg_ids:
+                seq += 1
+            unique_sid = f"{base_sid}_{seq}"
+        used_seg_ids.add(unique_sid)
+
+        seg_out: dict[str, Any] = {
+            "id": unique_sid,
+            "start_time": format_timestamp_mmss(st_sec),
+            "end_time": format_timestamp_mmss(et_sec),
+        }
+        if raw_seg.get("title"):
+            seg_out["title"] = sanitize_no_email(str(raw_seg["title"]).strip())
+        for tk in SEGMENT_TAG_KEYS:
+            if tk in resolved_tags:
+                seg_out[tk] = resolved_tags[tk]
+        if raw_seg.get("description"):
+            desc_clean = sanitize_no_email(str(raw_seg["description"]).replace("\n", " ").strip())
+            if desc_clean:
+                seg_out["description"] = desc_clean
+
+        normalized_with_bounds.append((st_sec, et_sec, seg_out))
+
+    normalized_with_bounds.sort(key=lambda item: (item[0], -(item[1] - item[0])))
+    ordered_segs = _strip_enclosed_inner_people([item[2] for item in normalized_with_bounds])
+    if ordered_segs:
+        new_fm["segments"] = ordered_segs
+
+    # Prune unreferenced stubs so rejected candidate tags never leave orphan pages
+    referenced_by_col: dict[str, set[str]] = {c: set() for c in TOPIC_COLLECTIONS}
+    if new_fm.get("event"):
+        referenced_by_col["events"].add(str(new_fm["event"]))
+    for gk in GLOBAL_LIST_TAG_KEYS:
+        for gv in new_fm.get(gk) or []:
+            referenced_by_col[gk].add(str(gv))
+    for seg in ordered_segs:
+        for tk in SEGMENT_TAG_KEYS:
+            for tv in seg.get(tk) or []:
+                referenced_by_col[tk].add(str(tv))
+
+    created_stubs: list[str] = []
+    for (col, sid), stub_info in stub_defs_by_col_id.items():
+        if sid not in referenced_by_col.get(col, set()):
+            continue
+        stub_abs = root / stub_info["rel_path"]
+        if not stub_abs.exists():
+            stub_abs.parent.mkdir(parents=True, exist_ok=True)
+            stub_abs.write_text(stub_info["markdown"], encoding="utf-8")
+            created_stubs.append(stub_info["rel_path"])
+
+    for tail_k, tail_v in orig_fm.items():
+        if tail_k not in new_fm and tail_k not in GLOBAL_LIST_TAG_KEYS and tail_k != "segments":
+            new_fm[tail_k] = tail_v
+
+    updated_md = dump_yaml_frontmatter_and_body(new_fm, body=orig_body)
+    clip_modified = updated_md != orig_text
+    if clip_modified:
+        clip_path.write_text(updated_md, encoding="utf-8")
+
+    summary_md = f"- **Clip Segments Updated:** `{os.path.relpath(clip_path, root)}` ({len(ordered_segs)} total segment(s))\n"
+    if created_stubs:
+        summary_md += f"- **New Stub Pages Created:** {', '.join(f'`{s}`' for s in created_stubs)}\n"
+    return created_stubs, clip_modified, summary_md
+
+
+def validate_all_clips(repo_dir: str | Path = ".") -> list[str]:
+    """Validate all `_clips/*.md` files for timestamp bounds, unique segment IDs, and catalog cross-references."""
+    root = Path(repo_dir)
+    catalog_ids = build_repo_catalog(root)
+    errors: list[str] = []
+    clips_dir = root / "_clips"
+    if not clips_dir.is_dir():
+        return errors
+
+    for clip_path in sorted(clips_dir.glob("*.md")):
+        meta, _ = load_yaml_frontmatter_and_body(clip_path)
+        if not meta:
+            errors.append(f"{clip_path}: missing or empty YAML frontmatter.")
+            continue
+        if meta.get("clip_type") and str(meta["clip_type"]) not in VALID_CLIP_TYPES:
+            errors.append(f"{clip_path}: invalid clip_type {meta['clip_type']!r}.")
+        if meta.get("event") and str(meta["event"]) not in catalog_ids["events"]:
+            errors.append(f"{clip_path}: event {meta['event']!r} not found in _events/.")
+
+        c_st = parse_timestamp_seconds(meta.get("start_time")) if meta.get("start_time") is not None else None
+        c_et = parse_timestamp_seconds(meta.get("end_time")) if meta.get("end_time") is not None else None
+        if c_st is not None and c_et is not None and c_et <= c_st:
+            errors.append(f"{clip_path}: top-level end_time ({c_et}) <= start_time ({c_st}).")
+
+        for gk in GLOBAL_LIST_TAG_KEYS:
+            if gk not in meta or meta[gk] is None:
+                continue
+            items = meta[gk] if isinstance(meta[gk], list) else [meta[gk]]
+            for item in items:
+                if isinstance(item, dict):
+                    errors.append(f"{clip_path}: top-level `{gk}` contains interval object {item!r}.")
+                elif str(item) not in catalog_ids[gk]:
+                    errors.append(f"{clip_path}: top-level `{gk}` slug {item!r} not found in _{gk}/.")
+
+        seen_sids: set[str] = set()
+        for idx, seg in enumerate(meta.get("segments") or [], 1):
+            if not isinstance(seg, dict):
+                errors.append(f"{clip_path}: segment #{idx} is not a mapping.")
+                continue
+            sid = str(seg.get("id") or "").strip()
+            if not sid:
+                errors.append(f"{clip_path}: segment #{idx} missing `id`.")
+            elif sid in seen_sids:
+                errors.append(f"{clip_path}: duplicate segment id {sid!r}.")
+            else:
+                seen_sids.add(sid)
+            try:
+                st = parse_timestamp_seconds(seg.get("start_time"))
+                et = parse_timestamp_seconds(seg.get("end_time"))
+            except ValueError as exc:
+                errors.append(f"{clip_path}: segment {sid or idx}: {exc}")
+                st = et = None
+            if st is not None and et is not None and et <= st:
+                errors.append(f"{clip_path}: segment {sid or idx}: end_time ({et}) <= start_time ({st}).")
+            for tk in SEGMENT_TAG_KEYS:
+                if tk not in seg or seg[tk] is None:
+                    continue
+                titems = seg[tk] if isinstance(seg[tk], list) else [seg[tk]]
+                for tval in titems:
+                    if isinstance(tval, dict) or str(tval) not in catalog_ids[tk]:
+                        errors.append(f"{clip_path}: segment {sid or idx} `{tk}` invalid/missing slug {tval!r}.")
+    return errors
 
 
 def post_issue_comment(repo: str, issue_number: str, token: str, body: str) -> bool:
@@ -381,6 +926,7 @@ def parse_submission_sections(body: str) -> dict:
         '---LICENSE AGREEMENT---': 'license',
         '---METADATA---': 'metadata',
         '---SUGGESTED CONTENT---': 'content',
+        '---SEGMENTS JSON---': 'segments_json',
         '---END SUBMISSION---': None
     }
     for line in body.split("\n"):
@@ -543,6 +1089,30 @@ def main():
             write_frontmatter_file(clip_file, clip_fm, clip_body)
             created_files.append(clip_file)
 
+            # Apply optional verified segments & stubs when provided for a new YouTube clip
+            segments_json_raw = sections.get("segments_json", "").strip()
+            if segments_json_raw:
+                try:
+                    new_stubs_created, _clip_mod, seg_summary_md = apply_segments_and_stubs_payload(
+                        clip_file, segments_json_raw, repo_dir="."
+                    )
+                except ValueError as exc:
+                    print(f"[ERROR] Invalid segments payload on new clip '{clip_id}': {exc}")
+                    abort_comment = (
+                        f"👋 Thank you for your contribution to Lindy Collection!\n\n"
+                        f"⚠️ **Automated Pull Request Aborted: Invalid Segment Metadata**\n\n"
+                        f"{exc}\n\n"
+                        f"Please verify your segment timestamps and tags in the [Clip Form](https://www.lindycollection.com/suggest-new-clip/) and re-submit."
+                    )
+                    post_issue_comment(github_repo, issue_number, github_token, abort_comment)
+                    set_github_output("status", "aborted")
+                    set_github_output("abort_reason", str(exc))
+                    sys.exit(0)
+                for st_path in new_stubs_created:
+                    if st_path not in created_files:
+                        created_files.append(st_path)
+                assoc_msgs.append(seg_summary_md)
+
             # Associate with target page(s) if provided
             for tp, page_file in resolved_targets:
                 if page_file and associate_clip_with_file(page_file, clip_id):
@@ -566,6 +1136,89 @@ def main():
                 f"Add new clip: {clip_title} ({clip_id})\n\n"
                 f"Contributor: {contributor}\n"
                 f"{source_id_line}\n\n"
+                f"License: CC-BY-NC-SA-4.0"
+            )
+
+        elif clip_mode == "edit-segments":
+            existing_clip = meta.get("existing-clip", "").strip().strip("/")
+            if existing_clip.startswith("clips/"):
+                existing_clip = existing_clip.split("/")[-1]
+            if existing_clip.endswith(".md"):
+                existing_clip = existing_clip[:-3]
+            if not existing_clip or not re.fullmatch(r"[A-Za-z0-9_-]+", existing_clip):
+                print(f"[ERROR] Invalid Existing-Clip identifier: {existing_clip!r}")
+                abort_comment = (
+                    f"👋 Thank you for your contribution to Lindy Collection!\n\n"
+                    f"⚠️ **Automated Pull Request Aborted: Invalid Clip Identifier**\n\n"
+                    f"Could not resolve `Existing-Clip: {existing_clip}`.\n\n"
+                    f"Please select an existing YouTube clip in the [Clip & Segment Form](https://www.lindycollection.com/suggest-new-clip/?mode=edit-segments)."
+                )
+                post_issue_comment(github_repo, issue_number, github_token, abort_comment)
+                set_github_output("status", "aborted")
+                set_github_output("abort_reason", f"Invalid Existing-Clip identifier '{existing_clip}'")
+                sys.exit(0)
+
+            clip_file = os.path.join("_clips", f"{existing_clip}.md")
+            if not os.path.isfile(clip_file):
+                found = find_target_page_file(f"/clips/{existing_clip}/")
+                if found and found.startswith("_clips/") and os.path.isfile(found):
+                    clip_file = found
+                else:
+                    print(f"[ERROR] Clip file '{clip_file}' not found.")
+                    abort_comment = (
+                        f"👋 Thank you for your contribution to Lindy Collection!\n\n"
+                        f"⚠️ **Automated Pull Request Aborted: Clip Not Found**\n\n"
+                        f"Could not find an existing clip matching `{existing_clip}` in `_clips/`."
+                    )
+                    post_issue_comment(github_repo, issue_number, github_token, abort_comment)
+                    set_github_output("status", "aborted")
+                    set_github_output("abort_reason", f"Clip '{existing_clip}' not found")
+                    sys.exit(0)
+
+            segments_json_raw = sections.get("segments_json", "").strip() or suggested_content
+            try:
+                new_stubs_created, clip_mod, seg_summary_md = apply_segments_and_stubs_payload(
+                    clip_file, segments_json_raw, repo_dir="."
+                )
+            except ValueError as exc:
+                print(f"[ERROR] Invalid segments payload for '{existing_clip}': {exc}")
+                abort_comment = (
+                    f"👋 Thank you for your contribution to Lindy Collection!\n\n"
+                    f"⚠️ **Automated Pull Request Aborted: Invalid Segment Metadata**\n\n"
+                    f"{exc}\n\n"
+                    f"Please review your segment timestamps and tags in the [Segment Editor](https://www.lindycollection.com/suggest-new-clip/?mode=edit-segments&clip={existing_clip}) and re-submit."
+                )
+                post_issue_comment(github_repo, issue_number, github_token, abort_comment)
+                set_github_output("status", "aborted")
+                set_github_output("abort_reason", str(exc))
+                sys.exit(0)
+
+            if not clip_mod and not new_stubs_created:
+                print(f"[INFO] No segment or stub changes produced for '{existing_clip}'.")
+                abort_comment = (
+                    f"👋 Thank you for your contribution to Lindy Collection!\n\n"
+                    f"ℹ️ **Pull Request Not Needed: No Changes Detected**\n\n"
+                    f"The submitted segments for `{existing_clip}` already match the current archive."
+                )
+                post_issue_comment(github_repo, issue_number, github_token, abort_comment)
+                set_github_output("status", "aborted")
+                set_github_output("abort_reason", f"No segment changes for '{existing_clip}'")
+                sys.exit(0)
+
+            if clip_mod:
+                modified_files.append(clip_file)
+            for st_path in new_stubs_created:
+                created_files.append(st_path)
+            associated_page_msg = seg_summary_md
+
+            fm_now, _ = load_yaml_frontmatter_and_body(clip_file)
+            clip_title_disp = str(fm_now.get("title") or existing_clip)
+            summary = sanitize_no_email(meta.get("summary") or f"Update segments for {clip_title_disp} ({existing_clip})")
+            pr_title = f"[Clip Segments] {clip_title_disp} ({existing_clip}) (Closes #{issue_number})"
+            commit_msg = (
+                f"Update segments for {clip_title_disp} ({existing_clip})\n\n"
+                f"Contributor: {contributor}\n"
+                f"Clip-ID: {existing_clip}\n\n"
                 f"License: CC-BY-NC-SA-4.0"
             )
 

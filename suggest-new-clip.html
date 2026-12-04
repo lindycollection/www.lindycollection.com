@@ -5,6 +5,7 @@ permalink: /suggest-new-clip/
 ---
 
 {% include submission_styles.html %}
+<link rel="stylesheet" href="{{ '/assets/css/segment-editor.css' | relative_url }}?v={{ site.time | date: '%s' }}">
 
 {% assign snc_non_hist_people = site.people | where_exp: "d", "d.historical_figure != true" %}
 {% capture catalog_json %}{
@@ -45,7 +46,7 @@ permalink: /suggest-new-clip/
       {% assign c_stem = c.path | split: "/" | last | replace: ".md", "" %}
       {% assign c_id = c.clip_id | default: c_stem %}
       {% unless forloop.first %},{% endunless %}
-      {"id": {{ c_id | jsonify }}, "t": {{ c.title | default: c_id | jsonify }}, "u": {{ c.url | relative_url | jsonify }}{% if c.youtube_id and c.youtube_id != "" %}, "yt": {{ c.youtube_id | jsonify }}{% endif %}{% if c.instagram_id and c.instagram_id != "" %}, "ig": {{ c.instagram_id | jsonify }}{% endif %}{% if c.instagram_type and c.instagram_type != "" %}, "igt": {{ c.instagram_type | jsonify }}{% endif %}{% if c.start_time != nil and c.start_time != "" %}, "st": {{ c.start_time | jsonify }}{% endif %}{% if c.end_time != nil and c.end_time != "" %}, "et": {{ c.end_time | jsonify }}{% endif %}{% if c.event and c.event != "" %}, "ev": {{ c.event | jsonify }}{% endif %}{% if c.clip_type and c.clip_type != "" %}, "ct": {{ c.clip_type | jsonify }}{% endif %}{% if c.upload_date and c.upload_date != "" %}, "ud": {{ c.upload_date | jsonify }}{% endif %}}
+      {"id": {{ c_id | jsonify }}, "t": {{ c.title | default: c_id | jsonify }}, "u": {{ c.url | relative_url | jsonify }}{% if c.youtube_id and c.youtube_id != "" %}, "yt": {{ c.youtube_id | jsonify }}{% if c.people %}, "people": {{ c.people | jsonify }}{% endif %}{% if c.aerials %}, "aerials": {{ c.aerials | jsonify }}{% endif %}{% if c.jazz %}, "jazz": {{ c.jazz | jsonify }}{% endif %}{% if c.routines %}, "routines": {{ c.routines | jsonify }}{% endif %}{% if c.historical_clips %}, "historical_clips": {{ c.historical_clips | jsonify }}{% endif %}{% if c.segments %}, "segments": {{ c.segments | jsonify }}{% endif %}{% endif %}{% if c.instagram_id and c.instagram_id != "" %}, "ig": {{ c.instagram_id | jsonify }}{% endif %}{% if c.instagram_type and c.instagram_type != "" %}, "igt": {{ c.instagram_type | jsonify }}{% endif %}{% if c.start_time != nil and c.start_time != "" %}, "st": {{ c.start_time | jsonify }}{% endif %}{% if c.end_time != nil and c.end_time != "" %}, "et": {{ c.end_time | jsonify }}{% endif %}{% if c.event and c.event != "" %}, "ev": {{ c.event | jsonify }}{% endif %}{% if c.clip_type and c.clip_type != "" %}, "ct": {{ c.clip_type | jsonify }}{% endif %}{% if c.upload_date and c.upload_date != "" %}, "ud": {{ c.upload_date | jsonify }}{% endif %}}
     {% endfor %}
   ]
 }{% endcapture %}
@@ -53,7 +54,7 @@ permalink: /suggest-new-clip/
 
 <div class="submission-container">
   <p class="submission-intro">
-    Paste a YouTube or Instagram link below to preview the clip, fill metadata, and associate it with routines, solo jazz moves, aerials, historical figures, or events.
+    Paste a YouTube or Instagram link below to preview the clip, fill metadata, tag competitor spotlights or move segments (with optional Gemini assistance), and associate it with site pages.
     Both technical contributors (via GitHub) and community members (via Email) can submit suggestions with mandatory <strong>CC-BY-NC-SA 4.0</strong> legal sign-off.
   </p>
 
@@ -65,11 +66,15 @@ permalink: /suggest-new-clip/
   <div id="refClipBanner" class="sub-nav-banner sub-nav-banner--blue" style="display: none;"></div>
 
   <form id="clipSuggestionForm" data-site-email="{{ site.email }}" data-github-repo="{{ site.github.repository }}" novalidate>
-    <!-- Mode Toggle: New Clip vs Link Existing -->
+    <!-- Mode Toggle: New Clip vs Edit Segments vs Link Existing -->
     <div class="clip-mode-toggle" role="radiogroup" aria-label="Submission Mode">
       <label class="clip-mode-label" for="modeNewClip">
         <input type="radio" id="modeNewClip" name="clipMode" value="new" checked>
         <span>Submit a New Clip</span>
+      </label>
+      <label class="clip-mode-label" for="modeEditSegments">
+        <input type="radio" id="modeEditSegments" name="clipMode" value="edit-segments">
+        <span>Add / Edit Segments on YouTube Clip</span>
       </label>
       <label class="clip-mode-label" for="modeLinkExisting">
         <input type="radio" id="modeLinkExisting" name="clipMode" value="link-existing">
@@ -228,7 +233,142 @@ permalink: /suggest-new-clip/
         <textarea id="clipNotes" class="submission-textarea" rows="3" placeholder="Optional notes describing dancers, musicians, context, or choreography highlights…"></textarea>
         <span class="field-hint">Additional context displayed in the clip page body.</span>
       </div>
+
+      <!-- Optional Segment Tagging Launch Bar for New YouTube Clips -->
+      <div id="newClipSegmentsLaunchBar" class="seg-launch-bar" style="display: none;">
+        <span class="seg-launch-bar__text">
+          🎬 <strong>Multi-Spotlight or Multi-Move YouTube Video?</strong> Tag individual dancer spotlights and moves (or propose matches with Gemini).
+        </span>
+        <button type="button" id="btnToggleNewClipSegments" class="yt-time-btn yt-time-btn--primary">
+          Tag Spotlights &amp; Segments
+        </button>
+      </div>
     </div>
+
+    <!-- Embedded YouTube Segment & Spotlight Review Workspace -->
+    <section id="ytSegmentsWorkspace" class="seg-ws" hidden aria-label="YouTube Segment Review Workspace">
+      <header class="seg-ws__topbar">
+        <div class="seg-ws__title-group">
+          <strong style="font-size:13.5px;">Segment &amp; Spotlight Editor</strong>
+          <span id="segClipBadge" class="seg-ws__clip-badge">clip</span>
+          <a id="segYtExtLink" href="#" target="_blank" rel="noopener" style="color:#93c5fd;font-size:11.5px;">YouTube ↗</a>
+        </div>
+        <div class="seg-ws__stats" id="segStatsBar"></div>
+        <div class="seg-ws__actions">
+          <span id="segSaveIndicator" style="font-size:11px;color:#94a3b8;"></span>
+          <button type="button" class="seg-btn-gemini" id="segBtnOpenGemini">✨ Propose Matches with Gemini</button>
+          <button type="button" class="seg-btn-ghost-dark" id="segBtnPreviewYaml">Preview YAML</button>
+          <button type="button" class="seg-btn-ghost-dark" id="segBtnResetDraft" title="Clear local browser draft for this clip">Reset Draft</button>
+          <button type="button" class="seg-btn-ghost-dark" id="segBtnFullscreen">⛶ Fullscreen</button>
+          <button type="button" class="seg-btn-jump" id="segBtnJumpSubmit">↓ Jump to Submit PR</button>
+        </div>
+      </header>
+
+      <div class="seg-ws__dock">
+        <div class="seg-dock-grid" id="segDockGrid">
+          <div class="seg-player-box" id="segPlayerBox">
+            <div class="seg-player-header">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span class="seg-timecode" id="segTimeReadout">0:00.0 (0s)</span>
+                <span class="seg-range-badge" id="segActiveRangeBadge">Select or add a segment</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:3px;flex-wrap:wrap;">
+                <button type="button" class="seg-size-btn" data-player-h="160">Compact</button>
+                <button type="button" class="seg-size-btn is-active" data-player-h="215">Standard</button>
+                <button type="button" class="seg-size-btn" data-player-h="295">Large</button>
+                <button type="button" class="seg-size-btn" id="segBtnToggleInfo">Hide Info</button>
+              </div>
+            </div>
+
+            <div class="seg-video-stage">
+              <div class="seg-video-wrap">
+                <div id="segYtPlayer"></div>
+              </div>
+            </div>
+
+            <div class="seg-controls-row">
+              <button type="button" class="seg-btn-primary" id="segBtnReplay" title="Shortcut: R">↺ Replay</button>
+              <button type="button" id="segBtnPlayPause">Play/Pause</button>
+              <button type="button" class="seg-speed-btn is-active" data-rate="1">1x</button>
+              <button type="button" class="seg-speed-btn" data-rate="0.5">0.5x</button>
+              <button type="button" class="seg-speed-btn" data-rate="0.25">0.25x</button>
+              <label style="display:inline-flex;align-items:center;gap:3px;font-size:11.5px;cursor:pointer;">
+                <input type="checkbox" id="segChkLoop" checked> Loop
+              </label>
+              <div class="seg-nudge-group">
+                <strong>Start:</strong>
+                <button type="button" data-seg-nudge="start:-0.5">-0.5</button>
+                <button type="button" id="segBtnSetStartNow" title="Shortcut: [">=Now</button>
+                <button type="button" data-seg-nudge="start:0.5">+0.5</button>
+              </div>
+              <div class="seg-nudge-group">
+                <strong>End:</strong>
+                <button type="button" data-seg-nudge="end:-0.5">-0.5</button>
+                <button type="button" id="segBtnSetEndNow" title="Shortcut: ]">=Now</button>
+                <button type="button" data-seg-nudge="end:0.5">+0.5</button>
+              </div>
+            </div>
+          </div>
+
+          <aside class="seg-context-box">
+            <div class="seg-context-tabs">
+              <button type="button" class="seg-ctx-tab is-active" data-ctx-tab="info">📄 Clip Info &amp; Notes</button>
+              <button type="button" class="seg-ctx-tab" data-ctx-tab="global" id="segTabBtnGlobal">🌐 Whole-Clip Tags (0)</button>
+            </div>
+            <div class="seg-context-body">
+              <div class="seg-ctx-pane" id="segCtxPaneInfo">
+                <div style="font-weight:700;font-size:13px;margin-bottom:2px;" id="segInfoTitle">Select a YouTube clip</div>
+                <div style="font-size:11.5px;color:#64748b;margin-bottom:7px;" id="segInfoSub"></div>
+                <label class="seg-field-label" for="segPastedDescInput">
+                  Optional Reference Notes / Pasted YouTube Description (timestamps become clickable &amp; assist Gemini)
+                </label>
+                <textarea id="segPastedDescInput" rows="3" placeholder="Paste YouTube description, finalists list, or timestamps here for quick reference…"></textarea>
+                <div id="segParsedTimestamps" class="seg-quick-row" style="margin-top:6px;" hidden></div>
+              </div>
+
+              <div class="seg-ctx-pane" id="segCtxPaneGlobal" hidden style="padding-bottom:48px;">
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+                  <div>
+                    <label class="seg-field-label" for="segGlobalClipType">clip_type</label>
+                    <select id="segGlobalClipType">
+                      <option value="">(none)</option>
+                      <option value="competition">competition</option>
+                      <option value="performance">performance</option>
+                      <option value="routine">routine</option>
+                      <option value="social">social</option>
+                      <option value="tutorial">tutorial</option>
+                      <option value="interview">interview</option>
+                      <option value="recap">recap</option>
+                      <option value="historical">historical</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="seg-field-label" for="segGlobalEvent">event</label>
+                    <input type="text" id="segGlobalEvent" list="segEventsDatalist" placeholder="e.g. camp_hollywood_2017">
+                    <datalist id="segEventsDatalist"></datalist>
+                  </div>
+                </div>
+                <div class="seg-tags-area" id="segGlobalTagsArea"></div>
+              </div>
+            </div>
+          </aside>
+        </div>
+        <div class="seg-resize-handle" id="segDockResizeHandle" title="Drag up or down to resize pinned video player"></div>
+      </div>
+
+      <div class="seg-ws__scroll" id="segScrollPane">
+        <div id="segStatusBanner" hidden></div>
+        <div class="seg-filter-bar">
+          <div class="seg-filter-tabs" id="segFilterTabs"></div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <button type="button" id="segBtnUndo" hidden title="Undo last approve/reject action (Shortcut: U or Ctrl+Z)">↺ Undo</button>
+            <button type="button" id="segBtnAddHere">+ Add Segment at Current Time</button>
+            <button type="button" id="segBtnSkipSpotlights" title="Shortcuts: R=Replay, [/]=Start/End, A=Approve, X=Reject, U=Undo, J/K=Next/Prev">Skip Unverified Spotlights</button>
+          </div>
+        </div>
+        <div class="seg-cards-list" id="segCardsContainer"></div>
+      </div>
+    </section>
 
     <!-- Section B (Bottom): Rationale for Linking Existing Clip -->
     <div id="subSectionLinkNotes" style="display: none;">
@@ -250,4 +390,69 @@ permalink: /suggest-new-clip/
   </form>
 </div>
 
+<!-- Gemini Analysis Modal -->
+<div class="seg-modal-backdrop" id="segGeminiModal" hidden>
+  <div class="seg-modal">
+    <div class="seg-modal__head">
+      <strong>✨ Propose Segment Matches with Gemini</strong>
+      <button type="button" id="segBtnCloseGemini">Close ✕</button>
+    </div>
+    <div class="seg-modal__body">
+      <p style="margin:0;color:#334155;line-height:1.45;">
+        Analyze this YouTube video directly from your browser using your personal
+        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio API key</a>.
+        All proposed spotlights and moves are loaded as <strong>Needs Verification</strong> so only items you explicitly approve are submitted.
+      </p>
+      <div>
+        <label class="seg-field-label" for="segGeminiApiKey">Google AI Studio API Key</label>
+        <div style="display:flex;gap:6px;">
+          <input type="password" id="segGeminiApiKey" placeholder="Paste AIza… / auth key from Google AI Studio" autocomplete="off" style="flex:1;">
+          <button type="button" id="segBtnToggleKeyVis">Show</button>
+          <button type="button" id="segBtnForgetKey">Forget</button>
+        </div>
+        <label style="display:inline-flex;align-items:center;gap:6px;margin-top:5px;font-size:12px;color:#475569;cursor:pointer;">
+          <input type="checkbox" id="segGeminiRememberKey">
+          Remember key in this browser (unchecked = cleared when tab closes)
+        </label>
+      </div>
+      <div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
+          <label class="seg-field-label" for="segGeminiModel" style="margin:0;">Gemini Model</label>
+          <button type="button" id="segBtnFetchModels" style="font-size:11px;padding:2px 7px;">↻ Check Available Models</button>
+        </div>
+        <select id="segGeminiModel">
+          <option value="gemini-4-hydrogen">gemini-4-hydrogen (Recommended — Fast Video &amp; Audio)</option>
+          <option value="gemini-4-argon">gemini-4-argon (Efficient Frontier Reasoning)</option>
+          <option value="gemini-4-neon">gemini-4-neon (Frontier Intelligence, Fast)</option>
+          <option value="gemini-4-carbon">gemini-4-carbon (Max Reasoning Depth)</option>
+          <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Fastest / Lowest Cost)</option>
+        </select>
+      </div>
+      <div>
+        <label class="seg-field-label" for="segGeminiHints">Optional Context (YouTube description, finalists list, or known moves)</label>
+        <textarea id="segGeminiHints" rows="3" placeholder="Optional: paste finalists or description to help Gemini populate quick-assign options…"></textarea>
+      </div>
+      <div id="segGeminiStatus" hidden></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" id="segBtnCancelGemini" hidden>Cancel</button>
+        <button type="button" class="seg-btn-gemini" id="segBtnRunGemini" style="padding:7px 14px;font-size:13px;">✨ Run Gemini Video Analysis</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- YAML Diff Preview Modal -->
+<div class="seg-modal-backdrop" id="segYamlModal" hidden>
+  <div class="seg-modal">
+    <div class="seg-modal__head">
+      <strong>Proposed Segment YAML Preview</strong>
+      <button type="button" id="segBtnCloseYaml">Close ✕</button>
+    </div>
+    <div class="seg-modal__body">
+      <pre class="seg-yaml-pre" id="segYamlContent"></pre>
+    </div>
+  </div>
+</div>
+
+<script src="{{ '/assets/js/segment-editor.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>
 <script src="{{ '/assets/js/submission.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>

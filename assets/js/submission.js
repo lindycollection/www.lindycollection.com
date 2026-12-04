@@ -763,9 +763,59 @@
       });
     }
 
-    // ---- 6D. Existing Clip Selector & Search Filter (Mode B) ----
+    // ---- 6D. Existing Clip Selector & Search Filter (Mode B / Edit Segments) ----
+    const pageAssociationSection = document.getElementById('pageAssociationSection');
+    const existingClipHint = document.getElementById('existingClipHint');
+    const newClipSegmentsLaunchBar = document.getElementById('newClipSegmentsLaunchBar');
+    const btnToggleNewClipSegments = document.getElementById('btnToggleNewClipSegments');
+
+    function syncNewClipSegmentsLaunchBar() {
+      const showLaunch = getCurrentMode() === 'new' && currentPlatform === 'youtube' && !!currentYoutubeId;
+      if (newClipSegmentsLaunchBar) {
+        newClipSegmentsLaunchBar.style.display = showLaunch ? 'flex' : 'none';
+      }
+      if (!showLaunch && getCurrentMode() === 'new' && window.LindySegmentEditor && window.LindySegmentEditor.isWorkspaceOpen()) {
+        window.LindySegmentEditor.closeWorkspace();
+        if (btnToggleNewClipSegments) btnToggleNewClipSegments.textContent = 'Tag Spotlights & Segments';
+      }
+    }
+
+    if (btnToggleNewClipSegments) {
+      btnToggleNewClipSegments.addEventListener('click', function() {
+        if (!window.LindySegmentEditor) return;
+        if (window.LindySegmentEditor.isWorkspaceOpen()) {
+          window.LindySegmentEditor.closeWorkspace();
+          btnToggleNewClipSegments.textContent = 'Tag Spotlights & Segments';
+        } else if (currentYoutubeId) {
+          if (ytPlayer && ytPlayerReady && typeof ytPlayer.pauseVideo === 'function') {
+            try { ytPlayer.pauseVideo(); } catch (e) {}
+          }
+          window.LindySegmentEditor.loadNewYoutubeClip(
+            currentYoutubeId,
+            titleInput ? titleInput.value.trim() : '',
+            clipTypeSelect ? clipTypeSelect.value : '',
+            getResolvedEventName()
+          );
+          btnToggleNewClipSegments.textContent = '✕ Hide Segment Editor';
+        }
+      });
+    }
+
+    function syncEditSegmentsSelection() {
+      if (getCurrentMode() !== 'edit-segments' || !window.LindySegmentEditor) return;
+      const val = getResolvedExistingClip();
+      const clipObj = val ? clipById.get(val.toLowerCase()) : null;
+      if (clipObj && clipObj.yt) {
+        window.LindySegmentEditor.loadExistingClip(clipObj);
+      } else {
+        window.LindySegmentEditor.closeWorkspace();
+      }
+    }
+
     function renderExistingClipOptions(filterText, preserveVal) {
       if (!existingClipSelect) return;
+      const ytOnly = getCurrentMode() === 'edit-segments';
+      const pool = ytOnly ? catalog.clips.filter(c => !!c.yt) : catalog.clips;
       const q = String(filterText || '').trim().toLowerCase();
       const currentVal = preserveVal !== undefined ? preserveVal : existingClipSelect.value;
 
@@ -773,33 +823,36 @@
       const defaultOpt = document.createElement('option');
       defaultOpt.value = '';
       defaultOpt.textContent = q
-        ? `-- Matching Clips (${catalog.clips.length} total) --`
-        : `-- Select an Existing Clip (${catalog.clips.length} in archive) --`;
+        ? `-- Matching ${ytOnly ? 'YouTube ' : ''}Clips (${pool.length} total) --`
+        : `-- Select an Existing ${ytOnly ? 'YouTube ' : ''}Clip (${pool.length} in archive) --`;
       existingClipSelect.appendChild(defaultOpt);
 
       let matchCount = 0;
       let singleMatchId = '';
-      catalog.clips.forEach(c => {
+      pool.forEach(c => {
         if (q) {
           const hay = `${c.t || ''} ${c.id || ''} ${c.yt || ''} ${c.ig || ''}`.toLowerCase();
           if (!hay.includes(q)) return;
         }
         const opt = document.createElement('option');
         opt.value = c.id;
-        opt.textContent = `${c.t} (${c.id})`;
+        const segBadge = Array.isArray(c.segments) && c.segments.length ? ` · ${c.segments.length} seg` : '';
+        opt.textContent = `${c.t} (${c.id}${segBadge})`;
         existingClipSelect.appendChild(opt);
         matchCount++;
         singleMatchId = c.id;
       });
 
-      const customOpt = document.createElement('option');
-      customOpt.value = '__custom__';
-      customOpt.textContent = 'Other / Enter clip ID manually…';
-      existingClipSelect.appendChild(customOpt);
+      if (!ytOnly) {
+        const customOpt = document.createElement('option');
+        customOpt.value = '__custom__';
+        customOpt.textContent = 'Other / Enter clip ID manually…';
+        existingClipSelect.appendChild(customOpt);
+      }
 
       if (q) {
         defaultOpt.textContent = matchCount === 0
-          ? '-- No matching clips found (use manual entry below) --'
+          ? `-- No matching ${ytOnly ? 'YouTube ' : ''}clips found --`
           : `-- Select from ${matchCount} matching clip${matchCount === 1 ? '' : 's'} --`;
       }
 
@@ -809,7 +862,7 @@
         existingClipSelect.value = singleMatchId;
       }
       if (existingClipCustomWrap) {
-        existingClipCustomWrap.style.display = existingClipSelect.value === '__custom__' ? 'block' : 'none';
+        existingClipCustomWrap.style.display = (!ytOnly && existingClipSelect.value === '__custom__') ? 'block' : 'none';
       }
     }
 
@@ -817,16 +870,18 @@
     if (existingClipFilter) {
       existingClipFilter.addEventListener('input', function() {
         renderExistingClipOptions(this.value);
+        syncEditSegmentsSelection();
       });
     }
     if (existingClipSelect) {
       existingClipSelect.addEventListener('change', function() {
         if (existingClipCustomWrap) {
-          existingClipCustomWrap.style.display = this.value === '__custom__' ? 'block' : 'none';
+          existingClipCustomWrap.style.display = (getCurrentMode() !== 'edit-segments' && this.value === '__custom__') ? 'block' : 'none';
         }
         this.classList.remove('has-error');
         const err = document.getElementById('err-existingClipName');
         if (err) err.style.display = 'none';
+        syncEditSegmentsSelection();
       });
     }
 
@@ -841,12 +896,23 @@
     // ---- 6E. Mode Toggle Handler ----
     document.querySelectorAll('input[name="clipMode"]').forEach(radio => {
       radio.addEventListener('change', function() {
-        const isNew = this.value === 'new';
+        const mode = this.value;
+        const isNew = mode === 'new';
+        const isEditSegs = mode === 'edit-segments';
+        const isLink = mode === 'link-existing';
+
         if (subSectionNew) subSectionNew.style.display = isNew ? 'block' : 'none';
         if (subSectionNewMeta) subSectionNewMeta.style.display = isNew ? 'block' : 'none';
         if (subSectionLink) subSectionLink.style.display = isNew ? 'none' : 'block';
-        if (subSectionLinkNotes) subSectionLinkNotes.style.display = isNew ? 'none' : 'block';
-        if (targetStar) targetStar.style.display = isNew ? 'none' : 'inline';
+        if (subSectionLinkNotes) subSectionLinkNotes.style.display = isLink ? 'block' : 'none';
+        if (pageAssociationSection) pageAssociationSection.style.display = isEditSegs ? 'none' : 'block';
+        if (targetStar) targetStar.style.display = isLink ? 'inline' : 'none';
+
+        if (existingClipHint) {
+          existingClipHint.textContent = isEditSegs
+            ? 'Choose an existing YouTube clip to tag dancer spotlights, moves, or descriptions (manually or with Gemini).'
+            : 'Choose a clip already in the Lindy Collection archive to link to a page below.';
+        }
         if (targetHint) {
           targetHint.textContent = isNew
             ? 'Select a category and page to display this clip on (pre-selected when coming from a page), or leave blank for a standalone clip.'
@@ -860,6 +926,16 @@
               : '-- Select Target Page --';
           }
         });
+
+        renderExistingClipOptions(existingClipFilter ? existingClipFilter.value : '', existingClipSelect ? existingClipSelect.value : '');
+        if (isEditSegs) {
+          if (btnToggleNewClipSegments) btnToggleNewClipSegments.textContent = 'Tag Spotlights & Segments';
+          syncEditSegmentsSelection();
+        } else {
+          if (window.LindySegmentEditor) window.LindySegmentEditor.closeWorkspace();
+          if (btnToggleNewClipSegments) btnToggleNewClipSegments.textContent = 'Tag Spotlights & Segments';
+          syncNewClipSegmentsLaunchBar();
+        }
         hideAlert();
       });
     });
@@ -1193,6 +1269,20 @@
           chip.appendChild(timeSpan);
         }
 
+        if (platform !== 'instagram') {
+          const tagSegBtn = document.createElement('button');
+          tagSegBtn.type = 'button';
+          tagSegBtn.className = 'yt-existing-link-btn';
+          tagSegBtn.textContent = 'Tag segments →';
+          tagSegBtn.title = `Add or edit spotlights & move segments on ${c.id}`;
+          tagSegBtn.addEventListener('click', function() {
+            if (existingClipFilter) existingClipFilter.value = '';
+            renderExistingClipOptions('', c.id);
+            switchToMode('edit-segments');
+          });
+          chip.appendChild(tagSegBtn);
+        }
+
         const linkExistingBtn = document.createElement('button');
         linkExistingBtn.type = 'button';
         linkExistingBtn.className = 'yt-existing-link-btn';
@@ -1302,6 +1392,7 @@
         if (btnRefetchYt) btnRefetchYt.style.display = 'none';
         if (ytPreviewCard) ytPreviewCard.style.display = 'none';
         setPlatformUiMode('youtube');
+        syncNewClipSegmentsLaunchBar();
         setYtStatus('Paste a YouTube or Instagram link to preview the clip and fill metadata.', '');
         return;
       }
@@ -1326,6 +1417,7 @@
         currentYoutubeId = '';
         currentInstagramId = instagramId;
         currentInstagramType = instagramType || 'p';
+        syncNewClipSegmentsLaunchBar();
         if (btnRefetchYt) btnRefetchYt.style.display = 'inline-block';
 
         ytInput.classList.remove('has-error');
@@ -1390,6 +1482,11 @@
       currentYoutubeId = videoId;
       currentInstagramId = '';
       currentInstagramType = 'p';
+      if (isNewVideo && getCurrentMode() === 'new' && window.LindySegmentEditor && window.LindySegmentEditor.isWorkspaceOpen()) {
+        window.LindySegmentEditor.closeWorkspace();
+        if (btnToggleNewClipSegments) btnToggleNewClipSegments.textContent = 'Tag Spotlights & Segments';
+      }
+      syncNewClipSegmentsLaunchBar();
       if (btnRefetchYt) btnRefetchYt.style.display = 'inline-block';
 
       ytInput.classList.remove('has-error');
@@ -1469,15 +1566,18 @@
       });
     }
 
-    // ---- 6H. Initial Pre-fill from Query Params (?page=, ?url=, ?youtube=, ?instagram=) or Referrer ----
+    // ---- 6H. Initial Pre-fill from Query Params (?clip=, ?mode=, ?page=, ?url=, ?youtube=, ?instagram=) or Referrer ----
     let initializedClipPrefill = false;
     function initClipPrefill() {
       if (initializedClipPrefill) return;
       initializedClipPrefill = true;
 
       const params = new URLSearchParams(window.location.search);
+      const clipParam = (params.get('clip') || '').trim();
+      const directClip = clipParam ? (clipById.get(clipParam.toLowerCase()) || null) : null;
+
       let rawPage = params.get('page') || params.get('targetPage') || params.get('target_page') || params.get('ref') || '';
-      if (!rawPage && document.referrer) {
+      if (!rawPage && !directClip && document.referrer) {
         try {
           const ref = new URL(document.referrer);
           if (ref.origin === window.location.origin && !ref.pathname.includes('/suggest-')) {
@@ -1488,6 +1588,10 @@
 
       const rawMediaParam = params.get('url') || params.get('youtube') || params.get('instagram') || params.get('v') || '';
       let initialAssocUrl = '';
+
+      if (directClip) {
+        renderExistingClipOptions('', directClip.id);
+      }
 
       if (rawPage) {
         const decodedPage = decodeURIComponent(rawPage).trim();
@@ -1505,12 +1609,28 @@
             const textWrap = document.createElement('span');
             textWrap.appendChild(document.createTextNode(`Came from clip "${refClip.t}": `));
 
+            if (refClip.yt) {
+              const btnTagSegs = document.createElement('button');
+              btnTagSegs.type = 'button';
+              btnTagSegs.className = 'inline-action-btn';
+              btnTagSegs.style.marginRight = '6px';
+              btnTagSegs.textContent = 'Tag segments on this clip';
+              btnTagSegs.addEventListener('click', () => {
+                renderExistingClipOptions('', refClip.id);
+                switchToMode('edit-segments');
+              });
+              textWrap.appendChild(btnTagSegs);
+            }
+
             const btnLinkThis = document.createElement('button');
             btnLinkThis.type = 'button';
             btnLinkThis.className = 'inline-action-btn';
             btnLinkThis.style.marginRight = '6px';
             btnLinkThis.textContent = 'Link this clip to a page';
-            btnLinkThis.addEventListener('click', () => switchToMode('link-existing'));
+            btnLinkThis.addEventListener('click', () => {
+              renderExistingClipOptions('', refClip.id);
+              switchToMode('link-existing');
+            });
             textWrap.appendChild(btnLinkThis);
 
             if (refClip.yt) {
@@ -1550,7 +1670,15 @@
       createAssocRow(initialAssocUrl);
 
       const modeParam = params.get('mode');
-      if (modeParam === 'link-existing') {
+      if (modeParam === 'edit-segments') {
+        if (directClip) {
+          renderExistingClipOptions('', directClip.id);
+        }
+        switchToMode('edit-segments');
+      } else if (modeParam === 'link-existing') {
+        if (directClip) {
+          renderExistingClipOptions('', directClip.id);
+        }
         switchToMode('link-existing');
       }
 
@@ -1622,6 +1750,8 @@
 
   function validate() {
     let valid = true;
+    let fieldFailed = false;
+    let customAlertMessage = '';
     form.querySelectorAll('.submission-input, .submission-textarea, .submission-select').forEach(el => el.classList.remove('has-error'));
     form.querySelectorAll('.field-error-msg').forEach(el => el.style.display = 'none');
 
@@ -1632,6 +1762,7 @@
         if (customMsg) err.textContent = customMsg;
         err.style.display = 'block';
       }
+      fieldFailed = true;
       valid = false;
     }
 
@@ -1681,6 +1812,27 @@
           } else if (stSec !== null && etSec !== null && !Number.isNaN(stSec) && etSec <= stSec) {
             failField(etEl, 'err-clipEndTime', 'End Time must be greater than Start Time.');
           }
+
+          if (parsedMedia.platform === 'youtube' && window.LindySegmentEditor && window.LindySegmentEditor.isWorkspaceOpen()) {
+            const segCheck = window.LindySegmentEditor.validateBeforeSubmit(false);
+            if (!segCheck.ok) {
+              customAlertMessage = segCheck.message;
+              valid = false;
+            }
+          }
+        }
+      } else if (mode === 'edit-segments') {
+        const existingVal = getResolvedExistingClip();
+        const clipObj = existingVal ? clipById.get(existingVal.toLowerCase()) : null;
+        if (!existingVal || !clipObj || !clipObj.yt) {
+          const sel = document.getElementById('existingClipSelect');
+          failField(sel, 'err-existingClipName', 'Please select an existing YouTube clip to tag segments.');
+        } else if (window.LindySegmentEditor) {
+          const segCheck = window.LindySegmentEditor.validateBeforeSubmit(true);
+          if (!segCheck.ok) {
+            customAlertMessage = segCheck.message;
+            valid = false;
+          }
         }
       } else {
         const existingVal = getResolvedExistingClip();
@@ -1703,7 +1855,13 @@
     }
 
     if (!valid) {
-      showAlert('Please check the highlighted fields above and accept the CC-BY-NC-SA 4.0 license agreement.', 'warning');
+      let alertMsg = 'Please check the highlighted fields above and accept the CC-BY-NC-SA 4.0 license agreement.';
+      if (customAlertMessage && fieldFailed) {
+        alertMsg = customAlertMessage + '\n\nAlso check the highlighted required fields above.';
+      } else if (customAlertMessage) {
+        alertMsg = customAlertMessage;
+      }
+      showAlert(alertMsg, 'warning');
     } else {
       hideAlert();
     }
@@ -1720,7 +1878,7 @@
       try { window.localStorage.setItem(CONTRIBUTOR_STORAGE_KEY, contributor); } catch (e) {}
     }
 
-    let metaLines = [], content = '', summary = '', labels = '';
+    let metaLines = [], content = '', summary = '', labels = '', segmentsJsonStr = '';
 
     if (!isClip) {
       const targetPage = (document.getElementById('targetPage') || {}).value?.trim() || '';
@@ -1781,6 +1939,30 @@
         if (eventName) metaLines.push('Event: ' + eventName);
         if (currentUploadDate) metaLines.push('Upload-Date: ' + currentUploadDate);
         content = notes || 'No additional clip description provided.';
+
+        if (parsedMedia.platform === 'youtube' && window.LindySegmentEditor && window.LindySegmentEditor.isWorkspaceOpen() && window.LindySegmentEditor.hasApprovedChanges()) {
+          segmentsJsonStr = JSON.stringify(window.LindySegmentEditor.buildSegmentsPayload());
+        }
+      } else if (mode === 'edit-segments') {
+        const existing = getResolvedExistingClip();
+        const clipObj = existing ? clipById.get(existing.toLowerCase()) : null;
+        const clipTitleDisp = (clipObj && clipObj.t) ? clipObj.t : existing;
+        summary = `Update segments for ${clipTitleDisp} (${existing})`;
+        labels = 'content-suggestion,clip-segments';
+        metaLines = [
+          'Submission-Type: clip',
+          'Clip-Mode: edit-segments',
+          'Contributor-Name: ' + contributor,
+          'Existing-Clip: ' + existing
+        ];
+        if (clipObj && clipObj.yt) {
+          metaLines.push('YouTube-ID: ' + clipObj.yt);
+        }
+        metaLines.push('Summary: ' + summary);
+        content = 'Verified YouTube clip segment and spotlight updates.';
+        if (window.LindySegmentEditor) {
+          segmentsJsonStr = JSON.stringify(window.LindySegmentEditor.buildSegmentsPayload());
+        }
       } else {
         const existing = getResolvedExistingClip();
         const notes = (document.getElementById('linkNotes') || {}).value?.trim() || '';
@@ -1798,7 +1980,7 @@
       }
     }
 
-    const payload = [
+    const payloadLines = [
       "Please send this message as-is. Do not alter the section markers below.",
       "",
       "---LICENSE AGREEMENT---",
@@ -1811,9 +1993,13 @@
       metaLines.join("\n"),
       "",
       "---SUGGESTED CONTENT---",
-      content,
-      "---END SUBMISSION---"
-    ].join("\n");
+      content
+    ];
+    if (segmentsJsonStr) {
+      payloadLines.push("", "---SEGMENTS JSON---", segmentsJsonStr);
+    }
+    payloadLines.push("---END SUBMISSION---");
+    const payload = payloadLines.join("\n");
 
     return { summary, payload, labels };
   }
@@ -1874,7 +2060,16 @@
   const btnGmail = document.getElementById('btnGmailWeb');
   if (btnGmail) {
     btnGmail.onclick = handleAction(({ payload }, subject) => {
-      window.open(`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(siteEmail)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(payload)}`, '_blank', 'noopener,noreferrer');
+      const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(siteEmail)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(payload)}`;
+      if (gmailUrl.length > 7500) {
+        copyText(payload).then(() => {
+          showAlert("Your submission payload exceeds browser URL limits. The full template has been copied to your clipboard!\n\nWhen Gmail opens, paste (Ctrl+V / Cmd+V) into the message body.", "warning");
+        });
+        showManual(subject, payload);
+        window.open(`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(siteEmail)}&su=${encodeURIComponent(subject)}`, '_blank', 'noopener,noreferrer');
+      } else {
+        window.open(gmailUrl, '_blank', 'noopener,noreferrer');
+      }
     });
   }
 
@@ -1891,7 +2086,16 @@
   const btnGithub = document.getElementById('btnGithubIssue');
   if (btnGithub) {
     btnGithub.onclick = handleAction(({ payload, labels }, subject) => {
-      window.open(`https://github.com/${githubRepo}/issues/new?title=${encodeURIComponent(subject)}&body=${encodeURIComponent(payload)}&labels=${encodeURIComponent(labels)}`, '_blank', 'noopener,noreferrer');
+      const ghUrl = `https://github.com/${githubRepo}/issues/new?title=${encodeURIComponent(subject)}&body=${encodeURIComponent(payload)}&labels=${encodeURIComponent(labels)}`;
+      if (ghUrl.length > 7500) {
+        copyText(payload).then(() => {
+          showAlert("Your segment payload exceeds browser URL length limits. The full submission template has been copied to your clipboard!\n\nPaste (Ctrl+V / Cmd+V) into the GitHub Issue description box that just opened.", "warning");
+        });
+        showManual(subject, payload);
+        window.open(`https://github.com/${githubRepo}/issues/new?title=${encodeURIComponent(subject)}&labels=${encodeURIComponent(labels)}`, '_blank', 'noopener,noreferrer');
+      } else {
+        window.open(ghUrl, '_blank', 'noopener,noreferrer');
+      }
     });
   }
 
