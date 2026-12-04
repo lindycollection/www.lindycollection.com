@@ -13,6 +13,7 @@ ignore=
     https?://(www\.)?youtube\.com/.*
     https?://img\.youtube\.com/.*
     https?://youtu\.be/.*
+    https?://aistudio\.google\.com/.*
     https?://(www\.|m\.)?instagram\.com/.*
     https?://instagr\.am/.*
     https?://github\.com/.*/(commit|pull|issues|blob)/.*

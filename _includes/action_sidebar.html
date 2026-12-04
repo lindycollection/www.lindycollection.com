@@ -6,6 +6,8 @@
 .sidebar-box__btn--suggest:hover, .sidebar-box__btn--suggest:focus { background-color: #1a62c4; color: #ffffff; }
 .sidebar-box__btn--clip { background-color: #2b6cb0; color: #ffffff; }
 .sidebar-box__btn--clip:hover, .sidebar-box__btn--clip:focus { background-color: #1a4971; color: #ffffff; }
+.sidebar-box__btn--segments { background-color: #0d9488; color: #ffffff; }
+.sidebar-box__btn--segments:hover, .sidebar-box__btn--segments:focus { background-color: #0f766e; color: #ffffff; }
 .sidebar-box__btn--github { background-color: #24292e; color: #ffffff; }
 .sidebar-box__btn--github:hover, .sidebar-box__btn--github:focus { background-color: #1b1f23; color: #ffffff; }
 .sidebar-box__btn svg { flex-shrink: 0; fill: currentColor; }
@@ -46,6 +48,11 @@
     {% if show_clip_btn %}
     <a class="btn sidebar-box__btn sidebar-box__btn--clip" href="{{ '/suggest-new-clip/' | relative_url }}?page={{ page.url | url_encode }}">
       Suggest a Clip
+    </a>
+    {% endif %}
+    {% if page.collection == 'clips' and page.youtube_id and page.youtube_id != "" %}
+    <a class="btn sidebar-box__btn sidebar-box__btn--segments" href="{{ '/suggest-new-clip/' | relative_url }}?mode=edit-segments&clip={{ page.clip_id | default: page.slug | url_encode }}">
+      Tag Segments
     </a>
     {% endif %}
     <a class="btn sidebar-box__btn sidebar-box__btn--github" href="{{site.github.url_base}}/{{site.github.repository}}/blob/gh-pages/{{page.path}}">

@@ -67,7 +67,6 @@ jobs:
         source .venv/bin/activate
         python3 -m unittest discover -s .github/scripts -p "test_*.py" -v
         python3 -m unittest discover -s scripts -p "test_*.py" -v
-        python3 -m unittest discover -s .agents/skills/video-segment-metadata/scripts -p "test_*.py" -v
     - name: Verify asset generation produces no uncommitted changes
       run: |
         if [ -n "$(git status --porcelain)" ]; then

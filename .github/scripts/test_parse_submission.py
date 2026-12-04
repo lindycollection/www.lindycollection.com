@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Unit tests for parse_submission.py target page resolution and clip association."""
+"""Unit tests for parse_submission.py (page content, clip submission, segment editing, and repo clip validation)."""
 
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import yaml
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPTS_DIR.parents[1]
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
@@ -75,6 +79,253 @@ class TestParseSubmissionPeopleAndAssociation(unittest.TestCase):
             parts = p_zero.read_text(encoding="utf-8").split("---", 2)
             parsed = yaml.safe_load(parts[1])
             self.assertEqual(parsed["clips"], ["first_clip", "second_clip", "third_clip"])
+
+    def _seed_mini_repo(self, repo: Path) -> None:
+        for col in ("_clips", "_people", "_aerials", "_events", "_jazz", "_routines", "_historical_clips"):
+            (repo / col).mkdir(parents=True, exist_ok=True)
+        (repo / "_events" / "camp_hollywood_2017.md").write_text(
+            "---\nlayout: post\ntitle: Camp Hollywood 2017\ncrossref: event\ncrossref_id: camp_hollywood_2017\nclips: []\n---\n",
+            encoding="utf-8",
+        )
+        (repo / "_aerials" / "pancake.md").write_text(
+            "---\nlayout: post\ntitle: Pancake\nclips: []\n---\n",
+            encoding="utf-8",
+        )
+        (repo / "_aerials" / "the-frankie.md").write_text(
+            "---\nlayout: post\ntitle: The Frankie\nclips: []\n---\n",
+            encoding="utf-8",
+        )
+        (repo / "_people" / "irina_amzashvili.md").write_text(
+            "---\nlayout: post\ntitle: Irina Amzashvili\n---\n",
+            encoding="utf-8",
+        )
+        (repo / "_clips" / "sample_olf.md").write_text(
+            "---\n"
+            "clip_id: sample_olf\n"
+            "layout: post\n"
+            "title: Sample Open Lindy Final\n"
+            "youtube_id: P4daXwKm3TU\n"
+            "segments:\n"
+            "  - id: pancake_2\n"
+            '    start_time: "6:30"\n'
+            '    end_time: "6:33"\n'
+            "    aerials:\n"
+            "      - pancake\n"
+            "redirect_from:\n"
+            "  - /clips/old_sample/\n"
+            "---\n\n"
+            "## Results\n\n"
+            "| # | Lead | Follow |\n"
+            "| :-: | :--- | :--- |\n"
+            "| 1 | Stephen Sayer | Delilah Williams |\n",
+            encoding="utf-8",
+        )
+
+    def test_edit_segments_main_flow_preserves_body_stable_ids_and_prunes_orphan_stubs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self._seed_mini_repo(repo)
+            gh_out = repo / "gh_out.txt"
+
+            seg_payload = {
+                "global": {"clip_type": "competition", "event": "camp_hollywood_2017"},
+                "replace_existing_segments": True,
+                "rejected_existing_ids": [],
+                "segments": [
+                    {
+                        "id": "pancake_2",
+                        "start_time": "6:30",
+                        "end_time": "6:33",
+                        "aerials": ["pancake"],
+                    },
+                    {
+                        "id": "pancake_3",
+                        "start_time": "3:19",
+                        "end_time": "3:22",
+                        "aerials": ["pancake"],
+                        "description": "Modified catch submitted by dancer@example.com",
+                    },
+                    {
+                        "id": "nils_irina_spot",
+                        "start_time": "2:38",
+                        "end_time": "2:54",
+                        "people": ["nils_andren", "irina_amzashvili"],
+                    },
+                    {
+                        "id": "inner_frankie",
+                        "start_time": "2:44",
+                        "end_time": "2:47",
+                        "people": ["nils_andren", "irina_amzashvili"],
+                        "aerials": ["the-frankie", "kaye-flip"],
+                    },
+                ],
+                "new_stubs": [
+                    {"collection": "people", "id": "nils_andren", "title": "Nils Andren"},
+                    {"collection": "aerials", "id": "kaye-flip", "title": "Kaye Flip"},
+                    {"collection": "aerials", "id": "unused-rejected-stub", "title": "Unused Stub"},
+                ],
+            }
+            issue_body = (
+                "---LICENSE AGREEMENT---\n"
+                "License-Identifier: CC-BY-NC-SA-4.0\n"
+                "Agreed: YES\n\n"
+                "---METADATA---\n"
+                "Submission-Type: clip\n"
+                "Clip-Mode: edit-segments\n"
+                "Contributor-Name: Test Reviewer\n"
+                "Existing-Clip: sample_olf\n"
+                "Summary: Update segments for Sample Open Lindy Final\n\n"
+                "---SUGGESTED CONTENT---\n"
+                "Verified spotlights and aerials.\n\n"
+                "---SEGMENTS JSON---\n"
+                f"{json.dumps(seg_payload)}\n"
+                "---END SUBMISSION---\n"
+            )
+
+            prev_cwd = Path.cwd()
+            try:
+                os.chdir(repo)
+                with mock.patch.dict(
+                    os.environ,
+                    {
+                        "ISSUE_NUMBER": "42",
+                        "ISSUE_TITLE": "[Site Suggestion] Update segments",
+                        "ISSUE_BODY": issue_body,
+                        "GITHUB_OUTPUT": str(gh_out),
+                    },
+                    clear=False,
+                ):
+                    ps.main()
+            finally:
+                os.chdir(prev_cwd)
+
+            out_text = gh_out.read_text(encoding="utf-8")
+            self.assertIn("status=success", out_text)
+            self.assertIn("[Clip Segments] Sample Open Lindy Final (sample_olf)", out_text)
+
+            raw_clip = (repo / "_clips" / "sample_olf.md").read_text(encoding="utf-8")
+            self.assertIn('start_time: "2:38"', raw_clip)
+            self.assertIn("## Results", raw_clip)
+            self.assertNotIn("@example.com", raw_clip)
+
+            fm, body = ps.load_yaml_frontmatter_and_body(repo / "_clips" / "sample_olf.md")
+            self.assertEqual(fm["redirect_from"], ["/clips/old_sample/"])
+            self.assertIn("Stephen Sayer", body)
+            by_id = {s["id"]: s for s in fm["segments"]}
+            # Stable IDs preserved on insertion (`pancake_2` stays at 6:30, `pancake_3` inserted at 3:19)
+            self.assertEqual(by_id["pancake_2"]["start_time"], "6:30")
+            self.assertEqual(by_id["pancake_3"]["start_time"], "3:19")
+            # Enclosed inner segment strips redundant `people` matching enclosing spotlight
+            self.assertNotIn("people", by_id["inner_frankie"])
+            self.assertEqual(by_id["inner_frankie"]["aerials"], ["the-frankie", "kaye-flip"])
+
+            # Referenced stubs created with strictly empty bodies; orphan stub pruned
+            nils_stub = (repo / "_people" / "nils_andren.md").read_text(encoding="utf-8")
+            self.assertTrue(nils_stub.endswith("---\n"))
+            self.assertTrue((repo / "_aerials" / "kaye-flip.md").is_file())
+            self.assertFalse((repo / "_aerials" / "unused-rejected-stub.md").exists())
+            self.assertEqual(ps.validate_all_clips(repo), [])
+
+    def test_new_youtube_clip_with_segments_json_creates_clip_and_stubs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self._seed_mini_repo(repo)
+            gh_out = repo / "gh_out.txt"
+
+            seg_payload = {
+                "segments": [
+                    {
+                        "id": "opening_pancake",
+                        "start_time": "0:45",
+                        "end_time": "0:49",
+                        "aerials": ["pancake"],
+                        "people": ["new_lead"],
+                    }
+                ],
+                "new_stubs": [{"collection": "people", "id": "new_lead", "title": "New Lead"}],
+            }
+            issue_body = (
+                "---LICENSE AGREEMENT---\n"
+                "License-Identifier: CC-BY-NC-SA-4.0\n"
+                "Agreed: YES\n\n"
+                "---METADATA---\n"
+                "Submission-Type: clip\n"
+                "Clip-Mode: new\n"
+                "Contributor-Name: Jane Doe\n"
+                "Clip-ID: brand_new_yt_clip\n"
+                "YouTube-ID: dQw4w9WgXcQ\n"
+                "Title: Brand New YT Clip\n"
+                "Clip-Type: competition\n"
+                "Event: camp_hollywood_2017\n"
+                "Upload-Date: 2024-01-02\n\n"
+                "---SUGGESTED CONTENT---\n"
+                "Optional body notes.\n\n"
+                "---SEGMENTS JSON---\n"
+                f"{json.dumps(seg_payload)}\n"
+                "---END SUBMISSION---\n"
+            )
+
+            prev_cwd = Path.cwd()
+            try:
+                os.chdir(repo)
+                with mock.patch.dict(
+                    os.environ,
+                    {
+                        "ISSUE_NUMBER": "99",
+                        "ISSUE_TITLE": "[Site Suggestion] New Clip",
+                        "ISSUE_BODY": issue_body,
+                        "GITHUB_OUTPUT": str(gh_out),
+                    },
+                    clear=False,
+                ):
+                    ps.main()
+            finally:
+                os.chdir(prev_cwd)
+
+            self.assertIn("status=success", gh_out.read_text(encoding="utf-8"))
+            fm, body = ps.load_yaml_frontmatter_and_body(repo / "_clips" / "brand_new_yt_clip.md")
+            self.assertEqual(fm["segments"][0]["id"], "opening_pancake")
+            self.assertEqual(fm["segments"][0]["start_time"], "0:45")
+            self.assertIn("Optional body notes.", body)
+            self.assertTrue((repo / "_people" / "new_lead.md").is_file())
+            self.assertEqual(ps.validate_all_clips(repo), [])
+
+    def test_segments_payload_guardrails_reject_instagram_invalid_bounds_and_stub_body(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self._seed_mini_repo(repo)
+            ig_clip = repo / "_clips" / "ig_only.md"
+            ig_clip.write_text(
+                "---\nclip_id: ig_only\nlayout: post\ntitle: IG Clip\ninstagram_id: C12345\ninstagram_type: reel\n---\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "YouTube clips only"):
+                ps.apply_segments_and_stubs_payload(
+                    ig_clip,
+                    json.dumps({"segments": [{"id": "s1", "start_time": "0:05", "end_time": "0:10", "aerials": ["pancake"]}]}),
+                    repo_dir=repo,
+                )
+            with self.assertRaisesRegex(ValueError, "end_time.*<=.*start_time"):
+                ps.apply_segments_and_stubs_payload(
+                    repo / "_clips" / "sample_olf.md",
+                    json.dumps({"segments": [{"id": "bad", "start_time": "1:10", "end_time": "1:05", "aerials": ["pancake"]}]}),
+                    repo_dir=repo,
+                )
+            with self.assertRaisesRegex(ValueError, "frontmatter only"):
+                ps.apply_segments_and_stubs_payload(
+                    repo / "_clips" / "sample_olf.md",
+                    json.dumps(
+                        {
+                            "segments": [{"id": "s1", "start_time": "0:05", "end_time": "0:10", "people": ["bad_stub"]}],
+                            "new_stubs": [{"collection": "people", "id": "bad_stub", "title": "Bad", "body": "Prose!"}],
+                        }
+                    ),
+                    repo_dir=repo,
+                )
+
+    def test_validate_all_repository_clips(self):
+        errors = ps.validate_all_clips(REPO_ROOT)
+        self.assertEqual(errors, [], f"Clip validation errors:\n" + "\n".join(errors[:20]))
 
 
 if __name__ == "__main__":
