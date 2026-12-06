@@ -10,10 +10,7 @@
 <div class="clip-cards-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 20px; margin-top: 16px; margin-bottom: 32px;">
 {% for clip in include.clips %}
 {% assign cv_base_cid = clip | split: "#" | first %}
-{% assign clip_infos = site.clips | where: 'clip_id', cv_base_cid %}
-{% if clip_infos.size == 0 %}
-  {% assign clip_infos = site.clips | where: 'slug', cv_base_cid %}
-{% endif %}
+{% assign clip_infos = site.clips | where: 'slug', cv_base_cid %}
 {% if clip_infos.size == 0 %}
 <div class="clip-card-error" style="padding: 16px; border: 1px solid #ffcccc; background: #fff5f5; border-radius: 8px;">
   <p>Failed to find clip with reference: <code>{{clip}}</code></p>
@@ -23,7 +20,7 @@
 
 {% assign clip_title = ci.title %}
 {% if clip_title == nil or clip_title == "" or clip_title == "YouTube" or clip_title == "YouTube Video" or clip_title == "Instagram" or clip_title == "Instagram Reel" or clip_title == "Instagram Post" %}
-  {% assign clip_title = ci.clip_id | replace: "_", " " | capitalize %}
+  {% assign clip_title = ci.slug | replace: "_", " " | capitalize %}
 {% endif %}
 
 {% assign ci_matched_sids_csv = "" %}
@@ -31,7 +28,7 @@
   {% assign cv_smap_recs = include.clip_segments | split: "~~~" %}
   {% for cv_srec in cv_smap_recs %}
     {% assign cv_sp = cv_srec | split: "|||" %}
-    {% if cv_sp[0] == ci.clip_id or cv_sp[0] == cv_base_cid %}
+    {% if cv_sp[0] == ci.slug or cv_sp[0] == cv_base_cid %}
       {% assign ci_matched_sids_csv = cv_sp[1] %}
       {% break %}
     {% endif %}

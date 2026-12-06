@@ -39,7 +39,7 @@
 
   {% assign vt_title = clip.title | strip %}
   {% if vt_title == "" or vt_title == "YouTube" or vt_title == "YouTube Video" %}
-    {% assign vt_title = clip.clip_id | default: clip.slug | replace: "_", " " | capitalize %}
+    {% assign vt_title = clip.slug | replace: "_", " " | capitalize %}
   {% endif %}
   {% assign vt_tie = vt_title | downcase | remove: "|||" | remove: "~~~" %}
   {% assign vt_url_clean = clip.url | remove: "|||" | remove: "~~~" %}
@@ -168,7 +168,7 @@
 
         {% assign vt_title = vt_clip.title | strip %}
         {% if vt_title == "" or vt_title == "YouTube" or vt_title == "YouTube Video" %}
-          {% assign vt_title = vt_clip.clip_id | default: vt_clip.slug | replace: "_", " " | capitalize %}
+          {% assign vt_title = vt_clip.slug | replace: "_", " " | capitalize %}
         {% endif %}
 
         {% assign vt_has_st = false %}
@@ -274,7 +274,7 @@
 
       {% assign vt_title = vt_clip.title | strip %}
       {% if vt_title == "" or vt_title == "YouTube" or vt_title == "YouTube Video" %}
-        {% assign vt_title = vt_clip.clip_id | default: vt_clip.slug | replace: "_", " " | capitalize %}
+        {% assign vt_title = vt_clip.slug | replace: "_", " " | capitalize %}
       {% endif %}
 
       {% assign vt_st_num = 0 %}

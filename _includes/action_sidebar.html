@@ -60,10 +60,11 @@
     </a>
     {% endif %}
     {% if page.collection == 'clips' and page.youtube_id and page.youtube_id != "" %}
-    <a class="btn sidebar-box__btn sidebar-box__btn--segments" href="{{ '/suggest-new-clip/' | relative_url }}?mode=edit-segments&clip={{ page.clip_id | default: page.slug | url_encode }}">
+    {% assign sb_clip_stem = page.path | split: "/" | last | replace: ".md", "" %}
+    <a class="btn sidebar-box__btn sidebar-box__btn--segments" href="{{ '/suggest-new-clip/' | relative_url }}?mode=edit-segments&clip={{ sb_clip_stem | url_encode }}">
       Tag Segments
     </a>
-    <a class="btn sidebar-box__btn sidebar-box__btn--routine" href="{{ '/calibrate-routine-sync/' | relative_url }}?clip={{ page.clip_id | default: page.slug | url_encode }}">
+    <a class="btn sidebar-box__btn sidebar-box__btn--routine" href="{{ '/calibrate-routine-sync/' | relative_url }}?clip={{ sb_clip_stem | url_encode }}">
       Calibrate Routine Sync
     </a>
     {% endif %}

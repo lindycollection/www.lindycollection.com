@@ -31,7 +31,7 @@
     {% if card_clips and card_clips.size > 0 %}
       {% for clip_name in card_clips %}
         {% assign base_clip_name = clip_name | split: "#" | first %}
-        {% assign cand_clip = site.clips | where: 'clip_id', base_clip_name | first %}
+        {% assign cand_clip = site.clips | where: 'slug', base_clip_name | first %}
         {% if cand_clip %}
           {% if thumb_featured_img == nil and thumb_clip_id == nil and cand_clip.featured-img %}
             {% assign thumb_featured_img = cand_clip.featured-img %}

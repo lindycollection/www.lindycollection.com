@@ -39,7 +39,7 @@
   {% assign pcr_xref_clips = site.clips | where: pcr_doc.crossref, pcr_doc.crossref_id %}
   {% for pcr_xclip in pcr_xref_clips %}
     {% assign pcr_xcstem = pcr_xclip.path | split: "/" | last | replace: ".md", "" %}
-    {% assign pcr_xcid = pcr_xclip.clip_id | default: pcr_xclip.slug | default: pcr_xcstem | strip %}
+    {% assign pcr_xcid = pcr_xclip.slug | default: pcr_xcstem | strip %}
     {% if pcr_xcid != "" %}
       {% assign pcr_xctok = "|" | append: pcr_xcid | append: "|" %}
       {% unless pcr_seen contains pcr_xctok %}
@@ -82,7 +82,7 @@
 
     {% if pcr_matched %}
       {% assign pcr_cstem = pcr_clip.path | split: "/" | last | replace: ".md", "" %}
-      {% assign pcr_cid = pcr_clip.clip_id | default: pcr_clip.slug | default: pcr_cstem | strip %}
+      {% assign pcr_cid = pcr_clip.slug | default: pcr_cstem | strip %}
       {% if pcr_cid != "" %}
         {% assign pcr_ctok = "|" | append: pcr_cid | append: "|" %}
         {% unless pcr_seen contains pcr_ctok %}
@@ -115,7 +115,7 @@
       {% endfor %}
       {% if pcr_tmatched %}
         {% assign pcr_tcstem = pcr_tclip.path | split: "/" | last | replace: ".md", "" %}
-        {% assign pcr_tcid = pcr_tclip.clip_id | default: pcr_tclip.slug | default: pcr_tcstem | strip %}
+        {% assign pcr_tcid = pcr_tclip.slug | default: pcr_tcstem | strip %}
         {% if pcr_tcid != "" %}
           {% assign pcr_tctok = "|" | append: pcr_tcid | append: "|" %}
           {% unless pcr_seen contains pcr_tctok %}
@@ -133,7 +133,7 @@
       {% if pcr_srid != "" %}
         {% if pcr_srid == pcr_target_id or pcr_srid == pcr_stem or pcr_srid == pcr_slug or pcr_srid == pcr_doc.routine_data %}
           {% assign pcr_scstem = pcr_sclip.path | split: "/" | last | replace: ".md", "" %}
-          {% assign pcr_scid = pcr_sclip.clip_id | default: pcr_sclip.slug | default: pcr_scstem | strip %}
+          {% assign pcr_scid = pcr_sclip.slug | default: pcr_scstem | strip %}
           {% if pcr_scid != "" %}
             {% assign pcr_sctok = "|" | append: pcr_scid | append: "|" %}
             {% unless pcr_seen contains pcr_sctok %}
@@ -158,7 +158,7 @@
 {% if pcr_col != "" and pcr_target_id != "" %}
   {% for pcr_sclip in pcr_cws %}
     {% assign pcr_scstem = pcr_sclip.path | split: "/" | last | replace: ".md", "" %}
-    {% assign pcr_scid = pcr_sclip.clip_id | default: pcr_sclip.slug | default: pcr_scstem | strip %}
+    {% assign pcr_scid = pcr_sclip.slug | default: pcr_scstem | strip %}
     {% if pcr_scid != "" and pcr_sclip.segments %}
       {% assign pcr_has_ex_clip = false %}
       {% if pcr_explicit_segs_str != "" %}
