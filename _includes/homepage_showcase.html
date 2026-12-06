@@ -69,7 +69,7 @@
                 {% elsif d_eff_clips and d_eff_clips.size > 0 %}
                   {% for cid in d_eff_clips %}
                     {% assign base_cid = cid | split: "#" | first %}
-                    {% assign c_obj = site.clips | where: "clip_id", base_cid | first %}
+                    {% assign c_obj = site.clips | where: "slug", base_cid | first %}
                     {% if c_obj %}
                       {% if c_obj.featured-img and c_obj.featured-img != "" %}
                         {% assign d_thumb = "/assets/img/posts/" | append: c_obj.featured-img | append: "_thumb.jpg" | relative_url %}

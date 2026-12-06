@@ -26,7 +26,7 @@
       {% assign og_clip_ids = og_clip_ids | concat: page.clips %}
     {% endif %}
     {% if page.crossref and page.crossref_id %}
-      {% assign og_xref_ids = site.clips | where: page.crossref, page.crossref_id | map: "clip_id" %}
+      {% assign og_xref_ids = site.clips | where: page.crossref, page.crossref_id | map: "slug" %}
       {% assign og_clip_ids = og_clip_ids | concat: og_xref_ids %}
     {% endif %}
     {% assign og_clip_count = og_clip_ids | uniq | size %}
@@ -44,7 +44,8 @@
   {% assign og_image = "https://img.youtube.com/vi/" | append: page.youtube_id | append: "/hqdefault.jpg" %}
 {% elsif page.clips and page.clips.size > 0 %}
   {% for clip_name in page.clips %}
-    {% assign cand_clip = site.clips | where: 'clip_id', clip_name | first %}
+    {% assign og_base_clip = clip_name | split: "#" | first %}
+    {% assign cand_clip = site.clips | where: 'slug', og_base_clip | first %}
     {% if cand_clip %}
       {% if cand_clip.featured-img %}
         {% assign featured_rel = "/assets/img/posts/" | append: cand_clip.featured-img | append: ".jpg" %}

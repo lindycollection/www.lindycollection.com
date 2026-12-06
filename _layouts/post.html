@@ -25,10 +25,11 @@ layout: compress
     {% assign check_str = page.url %}
   {% endif %}
   {% assign bl1 = nil %}
-  {% if page.collection == 'clips' and page.clip_id %}
-    {% assign bl1 = site.documents | where_exp: "doc", "doc.clips" | where_exp: "doc", "doc.url != page.url" | where_exp: "doc", "doc.clips contains page.clip_id" %}
+  {% if page.collection == 'clips' %}
+    {% assign page_clip_stem = page.path | split: "/" | last | replace: ".md", "" %}
+    {% assign bl1 = site.documents | where_exp: "doc", "doc.clips" | where_exp: "doc", "doc.url != page.url" | where_exp: "doc", "doc.clips contains page_clip_stem" %}
     {% assign bl1_non_people = bl1 | where_exp: "doc", "doc.collection != 'people'" %}
-    {% assign bl_pages = site.pages | where_exp: "doc", "doc.clips" | where_exp: "doc", "doc.clips contains page.clip_id" %}
+    {% assign bl_pages = site.pages | where_exp: "doc", "doc.clips" | where_exp: "doc", "doc.clips contains page_clip_stem" %}
     {% assign backlinks = bl1_non_people | concat: bl_pages | uniq %}
     {% assign xref_docs = site.documents | where_exp: "doc", "doc.crossref" | where_exp: "doc", "doc.crossref_id" %}
     {% for xdoc in xref_docs %}
@@ -145,7 +146,7 @@ layout: compress
     {% if effective_page_clips and effective_page_clips.size > 0 %}
       {% for clip_name in effective_page_clips %}
         {% assign base_clip_name = clip_name | split: "#" | first %}
-        {% assign cand_clip = site.clips | where: 'clip_id', base_clip_name | first %}
+        {% assign cand_clip = site.clips | where: 'slug', base_clip_name | first %}
         {% if cand_clip %}
           {% if cand_clip.featured-img %}
             {% assign hero_bg_url = site.url | append: "/assets/img/posts/" | append: cand_clip.featured-img | append: ".jpg" %}
