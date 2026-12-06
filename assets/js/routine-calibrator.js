@@ -88,17 +88,27 @@
   // Merge published routine sequences + any local browser drafts from /suggest-routine-sequence/
   var availableRoutines = {};
   var routineMetaById = {};
+  var routineLinkedClips = {};
   var clipSuggestedRoutine = {};
 
   if (Array.isArray(catalog.routines)) {
     catalog.routines.forEach(function(r) {
       routineMetaById[r.id] = r;
       routineMetaById[r.stem] = r;
+      if (!routineLinkedClips[r.id]) {
+        routineLinkedClips[r.id] = {};
+      }
       if (Array.isArray(r.clips)) {
         r.clips.forEach(function(cid) {
           var baseCid = String(cid || "").split("#")[0].trim();
-          if (baseCid && !clipSuggestedRoutine[baseCid]) {
-            clipSuggestedRoutine[baseCid] = r.id;
+          if (baseCid) {
+            routineLinkedClips[r.id][baseCid.toLowerCase()] = true;
+            if (!clipSuggestedRoutine[baseCid]) {
+              clipSuggestedRoutine[baseCid] = r.id;
+            }
+            if (!clipSuggestedRoutine[baseCid.toLowerCase()]) {
+              clipSuggestedRoutine[baseCid.toLowerCase()] = r.id;
+            }
           }
         });
       }
@@ -133,17 +143,32 @@
   } catch (e) {}
 
   var clipById = {};
+  var clipByAlias = {};
   var sortedClips = (catalog.clips || []).slice().sort(function(a, b) {
     return String(a.title || "").localeCompare(String(b.title || ""));
   });
   sortedClips.forEach(function(c) {
     clipById[c.id] = c;
+    clipByAlias[String(c.id).toLowerCase()] = c;
     if (c.routineSync && c.routineSync.routine) {
       clipSuggestedRoutine[c.id] = c.routineSync.routine;
-    } else if (Array.isArray(c.routines) && c.routines.length > 0 && !clipSuggestedRoutine[c.id]) {
-      clipSuggestedRoutine[c.id] = c.routines[0];
+    } else if (!clipSuggestedRoutine[c.id]) {
+      var aliasRid =
+        clipSuggestedRoutine[String(c.id).toLowerCase()] ||
+        (Array.isArray(c.routines) && c.routines.length > 0 ? c.routines[0] : "");
+      if (aliasRid) {
+        clipSuggestedRoutine[c.id] = aliasRid;
+      }
     }
   });
+
+  function isClipLinkedToRoutine(c, rid) {
+    if (!c || !rid) { return false; }
+    if (c.routineSync && c.routineSync.routine === rid) { return true; }
+    if (Array.isArray(c.routines) && c.routines.indexOf(rid) !== -1) { return true; }
+    var linkedMap = routineLinkedClips[rid];
+    return Boolean(linkedMap && linkedMap[String(c.id).toLowerCase()]);
+  }
 
   var clipFilterEl = document.getElementById("syncClipFilter");
   var clipSelectEl = document.getElementById("syncClipSelect");
@@ -164,21 +189,51 @@
   var tapsListEl = document.getElementById("rcTapsList");
   var previewMountEl = document.getElementById("rcKaraokePreviewMount");
 
+  function buildClipOption(c) {
+    var opt = document.createElement("option");
+    opt.value = c.id;
+    opt.textContent = c.title + " (" + c.id + ")" + (c.routineSync ? " \ud83c\udfb5" : "");
+    return opt;
+  }
+
   function populateClipDropdown(filterQuery) {
     if (!clipSelectEl) { return; }
     var curVal = clipSelectEl.value;
+    var activeRid = routineSelectEl ? routineSelectEl.value : "";
+    var activeRTitle = (activeRid && availableRoutines[activeRid]) ? availableRoutines[activeRid].title : activeRid;
     var q = String(filterQuery || "").trim().toLowerCase();
     clipSelectEl.innerHTML = '<option value="">-- Select a YouTube Clip --</option>';
+
+    var linkedOpts = [];
+    var otherOpts = [];
     sortedClips.forEach(function(c) {
       var hay = (c.title + " " + c.id + " " + c.yt).toLowerCase();
       if (q && hay.indexOf(q) === -1 && c.id !== curVal) {
         return;
       }
-      var opt = document.createElement("option");
-      opt.value = c.id;
-      opt.textContent = c.title + " (" + c.id + ")" + (c.routineSync ? " \ud83c\udfb5" : "");
-      clipSelectEl.appendChild(opt);
+      if (activeRid && isClipLinkedToRoutine(c, activeRid)) {
+        linkedOpts.push(buildClipOption(c));
+      } else {
+        otherOpts.push(buildClipOption(c));
+      }
     });
+
+    if (linkedOpts.length > 0) {
+      var linkedGroup = document.createElement("optgroup");
+      linkedGroup.label = "Clips Linked to " + activeRTitle + " (" + linkedOpts.length + ")";
+      linkedOpts.forEach(function(o) { linkedGroup.appendChild(o); });
+      clipSelectEl.appendChild(linkedGroup);
+
+      if (otherOpts.length > 0) {
+        var otherGroup = document.createElement("optgroup");
+        otherGroup.label = "All Other YouTube Clips";
+        otherOpts.forEach(function(o) { otherGroup.appendChild(o); });
+        clipSelectEl.appendChild(otherGroup);
+      }
+    } else {
+      otherOpts.forEach(function(o) { clipSelectEl.appendChild(o); });
+    }
+
     if (curVal) {
       clipSelectEl.value = curVal;
     }
@@ -694,6 +749,7 @@
       }
     }
 
+    populateClipDropdown(clipFilterEl ? clipFilterEl.value : "");
     remountKaraokePreview();
     renderTapsList();
   }
@@ -778,13 +834,14 @@
 
   // URL Query Parameter Prefill (?clip=... & ?routine=...)
   var params = new URLSearchParams(root.location ? root.location.search : "");
-  var qClip = (params.get("clip") || "").replace(/^\/+|\/+$/g, "").replace(/^clips\//, "");
+  var qClip = (params.get("clip") || "").replace(/^\/+|\/+$/g, "").replace(/^clips\//, "").replace(/\.md$/i, "");
   var qRoutine = (params.get("routine") || "").replace(/^\/+|\/+$/g, "").replace(/^routines\//, "");
   if (qRoutine && availableRoutines[qRoutine] && routineSelectEl) {
     routineSelectEl.value = qRoutine;
   }
-  if (qClip && clipById[qClip] && clipSelectEl) {
-    clipSelectEl.value = qClip;
+  var prefillClipObj = qClip ? (clipById[qClip] || clipByAlias[qClip.toLowerCase()] || null) : null;
+  if (prefillClipObj && clipSelectEl) {
+    clipSelectEl.value = prefillClipObj.id;
     handleClipOrRoutineChange(!qRoutine);
   } else if (qRoutine && routineSelectEl && routineSelectEl.value) {
     handleClipOrRoutineChange(false);

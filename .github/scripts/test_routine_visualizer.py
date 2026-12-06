@@ -27,6 +27,7 @@ def _run_js_harness(expr_js: str) -> dict:
             f"const S = globalThis.LindyRoutineSyncYAML;\n"
             f"const out = (() => {{ {expr_js} }})();\n"
             f"console.log(JSON.stringify(out));\n"
+            f"process.exit(0);\n"
         )
         proc = subprocess.run([node_bin, "-e", code], capture_output=True, text=True, check=True)
         return json.loads(proc.stdout.strip())
@@ -237,6 +238,144 @@ class TestRoutineVisualizerJS(unittest.TestCase):
         self.assertFalse(res["badPhrasesOk"])
         self.assertFalse(res["badSplitOk"])
         self.assertTrue(res["hasSyncKey"])
+
+    def test_calibrator_dropdown_uses_clip_stem_and_groups_routine_clips(self):
+        res = _run_js_harness(
+            """
+            function makeEl(tag, id) {
+              let _html = '';
+              return {
+                tagName: (tag || 'DIV').toUpperCase(),
+                id: id || '',
+                value: '',
+                checked: true,
+                disabled: false,
+                textContent: '',
+                get innerHTML() { return _html; },
+                set innerHTML(v) { _html = String(v); this.children = []; },
+                className: '',
+                style: { display: '' },
+                children: [],
+                attrs: {},
+                listeners: {},
+                appendChild(ch) { this.children.push(ch); return ch; },
+                removeChild() {},
+                select() {},
+                setAttribute(k, v) { this.attrs[k] = String(v); },
+                getAttribute(k) { return this.attrs[k] || ''; },
+                addEventListener(ev, fn) { this.listeners[ev] = fn; },
+                querySelectorAll() { return []; },
+                querySelector() { const m = makeEl('INPUT', ''); m.value = 'steady'; m.checked = true; return m; },
+                scrollIntoView() {},
+                classList: { add() {}, remove() {}, toggle() {} }
+              };
+            }
+            if (typeof globalThis.URLSearchParams === 'undefined') {
+              globalThis.URLSearchParams = class {
+                constructor(s) {
+                  this.map = {};
+                  String(s || '').replace(/^\\?/, '').split('&').forEach(p => {
+                    if (!p) return;
+                    const [k, v] = p.split('=');
+                    this.map[decodeURIComponent(k)] = decodeURIComponent(v || '');
+                  });
+                }
+                get(k) { return Object.prototype.hasOwnProperty.call(this.map, k) ? this.map[k] : null; }
+              };
+            }
+            globalThis.setInterval = () => 1;
+            globalThis.clearInterval = () => {};
+            globalThis.setTimeout = () => 1;
+            globalThis.requestAnimationFrame = () => 1;
+            globalThis.cancelAnimationFrame = () => {};
+            const els = {};
+            function reg(tag, id) { const e = makeEl(tag, id); els[id] = e; return e; }
+            const form = reg('FORM', 'routineSyncForm');
+            form.setAttribute('data-site-email', 'test@example.com');
+            form.setAttribute('data-github-repo', 'lindycollection/www.lindycollection.com');
+            const catEl = reg('SCRIPT', 'routineCalibratorCatalog');
+            catEl.textContent = JSON.stringify({
+              routines: [
+                { id: 'shim_sham', stem: 'shim_sham', title: 'The Shim Sham', url: '/routines/shim_sham/', clips: ['frankie_erin_shim_sham'] }
+              ],
+              routineData: {
+                shim_sham: { beats_per_bar: 8, bars_per_phrase: 4, default_bpm: 162, bars: ['Shim Sham Step', 'Half Break'] }
+              },
+              clips: [
+                { id: 'frankie_erin_shim_sham', title: 'Frankie and Erin Demonstrate the Shim Sham', url: '/clips/frankie_erin_shim_sham/', yt: 'bjfM4Wrj9UI' },
+                { id: 'unrelated_clip', title: 'Unrelated Clip', url: '/clips/unrelated_clip/', yt: 'aaaaaaaaaaa' }
+              ],
+              moves: []
+            });
+            reg('INPUT', 'contributorName').value = 'Tester';
+            reg('INPUT', 'syncClipFilter');
+            reg('SELECT', 'syncClipSelect');
+            reg('SELECT', 'syncRoutineSelect');
+            reg('SPAN', 'syncRoutineHint');
+            const linkEd = reg('A', 'linkToRoutineEditor');
+            linkEd.setAttribute('href', '/suggest-routine-sequence/');
+            reg('DIV', 'rcSectionsGroup');
+            reg('DIV', 'rcSectionsChecks');
+            reg('DIV', 'rcCalibrationWorkspace');
+            reg('INPUT', 'syncStartTime').value = '12.5';
+            reg('INPUT', 'syncBpm').value = '162';
+            reg('SELECT', 'syncLookahead').value = '2';
+            reg('SPAN', 'rcTargetBarBadge');
+            reg('DIV', 'rcNextBarMovePrompt');
+            reg('BUTTON', 'btnTapBarOne');
+            reg('DIV', 'rcFitSummary');
+            reg('DIV', 'rcTapsList');
+            reg('DIV', 'rcKaraokePreviewMount');
+            reg('INPUT', 'ccLicense').checked = true;
+            reg('DIV', 'licenseBox');
+            reg('DIV', 'licenseWarning');
+            reg('DIV', 'statusAlert');
+            reg('PRE', 'payloadPreview');
+            reg('SPAN', 'manualSubject');
+            reg('DIV', 'manualInstructions');
+            const btnEmail = reg('BUTTON', 'btnEmailClient');
+
+            globalThis.document = {
+              getElementById(id) { return els[id] || null; },
+              createElement(tag) { return makeEl(tag, ''); },
+              createTextNode(t) { return { textContent: t }; },
+              addEventListener() {},
+              head: makeEl('HEAD', ''),
+              body: makeEl('BODY', ''),
+              execCommand() { return true; }
+            };
+            globalThis.navigator = {};
+            globalThis.location = { search: '?routine=shim_sham&clip=frankie_erin_shim_sham', href: '' };
+            globalThis.localStorage = { getItem() { return null; }, setItem() {} };
+
+            const GLib = typeof imports !== 'undefined' ? imports.gi.GLib : null;
+            if (GLib) {
+              const [, b] = GLib.file_get_contents('assets/js/routine-calibrator.js');
+              eval(imports.byteArray.toString(b));
+            } else {
+              const fs = require('fs');
+              eval(fs.readFileSync('assets/js/routine-calibrator.js', 'utf8'));
+            }
+
+            btnEmail.onclick({ preventDefault() {} });
+            const decodedHref = decodeURIComponent(globalThis.location.href);
+            const firstGroup = els.syncClipSelect.children[0];
+            return {
+              selectedClip: els.syncClipSelect.value,
+              selectedRoutine: els.syncRoutineSelect.value,
+              firstGroupTag: firstGroup ? firstGroup.tagName : '',
+              firstGroupLabel: firstGroup ? firstGroup.label : '',
+              firstOptVal: (firstGroup && firstGroup.children[0]) ? firstGroup.children[0].value : '',
+              payload: decodedHref
+            };
+            """
+        )
+        self.assertEqual(res["selectedClip"], "frankie_erin_shim_sham")
+        self.assertEqual(res["selectedRoutine"], "shim_sham")
+        self.assertEqual(res["firstGroupTag"], "OPTGROUP")
+        self.assertIn("Clips Linked to The Shim Sham", res["firstGroupLabel"])
+        self.assertEqual(res["firstOptVal"], "frankie_erin_shim_sham")
+        self.assertIn("Existing-Clip: frankie_erin_shim_sham", res["payload"])
 
 
 if __name__ == "__main__":
