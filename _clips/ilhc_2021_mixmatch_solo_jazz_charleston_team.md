@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_mixmatch_solo_jazz_charleston_team
 layout: post
 title: MIXMATCH - Solo Jazz & Charleston Team Finals - ILHC 2021
 youtube_id: nnO3crfYpzg

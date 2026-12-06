@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_all_star_draw_lindy_hop_all
 layout: post
 title: ILHC 2018 - All Star Draw Lindy Hop Finals - All Skate
 youtube_id: R1xWtKpbwGo

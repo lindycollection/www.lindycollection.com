@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_pro_am_andrew_jose_jo
 layout: post
 title: ILHC 2017 - Pro-Am - Andrew Jose & Jo Hoffberg
 youtube_id: DXHyCdCXVq0

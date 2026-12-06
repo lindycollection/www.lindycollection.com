@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_pro_classic_rikard_ekstrand
 layout: post
 title: ILHC 2017 - Pro Classic - Rikard Ekstrand & Pamela Gaizutyte
 youtube_id: H9ExBUKjqLo

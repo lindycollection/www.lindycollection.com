@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_3rd_place_meghan_manning_advanced_solo
 layout: post
 title: '3rd Place: Meghan Manning - Advanced Solo Jazz & Charleston Finals - ILHC
   2021'

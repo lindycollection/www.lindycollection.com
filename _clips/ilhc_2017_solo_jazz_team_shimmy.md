@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_solo_jazz_team_shimmy
 layout: post
 title: ILHC 2017   Solo Jazz Team   Shimmy Shakers
 youtube_id: jSHooGqF78w

@@ -1,5 +1,4 @@
 ---
-clip_id: litp_box_step
 clip_type: tutorial
 layout: post
 title: "Lindy in the Park - Box Step"

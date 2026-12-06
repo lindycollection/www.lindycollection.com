@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_open_balboa_draw_finals
 layout: post
 title: ILHC 2018 - Open Balboa Draw Finals - Albert Ferran & Annabel Quisao
 youtube_id: dEb7GsRq8wE

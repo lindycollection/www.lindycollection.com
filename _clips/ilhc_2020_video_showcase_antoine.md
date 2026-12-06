@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2020_video_showcase_antoine
 layout: post
 title: ILHC 2020 - Video Showcase - Antoine Simard & Coralie Bazinet (Canada)
 youtube_id: ILycF2if2MA

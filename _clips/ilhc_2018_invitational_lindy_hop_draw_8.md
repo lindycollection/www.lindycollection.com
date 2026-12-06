@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_invitational_lindy_hop_draw_8
 layout: post
 title: ILHC 2018 - Invitational Lindy Hop Draw - Mikey Pedroza & Alice Mei
 youtube_id: qN9ePqgwZhA

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_juniors_tristen_dykstra_elsa
 layout: post
 title: ILHC 2017   Juniors   Tristen Dykstra & Elsa Bentz
 youtube_id: HuLFXzmRppo

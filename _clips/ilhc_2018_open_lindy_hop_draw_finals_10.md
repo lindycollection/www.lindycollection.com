@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_open_lindy_hop_draw_finals_10
 layout: post
 title: ILHC 2018 - Open Lindy Hop Draw Finals - Final All Skate
 youtube_id: 8Rd8SctIL3E

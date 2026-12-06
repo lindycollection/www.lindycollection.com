@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_open_showcase_finals_dominik
 layout: post
 title: ILHC 2018 - Open Showcase Finals - Dominik Knoll & Nora Locher (Austria & Hungary)
 youtube_id: jU0cJtwOBpU

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_naughty_swing_solo_jazz_charleston
 layout: post
 title: Naughty Swing - Solo Jazz & Charleston Team Finals - ILHC 2021
 youtube_id: 4f868BhkYvU

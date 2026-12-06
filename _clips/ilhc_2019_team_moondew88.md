@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_team_moondew88
 layout: post
 title: 'ILHC 2019: Team - Moondew88'
 youtube_id: qc0ZqVYIrfg

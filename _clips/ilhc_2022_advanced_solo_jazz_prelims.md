@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_advanced_solo_jazz_prelims
 layout: post
 title: ILHC 2022 - Advanced Solo Jazz Prelims
 youtube_id: mFLsi7t8g3c

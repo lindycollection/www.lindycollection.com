@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_solo_jazz_team_the_dj_office
 layout: post
 title: ILHC 2018 - Solo Jazz Team - The DJ Office
 youtube_id: uuXFWgbwoQE

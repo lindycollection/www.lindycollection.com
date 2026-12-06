@@ -2,7 +2,6 @@
 layout: post
 title: "The Global Trickeration Project"
 youtube_id: "obCMq4OuM-s"
-clip_id: 'global_trickeration_project'
 upload_date: "2020-01-06T12:30:12-08:00"
 redirect_from:
   - /clips/GlobalTrickerationProject/

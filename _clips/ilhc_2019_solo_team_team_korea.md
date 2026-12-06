@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_solo_team_team_korea
 layout: post
 title: 'ILHC 2019: Solo Team - Team Korea'
 youtube_id: goDRNDRoEG8

@@ -112,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
                 if args.dry_run:
                     print(f"[{idx}/{len(videos)}] [DRY RUN] _clips/{clip_id}.md\n{format_clip_markdown(clip_info)}")
                 else:
-                    write_clip_file(clip_info, root_dir=args.root_dir)
+                    write_clip_file(clip_info, root_dir=args.root_dir, clip_id=clip_id)
                     print(f"[{idx}/{len(videos)}] Created _clips/{clip_id}.md — {title}")
 
                 existing_ids.add(clip_id.lower())

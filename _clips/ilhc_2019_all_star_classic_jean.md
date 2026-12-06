@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_all_star_classic_jean
 layout: post
 title: 'ILHC 2019: All-Star Classic - Jean Philippe & Margaux'
 youtube_id: GESbmEYm_S8

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_viktor_lillard_all_star_solo_jazz_ilhc
 layout: post
 title: Viktor Lillard - All-Star Solo Jazz & Charleston Finals - ILHC 2021
 youtube_id: 9gomyWIncVY

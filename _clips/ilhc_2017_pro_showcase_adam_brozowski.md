@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_pro_showcase_adam_brozowski
 layout: post
 title: ILHC 2017 - Pro Showcase - Adam Brozowski & Hyunjung Choi
 youtube_id: GCcM6UXDbRM

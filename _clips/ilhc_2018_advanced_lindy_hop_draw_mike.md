@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_advanced_lindy_hop_draw_mike
 layout: post
 title: ILHC 2018 - Advanced Lindy Hop Draw Finals - Mike Grosser & Dee Locke
 youtube_id: zRl92Zqm6gs

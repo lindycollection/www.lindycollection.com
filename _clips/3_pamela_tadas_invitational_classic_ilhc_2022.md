@@ -1,5 +1,4 @@
 ---
-clip_id: 3_pamela_tadas_invitational_classic_ilhc_2022
 layout: post
 title: Pamela & Tadas - Invitational Classic - ILHC 2022
 youtube_id: ECGb3n3_rZw

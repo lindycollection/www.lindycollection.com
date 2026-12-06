@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_3rd_place_alice_bourgasser_all_star
 layout: post
 title: '3rd Place: Alice Bourgasser - All-Star Solo Jazz Finals - ILHC 2022'
 youtube_id: XBkn1mWQtiM

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_open_classic_finals_joshua
 layout: post
 title: ILHC 2017   Open Classic Finals   Joshua Welter & Hyunjung Choi
 youtube_id: Lkyr6XSF09Q

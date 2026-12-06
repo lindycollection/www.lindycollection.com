@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_1st_place_cy_yang_open_solo_jazz_ilhc
 layout: post
 title: '1st Place: Cy Yang - Open Solo Jazz Finals - ILHC 2022'
 youtube_id: 46b5kVKHnzY

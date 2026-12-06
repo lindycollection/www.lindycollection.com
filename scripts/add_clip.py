@@ -134,7 +134,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         return 0
 
-    clip_file = write_clip_file(clip_info, root_dir=args.root_dir)
+    clip_file = write_clip_file(clip_info, root_dir=args.root_dir, clip_id=clip_id)
     print(f"Created file: {clip_file} (reference with '{clip_id}')")
     if args.create_people and people_list:
         for pid in people_list:

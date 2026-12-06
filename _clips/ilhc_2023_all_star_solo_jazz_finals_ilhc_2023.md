@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2023_all_star_solo_jazz_finals_ilhc_2023
 layout: post
 title: All-Star Solo Jazz Finals - ILHC 2023
 youtube_id: fzJxFzqEx9k

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_suyeon_oh_donghyun_yoo_all_star_lindy
 layout: post
 title: Suyeon Oh & Donghyun Yoo - All-Star Classic Lindy Hop
 youtube_id: aZmbUnQromg

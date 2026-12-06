@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_flavia_ciaranfi_open_solo_jazz_finals
 layout: post
 title: Flavia Ciaranfi - Open Solo Jazz Finals - ILHC 2022
 youtube_id: u_HINVHw0Vo

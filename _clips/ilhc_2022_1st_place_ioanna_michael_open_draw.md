@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_1st_place_ioanna_michael_open_draw
 layout: post
 title: '1st Place: Ioanna & Michael - Open Draw Finals - ILHC 2022'
 youtube_id: 7nHfvJVVHaI

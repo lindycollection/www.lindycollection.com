@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_the_charming_fleas_solo_jazz_team_ilhc
 layout: post
 title: The Charming Fleas - Solo Jazz & Charleston Team Finals - ILHC 2021
 youtube_id: 7j8YWxr-bts

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_open_classic_finals_rico_lim
 layout: post
 title: ILHC 2018 - Open Classic Finals - Rico Lim & Chloe Hong (South Korea)
 youtube_id: msII2_nWCu0

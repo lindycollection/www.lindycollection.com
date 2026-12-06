@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_pro_am_leads_lalaina_jaime
 layout: post
 title: ILHC 2018 - Pro Am Leads - Lalaina Rakotomalala & Jaime Shannon
 youtube_id: whSMsoGrCJQ

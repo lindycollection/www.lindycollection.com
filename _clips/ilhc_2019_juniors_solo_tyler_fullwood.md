@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_juniors_solo_tyler_fullwood
 layout: post
 title: 'ILHC 2019: Juniors Solo - Tyler Fullwood'
 youtube_id: 4Qqsa3ycC5Q

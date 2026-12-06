@@ -1,5 +1,4 @@
 ---
-clip_id: 3_3rd_place_marie_felix_invitational_classic
 layout: post
 title: '3rd Place: Marie & Felix - Invitational Classic - ILHC 2022'
 youtube_id: mbMIFA3o2m0

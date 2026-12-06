@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2020_advanced_classic_lindy_hop_5
 layout: post
 title: ILHC 2020 - Advanced Classic Lindy Hop - Egle Stasiulyte & Arnas Jasiunas (Lithuania)
 youtube_id: 2XTLaMuXOBU

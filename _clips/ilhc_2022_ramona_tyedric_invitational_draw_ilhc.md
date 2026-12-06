@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_ramona_tyedric_invitational_draw_ilhc
 layout: post
 title: Ramona & Tyedric - Invitational Draw - ILHC 2022
 youtube_id: MSg0tqizAR0

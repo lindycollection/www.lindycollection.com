@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_juniors_classic_ryan_sukanya
 layout: post
 title: 'ILHC 2019: Juniors Classic - Ryan & Sukanya'
 youtube_id: YHBmCOu7idM

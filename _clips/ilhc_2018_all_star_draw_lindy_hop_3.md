@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_all_star_draw_lindy_hop_3
 layout: post
 title: ILHC 2018 - All Star Draw Lindy Hop Finals - Peter Kertz & Maria Ferrer
 youtube_id: oRJrWeXCsS0

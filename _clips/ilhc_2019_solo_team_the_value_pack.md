@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_solo_team_the_value_pack
 layout: post
 title: 'ILHC 2019: Solo Team - The Value Pack'
 youtube_id: TSk71ce7m6s

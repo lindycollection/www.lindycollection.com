@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_all_star_classic_jaewon_yuyu
 layout: post
 title: 'ILHC 2019: All-Star Classic - Jaewon & Yuyu'
 youtube_id: GocIjv0zWio

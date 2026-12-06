@@ -2,7 +2,6 @@
 layout: "post"
 title: "1955 Harvest Moon Ball Jitterbug Champion, Ruth Sugar Sulivan & George Sullivan"
 youtube_id: "NNrreFVLMg8"
-clip_id: '1955_harvest_moon_ball_jitterbug_champions'
 clip_type: 'performance'
 ---
 

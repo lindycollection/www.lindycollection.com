@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_b_swing_lindy_lindy_hop_team_ilhc_2022
 layout: post
 title: B Swing Lindy - Lindy Hop Team - ILHC 2022
 youtube_id: MpDrtG2UIEM

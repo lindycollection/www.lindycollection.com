@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_solo_jazz_team_bostic_ladies
 layout: post
 title: ILHC 2017   Solo Jazz Team   Bostic Ladies
 youtube_id: Mi2SSdGO9sY

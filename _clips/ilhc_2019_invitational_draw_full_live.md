@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_invitational_draw_full_live
 layout: post
 title: ILHC 2019 - Invitational Draw FULL CONTEST (LIVE STREAM)
 youtube_id: tnPfJFFYAcw

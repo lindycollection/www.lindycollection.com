@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_1st_place_brandon_barker_advanced_solo
 layout: post
 title: '1st Place: Brandon Barker - Advanced Solo Jazz Finals - ILHC 2022'
 youtube_id: WA_LZDCqRTo

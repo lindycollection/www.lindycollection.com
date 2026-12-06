@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_team_special_delivery_stomp
 layout: post
 title: ILHC 2017   Team   Special Delivery Stomp
 youtube_id: LwTr7VgFk40

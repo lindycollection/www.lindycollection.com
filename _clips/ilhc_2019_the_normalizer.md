@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_the_normalizer
 layout: post
 title: 'ILHC 2019: The NORMAlizer'
 youtube_id: fRpBHcrtuwI

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_open_draw_lindy_finals_all
 layout: post
 title: 'ILHC 2019: Open Draw Lindy Finals - All Skate'
 youtube_id: MaMWEX8ajTg

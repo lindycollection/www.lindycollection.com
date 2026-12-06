@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_team_swingin_on_the_45
 layout: post
 title: ILHC 2017   Team   Swingin' on the 45
 youtube_id: b6IjX6MVdtY

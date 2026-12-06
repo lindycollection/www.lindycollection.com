@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_open_draw_lindy_finals
 layout: post
 title: 'ILHC 2019: Open Draw Lindy Finals - Farooq & Hyeonju'
 youtube_id: njW1G2EOU2w

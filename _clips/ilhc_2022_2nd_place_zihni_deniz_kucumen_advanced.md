@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_2nd_place_zihni_deniz_kucumen_advanced
 layout: post
 title: '2nd Place: Zihni Deniz Küçümen - Advanced Solo Jazz Finals - ILHC 2022'
 youtube_id: RTvOXEzJUnU

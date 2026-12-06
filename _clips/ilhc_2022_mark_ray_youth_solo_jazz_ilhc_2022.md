@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_mark_ray_youth_solo_jazz_ilhc_2022
 layout: post
 title: Mark Ray - Youth Solo Jazz - ILHC 2022
 youtube_id: Y5as3tsFN2I

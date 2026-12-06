@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_mary_matthew_open_draw_finals_ilhc
 layout: post
 title: Mary & Matthew - Open Draw Finals - ILHC 2022
 youtube_id: anDr2oHPr5Q

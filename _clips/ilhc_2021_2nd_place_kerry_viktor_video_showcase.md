@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_2nd_place_kerry_viktor_video_showcase
 layout: post
 title: '2nd Place: Kerry & Viktor - Video Showcase - ILHC 2021'
 youtube_id: ivsIb2iCgVw

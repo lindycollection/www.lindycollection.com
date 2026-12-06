@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_solo_jazz_team_the
 layout: post
 title: ILHC 2017   Solo Jazz Team   The Juxtaposers
 youtube_id: QOu749BRMpU

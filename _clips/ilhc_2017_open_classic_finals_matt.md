@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_open_classic_finals_matt
 layout: post
 title: ILHC 2017   Open Classic Finals   Matt Richey & Natalia Eristavi
 youtube_id: pygDwBwl5WI

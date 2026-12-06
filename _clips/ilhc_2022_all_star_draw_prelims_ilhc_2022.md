@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_all_star_draw_prelims_ilhc_2022
 layout: post
 title: All-Star Draw Prelims - ILHC 2022
 youtube_id: 1fXWeEG5koY

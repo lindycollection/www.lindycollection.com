@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2023_3rd_place_marie_nils_invitational_draw
 layout: post
 title: '3rd Place: Marie & Nils - Invitational Draw - ILHC 2023'
 youtube_id: qADgSl21QkE

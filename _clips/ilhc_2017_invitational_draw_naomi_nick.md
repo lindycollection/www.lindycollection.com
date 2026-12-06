@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_invitational_draw_naomi_nick
 layout: post
 title: ILHC 2017 - Invitational Draw - Naomi Uyama & Nick Williams
 youtube_id: sbG3QZD4fyY

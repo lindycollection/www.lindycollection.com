@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_pro_am_follows_emily_brooks
 layout: post
 title: 'ILHC 2019: Pro-Am Follows - Emily & Brooks'
 youtube_id: 88wGkyiNu28

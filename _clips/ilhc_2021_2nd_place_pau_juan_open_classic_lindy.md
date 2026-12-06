@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_2nd_place_pau_juan_open_classic_lindy
 layout: post
 title: '2nd Place: Pau & Juan - Open Classic Lindy Hop Finals - ILHC 2021'
 youtube_id: Uzqy7k36PFc

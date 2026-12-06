@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_advanced_draw_lindy_finals_2
 layout: post
 title: 'ILHC 2019: Advanced Draw Lindy Finals - Benoît & Coralie'
 youtube_id: nQDY6R6_sdE

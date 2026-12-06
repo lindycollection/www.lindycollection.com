@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_solo_jazz_charleston_finals
 layout: post
 title: 'ILHC 2019: Solo Jazz & Charleston Finals'
 youtube_id: hQedZ6_WuAI

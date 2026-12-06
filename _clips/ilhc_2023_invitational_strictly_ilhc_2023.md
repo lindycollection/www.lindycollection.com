@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2023_invitational_strictly_ilhc_2023
 layout: post
 title: Invitational Strictly - ILHC 2023
 youtube_id: qJZ6Si7fMCk

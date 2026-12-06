@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_2nd_place_sofia_contreras_advanced
 layout: post
 title: '2nd Place: Sofia Contreras - Advanced Solo Jazz & Charleston Finals - ILHC
   2021'

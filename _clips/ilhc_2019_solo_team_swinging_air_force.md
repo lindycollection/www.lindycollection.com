@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_solo_team_swinging_air_force
 layout: post
 title: 'ILHC 2019: Solo Team - Swinging Air Force V.I.A.'
 youtube_id: BcQm0DqZ_qM

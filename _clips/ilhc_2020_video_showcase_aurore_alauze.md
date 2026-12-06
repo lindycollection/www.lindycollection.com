@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2020_video_showcase_aurore_alauze
 layout: post
 title: ILHC 2020 - Video Showcase - Aurore Alauze & Thomas Latter (Hong Kong)
 youtube_id: 2qFxM6JiNoI

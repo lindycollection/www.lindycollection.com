@@ -1,5 +1,4 @@
 ---
-clip_id: frankie_judy_1992
 clip_type: social
 layout: post
 title: "Frankie Manning dancing with Judy Pritchett 1992"

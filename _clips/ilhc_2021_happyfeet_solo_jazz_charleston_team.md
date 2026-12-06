@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_happyfeet_solo_jazz_charleston_team
 layout: post
 title: Happyfeet - Solo Jazz & Charleston Team Finals - ILHC 2021
 youtube_id: BleYlDDb4ZE

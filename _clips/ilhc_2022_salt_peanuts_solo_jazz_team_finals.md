@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_salt_peanuts_solo_jazz_team_finals
 layout: post
 title: Salt Peanuts - Solo Jazz Team Finals - ILHC 2022
 youtube_id: 6qcv2a7OO4A

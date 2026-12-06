@@ -1,5 +1,4 @@
 ---
-clip_id: footwork_friday_2
 clip_type: tutorial
 layout: post
 title: "#FootworkFriday - Ep 2"

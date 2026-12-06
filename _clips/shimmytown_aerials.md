@@ -1,5 +1,4 @@
 ---
-clip_id: shimmytown_aerials
 layout: post
 title: "Big Air at Shimmytown (Scarf, Trip Flip, Yank Flip, Sugarhill, Blue Outlaw, Combo)"
 youtube_id: hdmhrgyu6aw

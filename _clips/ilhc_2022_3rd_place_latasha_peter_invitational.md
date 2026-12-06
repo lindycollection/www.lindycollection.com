@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_3rd_place_latasha_peter_invitational
 layout: post
 title: '3rd Place: LaTasha & Peter - Invitational Draw - ILHC 2022'
 youtube_id: WuEy2YMx66c

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_pro_am_follows_olga_parshina
 layout: post
 title: ILHC 2018 - Pro-Am Follows - Olga Parshina & Rafal Pustelny (USA)
 youtube_id: 86GuwbWZqok

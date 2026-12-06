@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_sofya_stanislav_video_showcase_ilhc
 layout: post
 title: Sofya & Stanislav - Video Showcase - ILHC 2022
 youtube_id: bcDU_geBGWg

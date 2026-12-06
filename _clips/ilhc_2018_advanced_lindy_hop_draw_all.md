@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_advanced_lindy_hop_draw_all
 layout: post
 title: ILHC 2018 - Advanced Lindy Hop Draw Finals - All Skate
 youtube_id: Yl7LgVcn_dw

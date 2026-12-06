@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_pro_am_leads_jonathan_jo
 layout: post
 title: ILHC 2018 - Pro Am Leads - Jonathan Gillett & Jo Hoffberg
 youtube_id: 8tYOesXheKU

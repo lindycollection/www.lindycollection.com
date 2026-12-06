@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2023_3rd_place_anna_andrew_all_star_draw
 layout: post
 title: '3rd Place: Anna & Andrew - All-Star Draw - ILHC 2023'
 youtube_id: 41pKUJvQf98

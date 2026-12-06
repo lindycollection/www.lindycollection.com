@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_open_balboa_draw_finals_all
 layout: post
 title: ILHC 2018 - Open Balboa Draw Finals - Final All Skate
 youtube_id: ffmjhs_4WZs

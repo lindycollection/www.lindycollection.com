@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_juniors_jermaine_trevon
 layout: post
 title: ILHC 2018 - Juniors - Jermaine Trevon Donald & Aniya Correa
 youtube_id: rojEWUKlTQs

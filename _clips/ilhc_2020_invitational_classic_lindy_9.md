@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2020_invitational_classic_lindy_9
 layout: post
 title: ILHC 2020 - Invitational Classic Lindy Hop - Caleb Teicher & Nathan Bugh (United
   States)

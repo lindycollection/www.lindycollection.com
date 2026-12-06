@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_juniors_classic_tyler
 layout: post
 title: 'ILHC 2019: Juniors Classic - Tyler & Sharmaine'
 youtube_id: YPqF1bO7j9E

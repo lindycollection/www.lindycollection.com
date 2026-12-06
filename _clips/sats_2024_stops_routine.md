@@ -1,5 +1,4 @@
 ---
-clip_id: sats_2024_stops_routine
 layout: post
 title: 'SATS 2024 - Sunday Performance - Stops Routine'
 youtube_id: zIEn8Q85w3c

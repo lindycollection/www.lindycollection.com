@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_3rd_place_fabienne_luciano_open_lindy
 layout: post
 title: '3rd Place: Fabienne & Luciano - Open Classic Lindy Hop Finals - ILHC 2021'
 youtube_id: NDcYI42W9JU

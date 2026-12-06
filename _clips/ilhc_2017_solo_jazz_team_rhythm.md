@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_solo_jazz_team_rhythm
 layout: post
 title: ILHC 2017   Solo Jazz Team   Rhythm Section
 youtube_id: LaRGxtDO9DA

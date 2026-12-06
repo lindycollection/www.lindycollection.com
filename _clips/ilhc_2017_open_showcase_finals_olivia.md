@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_open_showcase_finals_olivia
 layout: post
 title: ILHC 2017   Open Showcase Finals   Olivia Taylor & PJ Ryan
 youtube_id: p847Dd4KR9I

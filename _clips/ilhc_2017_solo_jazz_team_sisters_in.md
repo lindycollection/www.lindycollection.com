@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_solo_jazz_team_sisters_in
 layout: post
 title: ILHC 2017   Solo Jazz Team   Sisters in Rhythm
 youtube_id: nVEJkI4kPow

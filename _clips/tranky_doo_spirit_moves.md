@@ -1,5 +1,4 @@
 ---
-clip_id: tranky_doo_spirit_moves
 layout: post
 title: Tranky Doo
 youtube_id: kAKfCqWZN68

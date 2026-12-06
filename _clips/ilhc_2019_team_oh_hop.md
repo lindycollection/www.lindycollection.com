@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_team_oh_hop
 layout: post
 title: 'ILHC 2019: Team - Oh Hop!'
 youtube_id: uF7UNlZoNek

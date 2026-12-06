@@ -1,5 +1,4 @@
 ---
-clip_id: jazz_abc3
 layout: post
 title: "Alphabetical Jazz Steps 3 (Chester Whitmore)"
 youtube_id: jAIwJd2tQo0

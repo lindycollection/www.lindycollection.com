@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_pro_am_leads_viktor_lillard
 layout: post
 title: ILHC 2018 - Pro Am Leads - Viktor Lillard & Evita Arce
 youtube_id: AhdAjeHLuaE

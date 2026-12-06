@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_advanced_draw_lindy_finals_7
 layout: post
 title: 'ILHC 2019: Advanced Draw Lindy Finals - Andy & Idalia'
 youtube_id: M4-MlHobvAY

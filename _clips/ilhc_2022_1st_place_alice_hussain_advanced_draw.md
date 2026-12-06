@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_1st_place_alice_hussain_advanced_draw
 layout: post
 title: '1st Place: Alice & Hussain - Advanced Draw Finals - ILHC 2022'
 youtube_id: S-KYExhBRz4

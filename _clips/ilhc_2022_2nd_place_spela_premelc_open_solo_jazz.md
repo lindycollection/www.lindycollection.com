@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_2nd_place_spela_premelc_open_solo_jazz
 layout: post
 title: '2nd Place: Spela Premelc - Open Solo Jazz Finals - ILHC 2022'
 youtube_id: -ULNMnlzg2c

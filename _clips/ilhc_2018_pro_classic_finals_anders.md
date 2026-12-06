@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_pro_classic_finals_anders
 layout: post
 title: ILHC 2018 - Pro Classic Finals - Anders Sihlberg & Marie Ndiaye (Sweden & France)
 youtube_id: MWOcn2Wgo4U

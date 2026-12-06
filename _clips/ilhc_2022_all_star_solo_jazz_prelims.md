@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_all_star_solo_jazz_prelims
 layout: post
 title: ILHC 2022 - All-Star Solo Jazz Prelims
 youtube_id: NvCHkO2zieU

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_invitational_classic_andrew
 layout: post
 title: 'ILHC 2019: Invitational Classic - Andrew & Marie'
 youtube_id: T6_1eNM6OLo

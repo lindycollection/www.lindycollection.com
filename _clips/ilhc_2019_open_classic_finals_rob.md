@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_open_classic_finals_rob
 layout: post
 title: 'ILHC 2019: Open Classic Finals - Rob & Kelsey'
 youtube_id: P7qQVH71fGQ

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_pro_am_follows_stephanie
 layout: post
 title: 'ILHC 2019: Pro-Am Follows - Stephanie & Felipe'
 youtube_id: cqhDA0FCDrs

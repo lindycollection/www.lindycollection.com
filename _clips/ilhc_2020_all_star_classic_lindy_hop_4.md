@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2020_all_star_classic_lindy_hop_4
 layout: post
 title: ILHC 2020 - All-Star Classic Lindy Hop - Ariadna Beltran & Simon Bressanelli
   (Catalonia-UK)

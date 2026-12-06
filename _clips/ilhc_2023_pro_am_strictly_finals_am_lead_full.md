@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2023_pro_am_strictly_finals_am_lead_full
 layout: post
 title: Pro-Am Strictly Finals (Am Lead) FULL CONTEST - ILHC 2023
 youtube_id: iDyHdwrMheU

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2023_3rd_place_sara_claudia_open_lindy_hop
 layout: post
 title: '3rd Place: Sara &  Claudia - Open Lindy Hop Draw Finals - ILHC 2023'
 youtube_id: bXFuNW3CWJA

@@ -1,5 +1,4 @@
 ---
-clip_id: black_vaudville
 clip_type: interview
 layout: post
 title: Black Vaudeville

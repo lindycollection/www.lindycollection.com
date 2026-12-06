@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_2nd_place_eloisa_aaron_open_draw_ilhc
 layout: post
 title: '2nd Place: Eloisa & Aaron - Open Draw Finals - ILHC 2022'
 youtube_id: W_SG6pd3124

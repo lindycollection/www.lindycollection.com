@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2020_juniors_team_showcase_golden
 layout: post
 title: ILHC 2020 - Juniors Team Showcase - Golden Chestnuts (Montenegro, Russia &
   Ukraine)

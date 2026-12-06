@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_alexis_aleksandr_open_draw_finals_ilhc
 layout: post
 title: Alexis & Aleksandr   Open Draw Finals   ILHC 2022
 youtube_id: flY-uZVjpPY

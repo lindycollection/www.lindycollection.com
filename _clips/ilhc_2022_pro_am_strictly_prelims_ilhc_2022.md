@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_pro_am_strictly_prelims_ilhc_2022
 layout: post
 title: Pro-Am Strictly Prelims - ILHC 2022
 youtube_id: QmnIHhRQjRs

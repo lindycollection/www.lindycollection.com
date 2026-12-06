@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_advanced_draw_lindy_finals_11
 layout: post
 title: 'ILHC 2019: Advanced Draw Lindy Finals - Final All Skate'
 youtube_id: Tgl36EebYOI

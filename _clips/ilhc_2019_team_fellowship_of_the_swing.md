@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_team_fellowship_of_the_swing
 layout: post
 title: 'ILHC 2019: Team - Fellowship of the Swing'
 youtube_id: -YhVXHgVV40

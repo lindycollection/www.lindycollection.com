@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2020_normalizer_prelims
 layout: post
 title: ILHC 2020 - NORMAlizer Prelims
 youtube_id: WtYDgL0HLNs

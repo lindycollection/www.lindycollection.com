@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_3rd_place_margaux_jean_philippe_all
 layout: post
 title: '3rd Place: Margaux & Jean-Philippe - All-Star Classic Lindy Hop'
 youtube_id: LEr-P_Va1zM

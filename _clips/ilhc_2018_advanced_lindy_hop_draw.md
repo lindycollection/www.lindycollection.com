@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_advanced_lindy_hop_draw
 layout: post
 title: ILHC 2018 - Advanced Lindy Hop Draw Finals - Viktor Edlund & Claudia Fonte
 youtube_id: iwFPyqhLz8M

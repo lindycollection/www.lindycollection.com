@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_open_classic_finals_sean
 layout: post
 title: 'ILHC 2019: Open Classic Finals - Sean & Hannah'
 youtube_id: S7FJ5zqIOJ8

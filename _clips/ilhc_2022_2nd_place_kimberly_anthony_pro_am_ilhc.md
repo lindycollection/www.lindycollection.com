@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_2nd_place_kimberly_anthony_pro_am_ilhc
 layout: post
 title: '2nd Place: Kimberly & Anthony - Pro-Am Strictly Finals - ILHC 2022'
 youtube_id: oHVL16DM2IQ

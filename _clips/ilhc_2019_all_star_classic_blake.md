@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_all_star_classic_blake
 layout: post
 title: 'ILHC 2019: All-Star Classic - Blake & Samantha'
 youtube_id: eOs6XguCsTA

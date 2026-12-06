@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_pro_am_follows_ellie_jeremy
 layout: post
 title: 'ILHC 2019: Pro-Am Follows - Ellie & Jeremy'
 youtube_id: zSJQhAhbM_c

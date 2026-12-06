@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_all_star_classic_rasmus_mona
 layout: post
 title: 'ILHC 2019: All-Star Classic - Rasmus & Mona'
 youtube_id: -glRUE7OXFg

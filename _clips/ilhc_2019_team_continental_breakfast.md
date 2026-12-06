@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_team_continental_breakfast
 layout: post
 title: 'ILHC 2019: Team - Continental Breakfast Club'
 youtube_id: uzxdwZe95gY

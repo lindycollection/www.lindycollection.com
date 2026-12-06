@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_solo_jazz_team_messaround
 layout: post
 title: ILHC 2018 - Solo Jazz Team -  MessAround
 youtube_id: 2oV8BxVoHXE

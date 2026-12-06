@@ -2,7 +2,6 @@
 layout: post
 title: "Wynton at Harvard"
 youtube_playlist: "PLqhIRO8y9HlCY9BIO5KB1VPuaA8_7FdRE"
-clip_id: 'wynton_at_harvard'
 clip_type: tutorial
 ---
 

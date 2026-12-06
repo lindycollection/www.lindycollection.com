@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_open_showcase_finals_matt
 layout: post
 title: ILHC 2018 - Open Showcase Finals - Matt Richey & Natalia Eristavi (USA)
 youtube_id: EQNR-wEfJNc

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_advanced_lindy_hop_draw_2
 layout: post
 title: ILHC 2018 - Advanced Lindy Hop Draw Finals - Harald Carlstrand & Chiara Coombs
 youtube_id: NYoCpZ7IBSY

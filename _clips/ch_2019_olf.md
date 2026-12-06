@@ -1,5 +1,4 @@
 ---
-clip_id: ch_2019_olf
 layout: post
 title: "Camp Hollywood 2019: Open Lindy Final"
 youtube_id: HPVLZcOGt_M

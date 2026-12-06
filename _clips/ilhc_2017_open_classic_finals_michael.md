@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_open_classic_finals_michael
 layout: post
 title: ILHC 2017   Open Classic Finals   Michael Brafford & Dee Locke
 youtube_id: JGW68hhYskE

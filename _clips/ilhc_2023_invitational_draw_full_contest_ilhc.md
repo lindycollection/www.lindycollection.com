@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2023_invitational_draw_full_contest_ilhc
 layout: post
 title: Invitational Draw FULL CONTEST - ILHC 2023
 youtube_id: K_xlcFRuh-M

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_invitational_draw_alice_mei
 layout: post
 title: ILHC 2017 - Invitational Draw - Alice Mei & Kevin St Laurent
 youtube_id: u5azugC3VGk

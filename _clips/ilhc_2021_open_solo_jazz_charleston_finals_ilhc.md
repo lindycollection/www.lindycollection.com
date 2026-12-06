@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_open_solo_jazz_charleston_finals_ilhc
 layout: post
 title: Open Solo Jazz & Charleston Finals - ILHC 2021
 youtube_id: SiRMydlXA5E

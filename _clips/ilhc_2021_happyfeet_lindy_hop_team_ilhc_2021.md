@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_happyfeet_lindy_hop_team_ilhc_2021
 layout: post
 title: Happyfeet - Lindy Hop Team - ILHC 2021
 youtube_id: jvI5sSGWpgU

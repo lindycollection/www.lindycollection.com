@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_open_lindy_hop_draw_finals_6
 layout: post
 title: ILHC 2018 - Open Lindy Hop Draw Finals - Alexander Nguyen & Jing Yang
 youtube_id: hBL8oZ-8Jdc

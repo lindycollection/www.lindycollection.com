@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_pro_am_nicholas_tran_delilah
 layout: post
 title: ILHC 2017   Pro Am   Nicholas Tran & Delilah Williams
 youtube_id: nPy2raZOPVA

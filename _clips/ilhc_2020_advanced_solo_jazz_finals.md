@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2020_advanced_solo_jazz_finals
 layout: post
 title: ILHC 2020 - Advanced Solo Jazz & Charleston Finals
 youtube_id: rihdRX7cg2Y

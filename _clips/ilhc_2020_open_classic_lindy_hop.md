@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2020_open_classic_lindy_hop
 layout: post
 title: ILHC 2020 - Open Classic Lindy Hop Prelims
 youtube_id: h-BF98zcp4A

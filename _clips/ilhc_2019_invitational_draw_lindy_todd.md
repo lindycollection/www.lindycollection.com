@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_invitational_draw_lindy_todd
 layout: post
 title: 'ILHC 2019: Invitational Draw Lindy - Todd & Pamela'
 youtube_id: Uvvj2BC5kao

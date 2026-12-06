@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_pro_am_jennifer_lee_nick
 layout: post
 title: ILHC 2017   Pro Am   Jennifer Lee & Nick Williams
 youtube_id: _zmP3XV2xDU

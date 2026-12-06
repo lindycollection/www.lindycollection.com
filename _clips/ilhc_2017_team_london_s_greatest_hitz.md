@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_team_london_s_greatest_hitz
 layout: post
 title: ILHC 2017   Team   London's Greatest Hitz
 youtube_id: AEwunRs1oEA

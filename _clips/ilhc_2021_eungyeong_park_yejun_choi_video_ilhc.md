@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_eungyeong_park_yejun_choi_video_ilhc
 layout: post
 title: EunGyeong Park & Yejun Choi - Video Showcase - ILHC 2021
 youtube_id: M408Zq6d6o0

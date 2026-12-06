@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_all_star_classic_hugo
 layout: post
 title: 'ILHC 2019: All-Star Classic - Hugo & Melanie'
 youtube_id: 22heWXVDVbA

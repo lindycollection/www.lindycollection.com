@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_lindy_hop_lovers_lindy_hop_team_ilhc
 layout: post
 title: Lindy Hop Lovers - Lindy Hop Team - ILHC 2022
 youtube_id: d-XnyMvxzrg

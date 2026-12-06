@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_open_draw_prelims_ilhc_2022
 layout: post
 title: Open Draw Prelims - ILHC 2022
 youtube_id: hxRLJXU4eCA

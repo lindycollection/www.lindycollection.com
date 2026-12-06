@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_pro_am_joe_pace_jo_hoffberg
 layout: post
 title: ILHC 2017 - Pro-Am - Joe Pace & Jo Hoffberg
 youtube_id: ShURzWnkGlc

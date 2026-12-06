@@ -302,8 +302,6 @@ def load_existing_clips(root_dir: Path = REPO_ROOT) -> tuple[set[str], set[str]]
             meta = frontmatter.load(path).metadata
         except Exception:
             continue
-        if meta.get("clip_id"):
-            existing_ids.add(str(meta["clip_id"]).strip().lower())
         yt_id = str(meta.get("youtube_id") or "").strip()
         if yt_id and meta.get("start_time") is None and meta.get("end_time") is None:
             full_youtube_ids.add(yt_id)
@@ -330,9 +328,9 @@ def generate_unique_clip_id(
 
 
 def build_clip_frontmatter(
-    clip_id: str,
-    title: str,
-    media: dict[str, str],
+    clip_id: str | None = None,
+    title: str = "",
+    media: dict[str, str] | None = None,
     *,
     clip_type: str | None = None,
     event: str | None = None,
@@ -342,8 +340,10 @@ def build_clip_frontmatter(
     upload_date: str | None = None,
     extra_meta: dict[str, object] | None = None,
 ) -> dict[str, object]:
-    """Assemble ordered YAML frontmatter fields for a clip markdown file."""
-    info: dict[str, object] = {"clip_id": clip_id, "layout": "post", "title": title}
+    """Assemble ordered YAML frontmatter fields for a clip markdown file (ID is encoded in the filename)."""
+    del clip_id  # Clip ID is derived strictly from `_clips/<clip_id>.md` filename
+    media = media or {}
+    info: dict[str, object] = {"layout": "post", "title": title}
     if media.get("platform") == "instagram":
         info["instagram_id"] = media["instagram_id"]
         info["instagram_type"] = media["instagram_type"]
@@ -359,20 +359,29 @@ def build_clip_frontmatter(
         "upload_date": upload_date,
         **(extra_meta or {}),
     }
-    info.update({k: v for k, v in optional.items() if v is not None and v != ""})
+    info.update({k: v for k, v in optional.items() if v is not None and v != "" and k != "clip_id"})
     return info
 
 
 def format_clip_markdown(clip_info: dict[str, object], body: str = "") -> str:
     """Serialize clip metadata and optional body as Jekyll frontmatter markdown."""
-    return frontmatter.dumps(frontmatter.Post(body, **clip_info), sort_keys=False) + "\n"
+    clean_info = {k: v for k, v in clip_info.items() if k != "clip_id"}
+    return frontmatter.dumps(frontmatter.Post(body, **clean_info), sort_keys=False) + "\n"
 
 
-def write_clip_file(clip_info: dict[str, object], root_dir: Path = REPO_ROOT) -> Path:
+def write_clip_file(
+    clip_info: dict[str, object],
+    root_dir: Path = REPO_ROOT,
+    *,
+    clip_id: str | None = None,
+) -> Path:
     """Write _clips/<clip_id>.md and return its path."""
+    resolved_id = (clip_id or str(clip_info.get("clip_id") or "")).strip()
+    if not resolved_id or not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", resolved_id):
+        raise ValueError(f"Invalid clip filename identifier {resolved_id!r} (expected lowercase [a-z0-9_-]+).")
     clips_dir = root_dir / "_clips"
     clips_dir.mkdir(parents=True, exist_ok=True)
-    clip_path = (clips_dir / f"{clip_info['clip_id']}.md").resolve()
+    clip_path = (clips_dir / f"{resolved_id}.md").resolve()
     clip_path.write_text(format_clip_markdown(clip_info), encoding="utf-8")
     return clip_path
 

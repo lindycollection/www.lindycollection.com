@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_open_classic_finals_gustav
 layout: post
 title: ILHC 2017 - Open Classic Finals - Gustav Jakobsson & Laia Puig
 youtube_id: G12hx_7beC8

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2020_invitational_classic_lindy_11
 layout: post
 title: ILHC 2020 - Invitational Classic Lindy Hop - Irina Amzashvili & Anthony Chen
   (United States)

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_team_ho_ho_pause_ho_ho_ho
 layout: post
 title: 'ILHC 2019: Team - Ho Ho ... (pause) ... Ho Ho Ho'
 youtube_id: V8iIW2peaHg

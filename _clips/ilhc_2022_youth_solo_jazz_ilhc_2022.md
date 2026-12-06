@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_youth_solo_jazz_ilhc_2022
 layout: post
 title: Youth Solo Jazz - ILHC 2022
 youtube_id: 8rC1fPDP0D0

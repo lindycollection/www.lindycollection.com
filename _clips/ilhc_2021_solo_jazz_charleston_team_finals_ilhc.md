@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_solo_jazz_charleston_team_finals_ilhc
 layout: post
 title: Solo Jazz & Charleston Team Finals - ILHC 2021
 youtube_id: COEnCJE1jcc

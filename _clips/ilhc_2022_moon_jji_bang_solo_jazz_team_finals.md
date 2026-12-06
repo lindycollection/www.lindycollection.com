@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_moon_jji_bang_solo_jazz_team_finals
 layout: post
 title: Moon Jji Bang - Solo Jazz Team Finals - ILHC 2022
 youtube_id: sWKG0vtXiyY

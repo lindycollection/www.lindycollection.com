@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_all_star_solo_jazz_charleston_finals
 layout: post
 title: All-Star Solo Jazz & Charleston Finals - ILHC 2021
 youtube_id: 2pHGSo2aJl4

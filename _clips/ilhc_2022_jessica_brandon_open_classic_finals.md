@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_jessica_brandon_open_classic_finals
 layout: post
 title: Jessica & Brandon - Open Classic Finals - ILHC 2022
 youtube_id: lrRqoY0dniY

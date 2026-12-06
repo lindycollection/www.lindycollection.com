@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_team_swingin_air_force_squad
 layout: post
 title: ILHC 2017   Team   Swingin' Air Force Squad
 youtube_id: tI2J1025M9E

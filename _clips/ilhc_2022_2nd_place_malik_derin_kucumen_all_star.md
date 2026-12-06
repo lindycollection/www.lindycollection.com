@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_2nd_place_malik_derin_kucumen_all_star
 layout: post
 title: '2nd Place: Malik Derin Kucumen - All-Star Solo Jazz Finals - ILHC 2022'
 youtube_id: dcppAA9mCLE

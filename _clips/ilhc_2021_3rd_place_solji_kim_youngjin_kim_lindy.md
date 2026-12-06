@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_3rd_place_solji_kim_youngjin_kim_lindy
 layout: post
 title: '3rd Place: Solji Kim & Youngjin Kim - Advanced Classic Lindy Hop - ILHC 2021'
 youtube_id: w_Bqm0J9Syo

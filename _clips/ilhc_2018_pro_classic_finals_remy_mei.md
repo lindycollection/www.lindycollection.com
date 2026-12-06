@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_pro_classic_finals_remy_mei
 layout: post
 title: ILHC 2018 - Pro Classic Finals - Remy Kouakou Kouame & Alice Mei (France)
 youtube_id: Rrm22RHRD6I

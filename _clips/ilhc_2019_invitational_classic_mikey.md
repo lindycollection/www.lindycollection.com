@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_invitational_classic_mikey
 layout: post
 title: 'ILHC 2019: Invitational Classic - Mikey & Nikki'
 youtube_id: 9Cy1zNotq6w

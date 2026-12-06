@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2023_1st_place_lauren_farooq_advanced_draw
 layout: post
 title: '1st Place: Lauren & Farooq - Advanced Draw Finals - ILHC 2023'
 youtube_id: mT4xQ_i02Xo

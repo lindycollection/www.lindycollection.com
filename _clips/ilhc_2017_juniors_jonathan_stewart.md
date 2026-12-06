@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_juniors_jonathan_stewart
 layout: post
 title: ILHC 2017   Juniors   Jonathan Stewart & Aniyah Correa
 youtube_id: jTQrk8X2Uoo

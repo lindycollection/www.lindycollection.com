@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_pro_showcase_fabien_vrillon
 layout: post
 title: ILHC 2017 - Pro Showcase - Fabien Vrillon & Lisa Clarke
 youtube_id: l4X7ANug8fE

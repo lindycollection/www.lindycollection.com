@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2020_solo_jazz_charleston_team_b
 layout: post
 title: ILHC 2020 - Solo Jazz & Charleston Team Finals - B Swing Lindy (Singapore)
 youtube_id: hxRbJS-USfA

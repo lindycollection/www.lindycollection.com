@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_paula_lopez_advanced_solo_jazz_finals
 layout: post
 title: Paula Lopez - Advanced Solo Jazz & Charleston Finals - ILHC 2021
 youtube_id: E1TwY5FfdsQ

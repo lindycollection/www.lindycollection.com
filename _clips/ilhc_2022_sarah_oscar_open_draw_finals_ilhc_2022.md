@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_sarah_oscar_open_draw_finals_ilhc_2022
 layout: post
 title: Sarah & Oscar - Open Draw Finals - ILHC 2022
 youtube_id: kjeFp8ib1d8

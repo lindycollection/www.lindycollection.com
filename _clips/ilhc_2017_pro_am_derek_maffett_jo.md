@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_pro_am_derek_maffett_jo
 layout: post
 title: ILHC 2017   Pro Am   Derek Maffett & Jo Hoffberg
 youtube_id: pn4-GqLlZP8

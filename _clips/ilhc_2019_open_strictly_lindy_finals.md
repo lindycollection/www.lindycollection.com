@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_open_strictly_lindy_finals
 layout: post
 title: 'ILHC 2019: Open Strictly Lindy Finals'
 youtube_id: 7aRoKbG7crc

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_2nd_place_hammer_lu_open_solo_jazz
 layout: post
 title: '2nd Place: Hammer Lu - Open Solo Jazz & Charleston Finals - ILHC 2021'
 youtube_id: tAbHZz0M7Ao

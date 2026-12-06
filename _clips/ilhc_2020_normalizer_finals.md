@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2020_normalizer_finals
 layout: post
 title: ILHC 2020 - NORMAlizer Finals
 youtube_id: 2-PKhXYSvJI

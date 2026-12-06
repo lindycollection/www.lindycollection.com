@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_invitational_classic_rikard
 layout: post
 title: 'ILHC 2019: Invitational Classic - Rikard & Pamela'
 youtube_id: CNcLtwxy7gw

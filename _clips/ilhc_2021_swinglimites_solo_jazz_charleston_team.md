@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_swinglimites_solo_jazz_charleston_team
 layout: post
 title: Swinglímites - Solo Jazz & Charleston Team Finals - ILHC 2021
 youtube_id: 4mEaZjmgosE

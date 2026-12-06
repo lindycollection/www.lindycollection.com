@@ -1,5 +1,4 @@
 ---
-clip_id: hat_trick_shim_sham_8
 layout: post
 title: Hat Trick Shim Sham 8 man
 youtube_id: W-ArJ27rP98

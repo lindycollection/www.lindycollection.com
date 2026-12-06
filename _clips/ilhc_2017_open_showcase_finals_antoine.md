@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_open_showcase_finals_antoine
 layout: post
 title: ILHC 2017   Open Showcase Finals   Antoine Simard & Coralie Bazinet
 youtube_id: mJdD8PzoEAU

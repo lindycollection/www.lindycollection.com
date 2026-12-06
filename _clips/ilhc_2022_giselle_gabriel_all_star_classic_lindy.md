@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_giselle_gabriel_all_star_classic_lindy
 layout: post
 title: Giselle & Gabriel - All-Star Classic Lindy Hop
 youtube_id: atkMdMEYGQo

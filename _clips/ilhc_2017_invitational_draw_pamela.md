@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_invitational_draw_pamela
 layout: post
 title: ILHC 2017 - Invitational Draw - Pamela Gaizutyte & Skye Humphries
 youtube_id: M2sNhdwBIzA

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_juniors_jermaine_donald
 layout: post
 title: ILHC 2017   Juniors   Jermaine Donald & Mariana Mitchell
 youtube_id: G0OTHcoi2Ug

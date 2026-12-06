@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_invitational_draw_lindy_nick
 layout: post
 title: 'ILHC 2019: Invitational Draw Lindy - Nick & LaTasha'
 youtube_id: j43ga5f4lfs

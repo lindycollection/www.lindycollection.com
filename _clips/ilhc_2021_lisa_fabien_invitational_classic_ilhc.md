@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_lisa_fabien_invitational_classic_ilhc
 layout: post
 title: Lisa & Fabien - Invitational Classic - ILHC 2021
 youtube_id: nNmYbss8FlY

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_team_tic_tac_swing
 layout: post
 title: ILHC 2017   Team   Tic Tac Swing
 youtube_id: 0evq4MEHTqc

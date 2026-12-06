@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_solo_jazz_team_prelims_ilhc_2022
 layout: post
 title: Solo Jazz Team Prelims - ILHC 2022
 youtube_id: 1DErN_oDMn8

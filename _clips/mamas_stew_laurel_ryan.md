@@ -1,5 +1,4 @@
 ---
-clip_id: mamas_stew_laurel_ryan
 layout: post
 title: Mama Stew with WTF (Where They From)
 youtube_id: 2tBuoA8j_g4

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_3rd_place_kimberly_andy_advanced_draw
 layout: post
 title: '3rd Place: Kimberly & Andy - Advanced Draw Finals - ILHC 2022'
 youtube_id: tY9cIRJuTqo

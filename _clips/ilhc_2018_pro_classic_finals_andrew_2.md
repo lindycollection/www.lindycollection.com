@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_pro_classic_finals_andrew_2
 layout: post
 title: ILHC 2018 - Pro Classic Finals - Andrew Hsi & Pamela Gaizutyte (Australia &
   Lithuania)

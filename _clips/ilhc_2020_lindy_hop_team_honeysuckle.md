@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2020_lindy_hop_team_honeysuckle
 layout: post
 title: ILHC 2020 - Lindy Hop Team - Honeysuckle Toes (United States)
 youtube_id: BjSa9g1rD0I

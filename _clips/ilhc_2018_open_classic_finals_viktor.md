@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_open_classic_finals_viktor
 layout: post
 title: ILHC 2018 - Open Classic Finals - Viktor Edlund & Wilma Edlund (Sweden)
 youtube_id: RZWi_64rDxo

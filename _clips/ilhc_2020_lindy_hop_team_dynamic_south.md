@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2020_lindy_hop_team_dynamic_south
 layout: post
 title: ILHC 2020 - Lindy Hop Team - Dynamic Hoppers (South Korea)
 youtube_id: 6I-ZBwfXizY

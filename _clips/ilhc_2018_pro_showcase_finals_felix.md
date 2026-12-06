@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_pro_showcase_finals_felix
 layout: post
 title: ILHC 2018 - Pro Showcase Finals - Felix Berghäll & Pamela Gaizutyte (Sweden
   & Lithuania)

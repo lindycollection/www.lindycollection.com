@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_open_balboa_draw_finals_anne
 layout: post
 title: ILHC 2018 - Open Balboa Draw Finals - Blake Thiessen & Anne Helene Cavasa
 youtube_id: S6oSzdbeTW0

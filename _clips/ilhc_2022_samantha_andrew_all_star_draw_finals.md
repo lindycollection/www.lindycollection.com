@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_samantha_andrew_all_star_draw_finals
 layout: post
 title: Samantha & Andrew - All-Star Draw Finals - ILHC 2022
 youtube_id: HiEyjhWPoTc

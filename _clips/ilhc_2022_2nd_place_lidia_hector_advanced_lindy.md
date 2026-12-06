@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_2nd_place_lidia_hector_advanced_lindy
 layout: post
 title: '2nd Place: Lidia & Héctor - Advanced Classic Lindy Hop - ILHC 2022'
 youtube_id: hs-5A-YS5CY

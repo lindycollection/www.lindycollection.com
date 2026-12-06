@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_open_classic_lindy_hop_prelims_ilhc
 layout: post
 title: Open Classic Lindy Hop Prelims - ILHC 2021
 youtube_id: laLyyC_RXa4

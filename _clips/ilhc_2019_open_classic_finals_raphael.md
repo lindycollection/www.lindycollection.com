@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_open_classic_finals_raphael
 layout: post
 title: 'ILHC 2019: Open Classic Finals - Raphael & Amelie'
 youtube_id: _13iG-MvGtg

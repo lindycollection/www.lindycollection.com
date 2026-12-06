@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2023_1st_place_bianca_nils_invitational
 layout: post
 title: '1st Place: Bianca & Nils - Invitational Classic - ILHC 2023'
 youtube_id: Q-DTKSfLZBk

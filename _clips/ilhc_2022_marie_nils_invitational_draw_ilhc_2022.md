@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_marie_nils_invitational_draw_ilhc_2022
 layout: post
 title: Marie & Nils - Invitational Draw - ILHC 2022
 youtube_id: OJuCCfRi0Ns

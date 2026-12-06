@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_juniors_classic_jonathan
 layout: post
 title: 'ILHC 2019: Juniors Classic - Jonathan & Mariana'
 youtube_id: uzqWBQ5sWn4

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_irina_joshua_invitational_draw_ilhc
 layout: post
 title: Irina & Joshua - Invitational Draw - ILHC 2022
 youtube_id: 5jemX7yJDOg

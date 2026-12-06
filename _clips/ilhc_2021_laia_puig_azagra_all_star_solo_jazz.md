@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_laia_puig_azagra_all_star_solo_jazz
 layout: post
 title: Laia Puig Azagra - All-Star Solo Jazz & Charleston Finals - ILHC 2021
 youtube_id: foZHGkmz8Es

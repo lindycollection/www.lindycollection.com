@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_team_shimmytown_shakers
 layout: post
 title: ILHC 2017   Team   Shimmytown Shakers
 youtube_id: tRbHmaS69Sc

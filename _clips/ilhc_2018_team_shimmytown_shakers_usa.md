@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_team_shimmytown_shakers_usa
 layout: post
 title: ILHC 2018 - Team - Shimmytown Shakers (USA)
 youtube_id: TGnUQxnqpwU

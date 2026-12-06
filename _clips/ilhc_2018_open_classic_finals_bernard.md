@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_open_classic_finals_bernard
 layout: post
 title: ILHC 2018 - Open Classic Finals - Bernard Cavasa & Lisa Clarke (France)
 youtube_id: jDTrL3YYW3s

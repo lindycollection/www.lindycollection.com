@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_solo_jazz_team_black_brown
 layout: post
 title: ILHC 2017   Solo Jazz Team   Black, Brown & Beige
 youtube_id: -1L4NXWZ1Qs

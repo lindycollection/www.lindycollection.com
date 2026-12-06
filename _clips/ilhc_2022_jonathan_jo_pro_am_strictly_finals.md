@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_jonathan_jo_pro_am_strictly_finals
 layout: post
 title: Jonathan & Jo - Pro-Am Strictly Finals - ILHC 2022
 youtube_id: _iWvgnSwIlI

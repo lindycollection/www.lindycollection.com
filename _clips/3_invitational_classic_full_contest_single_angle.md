@@ -1,5 +1,4 @@
 ---
-clip_id: 3_invitational_classic_full_contest_single_angle
 layout: post
 title: Invitational Classic FULL CONTEST (Single Angle/No Edits) - ILHC 2022
 youtube_id: ECxDOGPEMwQ

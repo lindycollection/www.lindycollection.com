@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2020_video_showcase_kelly_mickey
 layout: post
 title: ILHC 2020 - Video Showcase - Kelly Arsenault & Mickey Fortanasce (United States)
 youtube_id: PM4eHsPB6zE

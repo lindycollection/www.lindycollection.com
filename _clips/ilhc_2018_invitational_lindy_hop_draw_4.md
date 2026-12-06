@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_invitational_lindy_hop_draw_4
 layout: post
 title: ILHC 2018 - Invitational Lindy Hop Draw - Peter Strom & Moe Sakan
 youtube_id: DsPwXUA1C9M

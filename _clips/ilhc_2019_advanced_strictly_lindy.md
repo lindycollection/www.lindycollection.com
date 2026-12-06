@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_advanced_strictly_lindy
 layout: post
 title: 'ILHC 2019: Advanced Strictly Lindy Finals'
 youtube_id: GKuLX3nLkuw

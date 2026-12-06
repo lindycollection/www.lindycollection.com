@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_team_rain_city_rhythm
 layout: post
 title: ILHC 2017   Team   Rain City Rhythm
 youtube_id: 9dxtltzVOkU

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_warm_up_all_skate_invitational_draw
 layout: post
 title: Warm Up All-Skate - Invitational Draw - ILHC 2022
 youtube_id: 3NkF8igAyMo

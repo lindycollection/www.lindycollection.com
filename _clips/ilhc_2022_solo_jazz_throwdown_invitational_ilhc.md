@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_solo_jazz_throwdown_invitational_ilhc
 layout: post
 title: Solo Jazz Throwdown - Invitational Prelims (Battle) - ILHC 2022
 youtube_id: 1B8VyisLvHU

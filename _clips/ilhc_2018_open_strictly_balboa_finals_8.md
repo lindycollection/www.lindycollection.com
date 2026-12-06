@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_open_strictly_balboa_finals_8
 layout: post
 title: ILHC 2018 - Open Strictly Balboa Finals - Blake Thiessen & Heather Ballew (USA)
 youtube_id: XpX_Uwvr2go

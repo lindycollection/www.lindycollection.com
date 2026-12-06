@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_invitational_classic_felix
 layout: post
 title: 'ILHC 2019: Invitational Classic - Felix & LaTasha'
 youtube_id: iFjLkA54JSs

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_chromatic_riffs_lindy_hop_team_ilhc
 layout: post
 title: Chromatic Riffs - Lindy Hop Team - ILHC 2022
 youtube_id: tBVpluKrjvM

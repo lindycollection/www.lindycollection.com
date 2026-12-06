@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_pro_classic_finals_andrew
 layout: post
 title: ILHC 2018 - Pro Classic Finals - Andrew Hsi & Hyunjung Choi (Australia & Korea)
 youtube_id: 14bxp0v3wXo

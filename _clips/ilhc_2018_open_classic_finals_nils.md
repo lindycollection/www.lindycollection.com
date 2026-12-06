@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_open_classic_finals_nils
 layout: post
 title: ILHC 2018 - Open Classic Finals - Nils Andrén & Bianca Locatelli (Sweden)
 youtube_id: qJZY4_2ogDU

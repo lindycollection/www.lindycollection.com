@@ -2,7 +2,6 @@
 layout: post
 title: "Hellzapoppin Rephrased"
 youtube_id: "E40IgBYVkKk"
-clip_id: 'hellzapoppin_rephrased'
 upload_date: "2019-05-18T13:21:19-07:00"
 redirect_from:
   - /clips/HellzapoppinRephrased/

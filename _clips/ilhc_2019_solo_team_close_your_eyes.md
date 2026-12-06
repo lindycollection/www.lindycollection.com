@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_solo_team_close_your_eyes
 layout: post
 title: 'ILHC 2019: Solo Team - Close Your Eyes'
 youtube_id: B9XVw3grg7M

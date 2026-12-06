@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_open_strictly_balboa_finals_10
 layout: post
 title: ILHC 2018 - Open Strictly Balboa Finals - Todd Yannacone & Irina Amzashvili
   (USA)

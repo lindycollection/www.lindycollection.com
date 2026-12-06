@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_pro_am_wilma_edlund_felix
 layout: post
 title: ILHC 2017   Pro Am   Wilma Edlund & Felix Berghäll
 youtube_id: GrCoXUp4y8I

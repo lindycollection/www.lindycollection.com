@@ -1,5 +1,4 @@
 ---
-clip_id: after_seben_recreation_frankie95
 layout: post
 title: Chester Whitmore at Frankie95 / After Seben Recreation
 youtube_id: XxZ_GFF2ElE
