@@ -1,0 +1,62 @@
+beats_per_bar: 8
+bars_per_phrase: 4
+sections:
+- id: chorus_1
+  title: Chorus 1
+  bars:
+  - move: Shim Sham Step
+    jazz: shim_sham_step
+    note: RLRR
+  - move: Shim Sham Step
+    jazz: shim_sham_step
+    note: LRLL
+  - move: Shim Sham Step
+    jazz: shim_sham_step
+    note: RLRR
+  - T.O.B.A Break
+  - Shim Sham Pushes
+  - Shim Sham Pushes
+  - Shim Sham Pushes
+  - T.O.B.A Break
+  - Tackie Annie
+  - Tackie Annie
+  - Tackie Annie
+  - T.O.B.A Break
+  - Shim Sham Half Break
+  - T.O.B.A Break
+  - Shim Sham Half Break
+  - T.O.B.A Break
+  - move: Shim Sham Step
+    jazz: shim_sham_step
+    note: RLRR
+  - move: Shim Sham Step
+    jazz: shim_sham_step
+    note: LRLL
+  - move: Shim Sham Step
+    jazz: shim_sham_step
+    note: RLRR
+  - Freeze
+  - Shim Sham Pushes
+  - Shim Sham Pushes
+  - Shim Sham Pushes
+  - Freeze
+  - Tackie Annie
+  - Tackie Annie
+  - Tackie Annie
+  - Freeze
+  - Shim Sham Half Break
+  - Freeze
+  - Shim Sham Half Break
+  - Freeze
+  - Boogie Back
+  - Boogie Forward
+  - Boogie Back
+  - Boogie Forward
+  - move: Boogie Back
+    jazz: boogie_back
+    note: Jump back variation
+  - Shorty George
+  - move: Boogie Back
+    jazz: boogie_back
+    note: Jump back variation
+  - Shorty George
