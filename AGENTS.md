@@ -115,5 +115,6 @@ Production deployments on GitHub Pages use `actions/jekyll-build-pages` (`github
 ## 📋 General Repository Workflows
 
 - **Jekyll Pages**: Site posts, clips, events, and pages are written in Markdown with YAML frontmatter.
+- **Clip Identifiers (`_clips/<clip_id>.md`)**: Clip IDs are derived directly from the lowercase filename stem (`^[a-z0-9][a-z0-9_-]*$`, never `YYYY-MM-DD-` prefixed so Jekyll's `doc.slug` matches the filename stem 1:1). Do **not** add a `clip_id:` or `slug:` key to `_clips/*.md` frontmatter; if renaming a clip, preserve the previous `/clips/<OldName>/` URL via `redirect_from:`. Enforced in CI by `validate_all_clips()` (`test_parse_submission.py`).
 - **Styles & Assets**: SCSS styles reside in `_sass/`. Compiled CSS and image variants are generated using Gulp via `rebuild_css_and_images.bash`.
 - **Pre-Commit Check**: Before committing changes, run `ghrocker . --build-only --mode non-interactive` to verify that Jekyll processes all files without permission or syntax errors.

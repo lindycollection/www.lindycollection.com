@@ -19,6 +19,7 @@ import sys
 import json
 import glob
 import unicodedata
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -48,6 +49,13 @@ COLLECTION_SLUG_SEPARATOR = {
     "jazz": "_",
     "historical_clips": "_",
 }
+CLIP_STEM_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+JEKYLL_DATE_PREFIX_RE = re.compile(r"^\d{2,4}-\d{1,2}-\d{1,2}-")
+
+
+def is_compliant_clip_stem(stem: str) -> bool:
+    """Return True if a `_clips/<stem>.md` filename stem is lowercase, safe, and matches Jekyll `doc.slug` 1:1."""
+    return bool(stem) and bool(CLIP_STEM_RE.fullmatch(stem)) and not bool(JEKYLL_DATE_PREFIX_RE.match(stem))
 
 
 class _QuotedTimestamp(str):
@@ -285,12 +293,10 @@ def apply_segments_and_stubs_payload(
             return cand
         raise ValueError(f"Unknown `{col}` ID `{raw_s}` in `{ctx_label}` (not found in catalog or `new_stubs`).")
 
-    # 2. Merge global metadata
+    # 2. Merge global metadata (clip ID is encoded strictly in `_clips/<stem>.md` filename)
     new_fm: dict[str, Any] = {}
-    clip_id_val = str(orig_fm.get("clip_id") or clip_path.stem)
-    new_fm["clip_id"] = clip_id_val
     new_fm["layout"] = orig_fm.get("layout", "post")
-    new_fm["title"] = orig_fm.get("title", clip_id_val)
+    new_fm["title"] = orig_fm.get("title", clip_path.stem)
     new_fm["youtube_id"] = orig_fm["youtube_id"]
 
     g_prop = payload.get("global") or {}
@@ -489,7 +495,7 @@ def apply_segments_and_stubs_payload(
             created_stubs.append(stub_info["rel_path"])
 
     for tail_k, tail_v in orig_fm.items():
-        if tail_k not in new_fm and tail_k not in GLOBAL_LIST_TAG_KEYS and tail_k != "segments":
+        if tail_k not in new_fm and tail_k not in GLOBAL_LIST_TAG_KEYS and tail_k not in ("segments", "clip_id"):
             new_fm[tail_k] = tail_v
 
     updated_md = dump_yaml_frontmatter_and_body(new_fm, body=orig_body)
@@ -894,7 +900,7 @@ def apply_routine_sync_payload(
         if clean_anchors:
             sync_out["anchors"] = clean_anchors
 
-    new_fm = dict(orig_fm)
+    new_fm = {k: v for k, v in orig_fm.items() if k != "clip_id"}
     new_fm["routine_sync"] = sync_out
     updated_md = dump_yaml_frontmatter_and_body(new_fm, body=orig_body)
     clip_modified = updated_md != orig_text
@@ -911,7 +917,7 @@ def apply_routine_sync_payload(
 
 
 def validate_all_clips(repo_dir: str | Path = ".") -> list[str]:
-    """Validate all `_clips/*.md` files for timestamp bounds, unique segment IDs, and catalog cross-references."""
+    """Validate all `_clips/*.md` files for filename compliance, forbidden `clip_id`/`slug` keys, timestamp bounds, and cross-references."""
     root = Path(repo_dir)
     catalog_ids = build_repo_catalog(root)
     errors: list[str] = []
@@ -919,11 +925,30 @@ def validate_all_clips(repo_dir: str | Path = ".") -> list[str]:
     if not clips_dir.is_dir():
         return errors
 
+    for entry in sorted(clips_dir.iterdir()):
+        if entry.name.startswith("."):
+            continue
+        if entry.is_dir() or entry.suffix != ".md":
+            errors.append(f"{entry}: `_clips/` must contain flat `.md` clip files only.")
+
     for clip_path in sorted(clips_dir.glob("*.md")):
+        if not is_compliant_clip_stem(clip_path.stem):
+            errors.append(
+                f"{clip_path}: non-compliant clip filename stem {clip_path.stem!r} "
+                f"(must be lowercase `[a-z0-9_-]+` starting with `[a-z0-9]` and not `YYYY-MM-DD-` prefixed)."
+            )
         meta, _ = load_yaml_frontmatter_and_body(clip_path)
         if not meta:
             errors.append(f"{clip_path}: missing or empty YAML frontmatter.")
             continue
+        if "clip_id" in meta:
+            errors.append(
+                f"{clip_path}: frontmatter must not define `clip_id` (clip ID is derived from filename `{clip_path.stem}`)."
+            )
+        if "slug" in meta:
+            errors.append(
+                f"{clip_path}: frontmatter must not override `slug` (must match filename `{clip_path.stem}`)."
+            )
         if meta.get("clip_type") and str(meta["clip_type"]) not in VALID_CLIP_TYPES:
             errors.append(f"{clip_path}: invalid clip_type {meta['clip_type']!r}.")
         if meta.get("event") and str(meta["event"]) not in catalog_ids["events"]:
@@ -1227,24 +1252,25 @@ def find_target_page_file(target_page: str, repo_dir: str = ".") -> str | None:
         if matches:
             return os.path.relpath(matches[0], repo_dir)
 
-    # 4. Search frontmatter permalink: or redirect_from:
+    # 4. Search frontmatter permalink: or redirect_from: (exact path match, never prefix substring)
     target_slash = f"/{cleaned}/"
     target_no_slash = f"/{cleaned}"
+    exact_route_re = re.compile(
+        rf"^\s*(?:permalink:|-\s*)\s*['\"]?(?:{re.escape(target_slash)}|{re.escape(target_no_slash)})['\"]?\s*$",
+        re.MULTILINE,
+    )
     for root, dirs, files in os.walk(repo_dir):
+        dirs.sort()
         if any(p in root for p in [".git", "_site", "lcvenv", ".github"]):
             continue
-        for f in files:
+        for f in sorted(files):
             if f.endswith(".md"):
                 fpath = os.path.join(root, f)
                 try:
                     with open(fpath, "r", encoding="utf-8") as fp:
                         header = fp.read(4096)
-                    if "permalink:" in header or "redirect_from:" in header:
-                        if (f"permalink: {target_slash}" in header or f'permalink: "{target_slash}"' in header or
-                            f"permalink: {target_no_slash}" in header or f'permalink: "{target_no_slash}"' in header or
-                            f"- {target_slash}" in header or f'- "{target_slash}"' in header or
-                            f"- {target_no_slash}" in header or f'- "{target_no_slash}"' in header):
-                            return os.path.relpath(fpath, repo_dir)
+                    if ("permalink:" in header or "redirect_from:" in header) and exact_route_re.search(header):
+                        return os.path.relpath(fpath, repo_dir)
                 except Exception:
                     pass
 
@@ -1286,7 +1312,70 @@ def extract_event_crossref_id(file_path: str) -> str | None:
     return None
 
 
-def associate_clip_with_file(file_path: str, clip_id: str) -> bool:
+def normalize_existing_clip_identifier(raw_clip: str) -> str:
+    """Strip URL/path prefixes and `.md` suffix from an `Existing-Clip` identifier."""
+    s = (raw_clip or "").strip().strip("/")
+    if s.startswith("_clips/"):
+        s = s[len("_clips/"):]
+    elif s.startswith("clips/"):
+        s = s[len("clips/"):]
+    if s.lower().endswith(".md"):
+        s = s[:-3]
+    return s.strip().strip("/")
+
+
+def is_safe_clip_identifier(ident: str) -> bool:
+    """Validate that a clip identifier contains no path traversal or illegal characters."""
+    return bool(ident) and ".." not in ident and bool(re.fullmatch(r"[A-Za-z0-9_ -]+", ident))
+
+
+def resolve_clip_markdown_file(
+    clip_identifier: str,
+    repo_dir: str | Path = ".",
+    youtube_id_hint: str = "",
+) -> str | None:
+    """
+    Resolve an existing clip identifier to a repository-relative `_clips/*.md` path.
+    Supports:
+      1. Exact filename stem (`_clips/frankie_erin_shim_sham.md`)
+      2. Lowercase filename stem (`Frankie_Erin_Shim_Sham` -> `_clips/frankie_erin_shim_sham.md`)
+      3. Permalink / `redirect_from` lookup (`FrankieErinShimSham` -> `_clips/frankie_erin_shim_sham.md`)
+    """
+    del youtube_id_hint
+    ident = normalize_existing_clip_identifier(clip_identifier)
+    if not is_safe_clip_identifier(ident):
+        return None
+
+    root = Path(repo_dir)
+    clips_dir = root / "_clips"
+
+    # 1. Exact or lowercase filename stem match
+    for cand_stem in dict.fromkeys([ident, ident.lower()]):
+        direct = clips_dir / f"{cand_stem}.md"
+        if direct.is_file():
+            return os.path.relpath(direct, root).replace(os.sep, "/")
+
+    # 2. Permalink / redirect_from fallback (handles legacy PascalCase clip URLs)
+    found = find_target_page_file(f"/clips/{ident}/", repo_dir=str(root))
+    if found:
+        found_abs = root / found
+        if found.replace(os.sep, "/").startswith("_clips/") and found_abs.is_file():
+            return os.path.relpath(found_abs, root).replace(os.sep, "/")
+
+    if clips_dir.is_dir():
+        ident_low = ident.lower()
+        for p in sorted(clips_dir.glob("*.md")):
+            if p.stem.lower() == ident_low:
+                return os.path.relpath(p, root).replace(os.sep, "/")
+
+    return None
+
+
+def associate_clip_with_file(
+    file_path: str,
+    clip_id: str,
+    aliases: list[str] | None = None,
+) -> bool:
     """Add clip_id to clips list in a page markdown frontmatter. Returns True if modified."""
     if not (file_path and os.path.exists(file_path)):
         return False
@@ -1297,8 +1386,10 @@ def associate_clip_with_file(file_path: str, clip_id: str) -> bool:
     if len(parts) < 3:
         return False
     fm_raw, body = parts[1], parts[2]
-    if re.search(rf'(?<![\w-]){re.escape(clip_id)}(?![\w-])', fm_raw):
-        return False
+    check_ids = list(dict.fromkeys([clip_id, *(aliases or [])]))
+    for cand_id in check_ids:
+        if cand_id and re.search(rf'(?<![\w-]){re.escape(cand_id)}(?![\w-])', fm_raw):
+            return False
 
     bracket_match = re.search(r'clips:\s*\[(.*?)\]', fm_raw, re.DOTALL)
     if bracket_match:
@@ -1407,7 +1498,7 @@ def main():
     if submission_type == "clip":
         clip_mode = meta.get("clip-mode", "new").lower()
         if clip_mode == "new":
-            clip_id = (meta.get("clip-id", "").lower().replace(' ', '_')) or f"clip_issue_{issue_number}"
+            clip_id = slugify_collection_id(meta.get("clip-id", ""), sep="_") or f"clip_issue_{issue_number}"
             clip_title = meta.get("title") or meta.get("clip-title") or f"Clip Submission #{issue_number}"
             raw_youtube = meta.get("youtube-id", "").strip()
             raw_instagram = (meta.get("instagram-id") or meta.get("instagram-url") or "").strip()
@@ -1464,12 +1555,11 @@ def main():
                 else:
                     resolved_targets.append((tp, pf))
 
-            # Create _clips/<clip_id>.md
+            # Create _clips/<clip_id>.md (clip ID is encoded in filename, not frontmatter)
             clip_file = os.path.join("_clips", f"{clip_id}.md")
             clip_fm = {
                 "layout": "post",
                 "title": clip_title,
-                "clip_id": f"'{clip_id}'"
             }
             if youtube_id:
                 clip_fm["youtube_id"] = youtube_id
@@ -1549,12 +1639,8 @@ def main():
             )
 
         elif clip_mode == "edit-segments":
-            existing_clip = meta.get("existing-clip", "").strip().strip("/")
-            if existing_clip.startswith("clips/"):
-                existing_clip = existing_clip.split("/")[-1]
-            if existing_clip.endswith(".md"):
-                existing_clip = existing_clip[:-3]
-            if not existing_clip or not re.fullmatch(r"[A-Za-z0-9_-]+", existing_clip):
+            existing_clip = normalize_existing_clip_identifier(meta.get("existing-clip", ""))
+            if not is_safe_clip_identifier(existing_clip):
                 print(f"[ERROR] Invalid Existing-Clip identifier: {existing_clip!r}")
                 abort_comment = (
                     f"👋 Thank you for your contribution to Lindy Collection!\n\n"
@@ -1567,35 +1653,37 @@ def main():
                 set_github_output("abort_reason", f"Invalid Existing-Clip identifier '{existing_clip}'")
                 sys.exit(0)
 
-            clip_file = os.path.join("_clips", f"{existing_clip}.md")
-            if not os.path.isfile(clip_file):
-                found = find_target_page_file(f"/clips/{existing_clip}/")
-                if found and found.startswith("_clips/") and os.path.isfile(found):
-                    clip_file = found
-                else:
-                    print(f"[ERROR] Clip file '{clip_file}' not found.")
-                    abort_comment = (
-                        f"👋 Thank you for your contribution to Lindy Collection!\n\n"
-                        f"⚠️ **Automated Pull Request Aborted: Clip Not Found**\n\n"
-                        f"Could not find an existing clip matching `{existing_clip}` in `_clips/`."
-                    )
-                    post_issue_comment(github_repo, issue_number, github_token, abort_comment)
-                    set_github_output("status", "aborted")
-                    set_github_output("abort_reason", f"Clip '{existing_clip}' not found")
-                    sys.exit(0)
+            clip_file = resolve_clip_markdown_file(
+                existing_clip,
+                repo_dir=".",
+                youtube_id_hint=meta.get("youtube-id", "").strip(),
+            )
+            if not clip_file:
+                print(f"[ERROR] Clip matching '{existing_clip}' not found in _clips/.")
+                abort_comment = (
+                    f"👋 Thank you for your contribution to Lindy Collection!\n\n"
+                    f"⚠️ **Automated Pull Request Aborted: Clip Not Found**\n\n"
+                    f"Could not find an existing clip matching `{existing_clip}` in `_clips/`."
+                )
+                post_issue_comment(github_repo, issue_number, github_token, abort_comment)
+                set_github_output("status", "aborted")
+                set_github_output("abort_reason", f"Clip '{existing_clip}' not found")
+                sys.exit(0)
 
+            clip_stem = Path(clip_file).stem
+            clip_url_param = urllib.parse.quote(clip_stem)
             segments_json_raw = sections.get("segments_json", "").strip() or suggested_content
             try:
                 new_stubs_created, clip_mod, seg_summary_md = apply_segments_and_stubs_payload(
                     clip_file, segments_json_raw, repo_dir="."
                 )
             except ValueError as exc:
-                print(f"[ERROR] Invalid segments payload for '{existing_clip}': {exc}")
+                print(f"[ERROR] Invalid segments payload for '{clip_stem}': {exc}")
                 abort_comment = (
                     f"👋 Thank you for your contribution to Lindy Collection!\n\n"
                     f"⚠️ **Automated Pull Request Aborted: Invalid Segment Metadata**\n\n"
                     f"{exc}\n\n"
-                    f"Please review your segment timestamps and tags in the [Segment Editor](https://www.lindycollection.com/suggest-new-clip/?mode=edit-segments&clip={existing_clip}) and re-submit."
+                    f"Please review your segment timestamps and tags in the [Segment Editor](https://www.lindycollection.com/suggest-new-clip/?mode=edit-segments&clip={clip_url_param}) and re-submit."
                 )
                 post_issue_comment(github_repo, issue_number, github_token, abort_comment)
                 set_github_output("status", "aborted")
@@ -1603,15 +1691,15 @@ def main():
                 sys.exit(0)
 
             if not clip_mod and not new_stubs_created:
-                print(f"[INFO] No segment or stub changes produced for '{existing_clip}'.")
+                print(f"[INFO] No segment or stub changes produced for '{clip_stem}'.")
                 abort_comment = (
                     f"👋 Thank you for your contribution to Lindy Collection!\n\n"
                     f"ℹ️ **Pull Request Not Needed: No Changes Detected**\n\n"
-                    f"The submitted segments for `{existing_clip}` already match the current archive."
+                    f"The submitted segments for `{clip_stem}` already match the current archive."
                 )
                 post_issue_comment(github_repo, issue_number, github_token, abort_comment)
                 set_github_output("status", "aborted")
-                set_github_output("abort_reason", f"No segment changes for '{existing_clip}'")
+                set_github_output("abort_reason", f"No segment changes for '{clip_stem}'")
                 sys.exit(0)
 
             if clip_mod:
@@ -1621,20 +1709,22 @@ def main():
             associated_page_msg = seg_summary_md
 
             fm_now, _ = load_yaml_frontmatter_and_body(clip_file)
-            clip_title_disp = str(fm_now.get("title") or existing_clip)
-            summary = sanitize_no_email(meta.get("summary") or f"Update segments for {clip_title_disp} ({existing_clip})")
-            pr_title = f"[Clip Segments] {clip_title_disp} ({existing_clip}) (Closes #{issue_number})"
+            clip_title_disp = str(fm_now.get("title") or clip_stem)
+            summary = sanitize_no_email(meta.get("summary") or f"Update segments for {clip_title_disp} ({clip_stem})")
+            pr_title = f"[Clip Segments] {clip_title_disp} ({clip_stem}) (Closes #{issue_number})"
             commit_msg = (
-                f"Update segments for {clip_title_disp} ({existing_clip})\n\n"
+                f"Update segments for {clip_title_disp} ({clip_stem})\n\n"
                 f"Contributor: {contributor}\n"
-                f"Clip-ID: {existing_clip}\n\n"
+                f"Clip-ID: {clip_stem}\n\n"
                 f"License: CC-BY-NC-SA-4.0"
             )
 
         else:  # link-existing
-            existing_clip = meta.get("existing-clip", "").strip().strip('/')
-            if existing_clip.startswith('clips/'):
-                existing_clip = existing_clip.split('/')[-1]
+            existing_clip = normalize_existing_clip_identifier(meta.get("existing-clip", ""))
+            resolved_clip_md = resolve_clip_markdown_file(existing_clip, repo_dir=".")
+            clip_ref_to_link = Path(resolved_clip_md).stem if resolved_clip_md else existing_clip.lower()
+            clip_aliases = list(dict.fromkeys([clip_ref_to_link, existing_clip]))
+
             target_page_raw = meta.get("target-page", "")
             target_pages = [
                 p.strip() for p in target_page_raw.split(",")
@@ -1667,7 +1757,7 @@ def main():
 
             assoc_msgs = []
             for page_file in resolved_files:
-                if associate_clip_with_file(page_file, existing_clip):
+                if associate_clip_with_file(page_file, clip_ref_to_link, aliases=clip_aliases):
                     modified_files.append(page_file)
                     assoc_msgs.append(f"- **Linked to Page:** `{page_file}`\n")
                 else:
@@ -1750,12 +1840,8 @@ def main():
         )
 
     elif submission_type == "routine-sync":
-        existing_clip = meta.get("existing-clip", "").strip().strip("/")
-        if existing_clip.startswith("clips/"):
-            existing_clip = existing_clip.split("/")[-1]
-        if existing_clip.endswith(".md"):
-            existing_clip = existing_clip[:-3]
-        if not existing_clip or not re.fullmatch(r"[A-Za-z0-9_-]+", existing_clip):
+        existing_clip = normalize_existing_clip_identifier(meta.get("existing-clip", ""))
+        if not is_safe_clip_identifier(existing_clip):
             abort_comment = (
                 f"👋 Thank you for your contribution to Lindy Collection!\n\n"
                 f"⚠️ **Automated Pull Request Aborted: Invalid Clip Identifier**\n\n"
@@ -1767,22 +1853,20 @@ def main():
             set_github_output("abort_reason", f"Invalid Existing-Clip '{existing_clip}'")
             sys.exit(0)
 
-        clip_file = os.path.join("_clips", f"{existing_clip}.md")
-        if not os.path.isfile(clip_file):
-            found = find_target_page_file(f"/clips/{existing_clip}/")
-            if found and found.startswith("_clips/") and os.path.isfile(found):
-                clip_file = found
-            else:
-                abort_comment = (
-                    f"👋 Thank you for your contribution to Lindy Collection!\n\n"
-                    f"⚠️ **Automated Pull Request Aborted: Clip Not Found**\n\n"
-                    f"Could not find clip `{existing_clip}` in `_clips/`."
-                )
-                post_issue_comment(github_repo, issue_number, github_token, abort_comment)
-                set_github_output("status", "aborted")
-                set_github_output("abort_reason", f"Clip '{existing_clip}' not found")
-                sys.exit(0)
+        clip_file = resolve_clip_markdown_file(existing_clip, repo_dir=".")
+        if not clip_file:
+            abort_comment = (
+                f"👋 Thank you for your contribution to Lindy Collection!\n\n"
+                f"⚠️ **Automated Pull Request Aborted: Clip Not Found**\n\n"
+                f"Could not find clip `{existing_clip}` in `_clips/`."
+            )
+            post_issue_comment(github_repo, issue_number, github_token, abort_comment)
+            set_github_output("status", "aborted")
+            set_github_output("abort_reason", f"Clip '{existing_clip}' not found")
+            sys.exit(0)
 
+        clip_stem = Path(clip_file).stem
+        clip_url_param = urllib.parse.quote(clip_stem)
         routine_id_meta = meta.get("routine-id", "").strip()
         sync_yaml_raw = sections.get("routine_sync_yaml", "").strip()
         try:
@@ -1793,12 +1877,12 @@ def main():
                 repo_dir=".",
             )
         except ValueError as exc:
-            print(f"[ERROR] Invalid routine-sync payload for '{existing_clip}': {exc}")
+            print(f"[ERROR] Invalid routine-sync payload for '{clip_stem}': {exc}")
             abort_comment = (
                 f"👋 Thank you for your contribution to Lindy Collection!\n\n"
                 f"⚠️ **Automated Pull Request Aborted: Invalid Routine Sync Calibration**\n\n"
                 f"{exc}\n\n"
-                f"Please review your calibration in the [Routine Sync Calibrator](https://www.lindycollection.com/calibrate-routine-sync/?clip={existing_clip}) and re-submit."
+                f"Please review your calibration in the [Routine Sync Calibrator](https://www.lindycollection.com/calibrate-routine-sync/?clip={clip_url_param}) and re-submit."
             )
             post_issue_comment(github_repo, issue_number, github_token, abort_comment)
             set_github_output("status", "aborted")
@@ -1809,11 +1893,11 @@ def main():
             abort_comment = (
                 f"👋 Thank you for your contribution to Lindy Collection!\n\n"
                 f"ℹ️ **Pull Request Not Needed: No Changes Detected**\n\n"
-                f"The submitted routine sync calibration for `{existing_clip}` already matches the archive."
+                f"The submitted routine sync calibration for `{clip_stem}` already matches the archive."
             )
             post_issue_comment(github_repo, issue_number, github_token, abort_comment)
             set_github_output("status", "aborted")
-            set_github_output("abort_reason", f"No routine sync changes for '{existing_clip}'")
+            set_github_output("abort_reason", f"No routine sync changes for '{clip_stem}'")
             sys.exit(0)
 
         if clip_mod:
@@ -1821,13 +1905,13 @@ def main():
         modified_files.extend(extra_mods)
         associated_page_msg = sync_summary_md
         fm_now, _ = load_yaml_frontmatter_and_body(clip_file)
-        clip_title_disp = str(fm_now.get("title") or existing_clip)
-        summary = sanitize_no_email(meta.get("summary") or f"Calibrate routine sync for {clip_title_disp} ({existing_clip})")
-        pr_title = f"[Routine Sync] {clip_title_disp} ({existing_clip}) (Closes #{issue_number})"
+        clip_title_disp = str(fm_now.get("title") or clip_stem)
+        summary = sanitize_no_email(meta.get("summary") or f"Calibrate routine sync for {clip_title_disp} ({clip_stem})")
+        pr_title = f"[Routine Sync] {clip_title_disp} ({clip_stem}) (Closes #{issue_number})"
         commit_msg = (
-            f"Calibrate routine sync for {clip_title_disp} ({existing_clip})\n\n"
+            f"Calibrate routine sync for {clip_title_disp} ({clip_stem})\n\n"
             f"Contributor: {contributor}\n"
-            f"Clip-ID: {existing_clip}\n\n"
+            f"Clip-ID: {clip_stem}\n\n"
             f"License: CC-BY-NC-SA-4.0"
         )
 
