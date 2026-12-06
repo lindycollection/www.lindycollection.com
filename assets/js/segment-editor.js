@@ -1159,7 +1159,7 @@
 
   function renderYamlPreviewString(payload) {
     var lines = ["# Proposed Clip Segments & Cross-References"];
-    if (state.clipId) lines.push("clip_id: " + state.clipId);
+    if (state.clipId) lines.push("# File: _clips/" + state.clipId + ".md");
     if (state.youtubeId) lines.push("youtube_id: " + state.youtubeId);
     if (payload.global.clip_type) lines.push("clip_type: " + payload.global.clip_type);
     if (payload.global.event) lines.push("event: " + payload.global.event);

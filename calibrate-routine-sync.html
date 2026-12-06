@@ -23,9 +23,8 @@ permalink: /calibrate-routine-sync/
     {% for c in site.clips %}
       {% if c.youtube_id and c.youtube_id != "" %}
         {% assign cstem = c.path | split: "/" | last | replace: ".md", "" %}
-        {% assign cid = c.clip_id | default: cstem %}
         {% unless first_c %},{% endunless %}{% assign first_c = false %}
-        {"id": {{ cid | jsonify }}, "title": {{ c.title | default: cid | jsonify }}, "url": {{ c.url | relative_url | jsonify }}, "yt": {{ c.youtube_id | jsonify }}{% if c.start_time != nil and c.start_time != "" %}, "st": {{ c.start_time | jsonify }}{% endif %}{% if c.end_time != nil and c.end_time != "" %}, "et": {{ c.end_time | jsonify }}{% endif %}{% if c.routines %}, "routines": {{ c.routines | jsonify }}{% endif %}{% if c.routine_sync %}, "routineSync": {{ c.routine_sync | jsonify }}{% endif %}}
+        {"id": {{ cstem | jsonify }}, "title": {{ c.title | default: cstem | jsonify }}, "url": {{ c.url | relative_url | jsonify }}, "yt": {{ c.youtube_id | jsonify }}{% if c.start_time != nil and c.start_time != "" %}, "st": {{ c.start_time | jsonify }}{% endif %}{% if c.end_time != nil and c.end_time != "" %}, "et": {{ c.end_time | jsonify }}{% endif %}{% if c.routines %}, "routines": {{ c.routines | jsonify }}{% endif %}{% if c.routine_sync %}, "routineSync": {{ c.routine_sync | jsonify }}{% endif %}}
       {% endif %}
     {% endfor %}
   ],

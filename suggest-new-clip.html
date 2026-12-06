@@ -44,9 +44,8 @@ permalink: /suggest-new-clip/
   "clips": [
     {% for c in site.clips %}
       {% assign c_stem = c.path | split: "/" | last | replace: ".md", "" %}
-      {% assign c_id = c.clip_id | default: c_stem %}
       {% unless forloop.first %},{% endunless %}
-      {"id": {{ c_id | jsonify }}, "t": {{ c.title | default: c_id | jsonify }}, "u": {{ c.url | relative_url | jsonify }}{% if c.youtube_id and c.youtube_id != "" %}, "yt": {{ c.youtube_id | jsonify }}{% if c.people %}, "people": {{ c.people | jsonify }}{% endif %}{% if c.aerials %}, "aerials": {{ c.aerials | jsonify }}{% endif %}{% if c.jazz %}, "jazz": {{ c.jazz | jsonify }}{% endif %}{% if c.routines %}, "routines": {{ c.routines | jsonify }}{% endif %}{% if c.historical_clips %}, "historical_clips": {{ c.historical_clips | jsonify }}{% endif %}{% if c.segments %}, "segments": {{ c.segments | jsonify }}{% endif %}{% endif %}{% if c.instagram_id and c.instagram_id != "" %}, "ig": {{ c.instagram_id | jsonify }}{% endif %}{% if c.instagram_type and c.instagram_type != "" %}, "igt": {{ c.instagram_type | jsonify }}{% endif %}{% if c.start_time != nil and c.start_time != "" %}, "st": {{ c.start_time | jsonify }}{% endif %}{% if c.end_time != nil and c.end_time != "" %}, "et": {{ c.end_time | jsonify }}{% endif %}{% if c.event and c.event != "" %}, "ev": {{ c.event | jsonify }}{% endif %}{% if c.clip_type and c.clip_type != "" %}, "ct": {{ c.clip_type | jsonify }}{% endif %}{% if c.upload_date and c.upload_date != "" %}, "ud": {{ c.upload_date | jsonify }}{% endif %}}
+      {"id": {{ c_stem | jsonify }}, "t": {{ c.title | default: c_stem | jsonify }}, "u": {{ c.url | relative_url | jsonify }}{% if c.youtube_id and c.youtube_id != "" %}, "yt": {{ c.youtube_id | jsonify }}{% if c.people %}, "people": {{ c.people | jsonify }}{% endif %}{% if c.aerials %}, "aerials": {{ c.aerials | jsonify }}{% endif %}{% if c.jazz %}, "jazz": {{ c.jazz | jsonify }}{% endif %}{% if c.routines %}, "routines": {{ c.routines | jsonify }}{% endif %}{% if c.historical_clips %}, "historical_clips": {{ c.historical_clips | jsonify }}{% endif %}{% if c.segments %}, "segments": {{ c.segments | jsonify }}{% endif %}{% endif %}{% if c.instagram_id and c.instagram_id != "" %}, "ig": {{ c.instagram_id | jsonify }}{% endif %}{% if c.instagram_type and c.instagram_type != "" %}, "igt": {{ c.instagram_type | jsonify }}{% endif %}{% if c.start_time != nil and c.start_time != "" %}, "st": {{ c.start_time | jsonify }}{% endif %}{% if c.end_time != nil and c.end_time != "" %}, "et": {{ c.end_time | jsonify }}{% endif %}{% if c.event and c.event != "" %}, "ev": {{ c.event | jsonify }}{% endif %}{% if c.clip_type and c.clip_type != "" %}, "ct": {{ c.clip_type | jsonify }}{% endif %}{% if c.upload_date and c.upload_date != "" %}, "ud": {{ c.upload_date | jsonify }}{% endif %}}
     {% endfor %}
   ]
 }{% endcapture %}
@@ -174,7 +173,7 @@ permalink: /suggest-new-clip/
           <option value="">-- Select an Existing Clip --</option>
         </select>
         <div id="existingClipCustomWrap" style="display: none; margin-top: 8px;">
-          <input type="text" id="existingClipName" class="submission-input" placeholder="Enter existing clip_id or /clips/... URL">
+          <input type="text" id="existingClipName" class="submission-input" placeholder="Enter existing clip ID or /clips/... URL">
         </div>
         <span class="field-hint" id="existingClipHint">Choose a clip already in the Lindy Collection archive to link to a page below.</span>
         <span class="field-error-msg" id="err-existingClipName">Please select or enter an existing clip to associate.</span>
