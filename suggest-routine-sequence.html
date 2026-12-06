@@ -17,7 +17,7 @@ permalink: /suggest-routine-sequence/
       {"id": {{ rdkey | jsonify }}, "stem": {{ rstem | jsonify }}, "title": {{ rdoc.title | default: rstem | jsonify }}, "url": {{ rdoc.url | relative_url | jsonify }}}
     {% endfor %}
   ],
-  "routineData": {{ site.data.routines | default: empty | jsonify | replace: '</', '<\/' }},
+  "routineData": {% if site.data.routines %}{{ site.data.routines | jsonify | replace: '</', '<\/' }}{% else %}{}{% endif %},
   "moves": [
     {% assign first_m = true %}
     {% for jdoc in site.jazz %}

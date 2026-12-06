@@ -29,6 +29,8 @@ markdown: kramdown
 # theme: jekyll-sleek
 exclude:
   - README.md
+  - AGENTS.md
+  - .agents
   - node_modules
   - Gemfile
   - Gemfile.lock

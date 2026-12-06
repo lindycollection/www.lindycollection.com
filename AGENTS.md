@@ -90,6 +90,28 @@ If a naive `docker` invocation was accidentally executed and contaminated permis
 
 ---
 
+## ⚠️ CRITICAL REQUIREMENT: GitHub Pages Liquid Compatibility (Jekyll 3.10 / Liquid 4.0)
+
+Production deployments on GitHub Pages use `actions/jekyll-build-pages` (`github-pages v232`), which runs **Jekyll 3.10.0** and **Liquid 4.0.4**—older than the Jekyll 4.x gem that may resolve in unpinned local environments. All Liquid templates in `_layouts/`, `_includes/`, and root `.html`/`.md` pages **MUST** strictly adhere to Jekyll 3.10 / Liquid 4.0 syntax:
+
+1. **No `and` / `or` inside `where_exp:`**: Jekyll 3.10's `where_exp` filter (`parse_condition`) only supports a single comparison or truthy property check and fails with `Liquid syntax error: Expected end_of_string but found id` on compound expressions. Always chain separate `where_exp` filters instead:
+   - ❌ `site.documents | where_exp: "doc", "doc.crossref and doc.crossref_id"`
+   - ✅ `site.documents | where_exp: "doc", "doc.crossref" | where_exp: "doc", "doc.crossref_id"`
+2. **No parentheses `(...)` in `{% if %}` / `{% elsif %}` / `{% unless %}` tags**: Liquid 4.0 does not support grouping parentheses in boolean conditions. Use nested `{% if %}` blocks or helper `{% assign %}` boolean flags instead.
+3. **No Jekyll 4.x-only filters**: Do not use filters introduced in Jekyll 4+ (such as `find`, `find_exp`, or `sum`). Use `where` / `where_exp` + `first` or explicit `{% for %}` loops.
+4. **No `default: empty | jsonify`**: Avoid piping Liquid's `empty` literal into `jsonify`; use explicit `{% if val %}{{ val | jsonify }}{% else %}{}{% endif %}` (or `[]`) for deterministic JSON output.
+5. **Automated & Container Checks**:
+   - Fast static check (<0.1s, also run in CI):
+     ```bash
+     python3 -m unittest discover -s .github/scripts -p "test_liquid_compat.py" -v
+     ```
+   - Exact Jekyll 3.10.0 + Liquid 4.0.4 full build check via `rocker --user`:
+     ```bash
+     rocker --mode non-interactive --user --volume=$(pwd):/tmp/jekyll -- ghcr.io/tfoote/ghrocker/ghrocker:latest jekyll _3.10.0_ build --source /tmp/jekyll --destination /tmp/site_out
+     ```
+
+---
+
 ## 📋 General Repository Workflows
 
 - **Jekyll Pages**: Site posts, clips, events, and pages are written in Markdown with YAML frontmatter.
