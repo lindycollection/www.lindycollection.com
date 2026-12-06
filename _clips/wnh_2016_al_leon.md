@@ -2,7 +2,6 @@
 layout: post
 title: "WNH – May 2016 Elective – Al & Leon Shim Sham"
 youtube_playlist: "PLPvg9PA35V8MPEBIUhWuyT43u_TEzhhxp"
-clip_id: 'wnh_2016_al_leon'
 clip_type: tutorial
 ---
 

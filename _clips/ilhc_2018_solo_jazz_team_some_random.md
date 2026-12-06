@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_solo_jazz_team_some_random
 layout: post
 title: ILHC 2018 - Solo Jazz Team - Some Random Chicks
 youtube_id: KgyNX362lv4

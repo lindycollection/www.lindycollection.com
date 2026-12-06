@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_open_classic_finals_tadas
 layout: post
 title: ILHC 2018 - Open Classic Finals - Tadas Vasiliauskas & Ana Umnova (Lithuania)
 youtube_id: 47BKKwI9rNs

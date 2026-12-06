@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_juniors_oscar_johnson_hannah
 layout: post
 title: ILHC 2017   Juniors   Oscar Johnson & Hannah Palmer
 youtube_id: PLlPVHLzics

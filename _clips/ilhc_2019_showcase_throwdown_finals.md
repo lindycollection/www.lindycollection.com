@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_showcase_throwdown_finals
 layout: post
 title: 'ILHC 2019: Showcase Throwdown Finals - Kimoon & Jungin'
 youtube_id: flisefQDsl4

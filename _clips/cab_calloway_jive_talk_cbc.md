@@ -1,5 +1,4 @@
 ---
-clip_id: cab_calloway_jive_talk_cbc
 clip_type: interview
 layout: post
 title: 'Cab Calloway does a lot of Jive Talk, 1977: CBC Archives | CBC'

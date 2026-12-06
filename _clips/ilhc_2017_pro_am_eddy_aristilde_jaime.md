@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_pro_am_eddy_aristilde_jaime
 layout: post
 title: ILHC 2017   Pro Am   Eddy Aristilde & Jaime Shannon
 youtube_id: ugkLKFaqYO8

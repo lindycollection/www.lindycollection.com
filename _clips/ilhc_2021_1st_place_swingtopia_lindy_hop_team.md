@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_1st_place_swingtopia_lindy_hop_team
 layout: post
 title: '1st Place: SwingTopia - Lindy Hop Team - ILHC 2021'
 youtube_id: EoANPEJ7s00

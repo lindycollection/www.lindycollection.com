@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_hannah_david_advanced_draw_finals_ilhc
 layout: post
 title: Hannah & David - Advanced Draw Finals - ILHC 2022
 youtube_id: cPptuzMzVDU

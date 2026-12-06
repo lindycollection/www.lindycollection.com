@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_juniors_tyler_fullwood
 layout: post
 title: ILHC 2017 - Juniors - Tyler Fullwood
 youtube_id: g4JCV6t91hM

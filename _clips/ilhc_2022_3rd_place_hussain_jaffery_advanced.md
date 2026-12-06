@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_3rd_place_hussain_jaffery_advanced
 layout: post
 title: '3rd Place: Hussain Jaffery - Advanced Solo Jazz Finals - ILHC 2022'
 youtube_id: rSFiTnZskRU

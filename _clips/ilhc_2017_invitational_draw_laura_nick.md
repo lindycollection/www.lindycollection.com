@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_invitational_draw_laura_nick
 layout: post
 title: ILHC 2017 - Invitational Draw - Laura Glaess & Nick Williams
 youtube_id: gyCRT3q9gCI

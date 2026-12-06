@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_team_o_hoppers_canada
 layout: post
 title: ILHC 2018 - Team - O Hoppers (Canada)
 youtube_id: nRuJfoKYUK8

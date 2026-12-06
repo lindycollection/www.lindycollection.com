@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_seolan_park_jinup_jung_open_classic
 layout: post
 title: Seolan Park & Jinup Jung - Open Classic Lindy Hop Finals - ILHC 2021
 youtube_id: P873WLHuHYk

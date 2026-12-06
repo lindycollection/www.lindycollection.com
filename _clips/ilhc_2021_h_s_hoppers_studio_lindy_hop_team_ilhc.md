@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_h_s_hoppers_studio_lindy_hop_team_ilhc
 layout: post
 title: H.S. (Hoppers Studio) - Lindy Hop Team - ILHC 2021
 youtube_id: dPdvy95h6Bo

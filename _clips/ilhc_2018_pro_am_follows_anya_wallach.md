@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_pro_am_follows_anya_wallach
 layout: post
 title: ILHC 2018 - Pro-Am Follows - Anya Wallach & Milo Saidl (USA)
 youtube_id: sXYRiWkm1Ic

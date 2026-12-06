@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_open_solo_jazz_prelims_ilhc_2022
 layout: post
 title: Open Solo Jazz Prelims - ILHC 2022
 youtube_id: ZfXFUcfsrJk

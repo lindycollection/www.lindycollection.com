@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_invitational_draw_jo_remy
 layout: post
 title: ILHC 2017 - Invitational Draw - Jo Hoffberg & Remy Kouakou Kouame
 youtube_id: SGHvtdAGb6w

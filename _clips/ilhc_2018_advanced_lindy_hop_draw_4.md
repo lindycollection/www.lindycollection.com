@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_advanced_lindy_hop_draw_4
 layout: post
 title: ILHC 2018 - Advanced Lindy Hop Draw Finals - Johan Selander & Margaux Dours
 youtube_id: 2r3nC7nkIxI

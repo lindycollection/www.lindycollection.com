@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_advanced_lindy_hop_draw_goh
 layout: post
 title: ILHC 2018 - Advanced Lindy Hop Draw Finals - Benoit Mouzin & Ariel Goh
 youtube_id: 6VFwHPa0KYE

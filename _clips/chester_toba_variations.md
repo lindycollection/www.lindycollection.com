@@ -1,5 +1,4 @@
 ---
-clip_id: chester_toba_variations
 clip_type: tutorial
 layout: post
 title: Chester on the TOBA Break

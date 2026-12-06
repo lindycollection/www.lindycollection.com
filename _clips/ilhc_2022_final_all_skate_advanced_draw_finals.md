@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_final_all_skate_advanced_draw_finals
 layout: post
 title: Final All-Skate - Advanced Draw Finals - ILHC 2022
 youtube_id: _4yVI-2Bn1o

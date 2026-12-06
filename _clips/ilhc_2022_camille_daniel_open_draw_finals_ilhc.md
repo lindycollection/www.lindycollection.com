@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_camille_daniel_open_draw_finals_ilhc
 layout: post
 title: Camille & Daniel - Open Draw Finals - ILHC 2022
 youtube_id: FiDqjdVuoEg

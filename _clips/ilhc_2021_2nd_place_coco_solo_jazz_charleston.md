@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_2nd_place_coco_solo_jazz_charleston
 layout: post
 title: '2nd Place: Coco - Solo Jazz & Charleston Team Finals   ILHC 2021'
 youtube_id: c6QQlNDdW5c

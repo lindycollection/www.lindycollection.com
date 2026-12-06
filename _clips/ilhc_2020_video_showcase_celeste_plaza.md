@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2020_video_showcase_celeste_plaza
 layout: post
 title: ILHC 2020 - Video Showcase - Celeste Plaza & Mariano Ballesteros (Argentina)
 youtube_id: 6u3a994ZJuo

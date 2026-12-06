@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_juniors_garrett_cooper_jenna
 layout: post
 title: ILHC 2017   Juniors   Garrett Cooper & Jenna LaPlante
 youtube_id: ILHiJ8oZqrY

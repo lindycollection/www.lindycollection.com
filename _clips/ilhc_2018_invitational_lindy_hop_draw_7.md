@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_invitational_lindy_hop_draw_7
 layout: post
 title: ILHC 2018 - Invitational Lindy Hop Draw - Skye Humphries & Jo Hoffberg
 youtube_id: IirrCEom4UA

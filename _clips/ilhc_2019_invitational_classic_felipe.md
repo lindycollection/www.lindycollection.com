@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_invitational_classic_felipe
 layout: post
 title: 'ILHC 2019: Invitational Classic - Felipe & Laura'
 youtube_id: ekNEUkBh6g0

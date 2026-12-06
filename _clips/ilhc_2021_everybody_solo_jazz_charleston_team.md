@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_everybody_solo_jazz_charleston_team
 layout: post
 title: Everybody - Solo Jazz & Charleston Team Finals - ILHC 2021
 youtube_id: aI7cGqz9tMs

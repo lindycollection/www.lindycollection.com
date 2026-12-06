@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_nanassi_jieun_yang_jerry_jeon_all_star
 layout: post
 title: Nanassi Jieun Yang & Jerry Jeon - All-Star Classic Lindy Hop
 youtube_id: xGkHo0qdhGk

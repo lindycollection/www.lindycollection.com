@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_can_hidir_advanced_solo_jazz_finals
 layout: post
 title: Can Hidir - Advanced Solo Jazz Finals - ILHC 2022
 youtube_id: kAQs0xr-jXI

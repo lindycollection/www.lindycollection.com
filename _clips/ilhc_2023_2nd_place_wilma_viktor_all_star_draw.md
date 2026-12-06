@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2023_2nd_place_wilma_viktor_all_star_draw
 layout: post
 title: '2nd Place: Wilma & Viktor - All-Star Draw - ILHC 2023'
 youtube_id: xEHQsFozIWA

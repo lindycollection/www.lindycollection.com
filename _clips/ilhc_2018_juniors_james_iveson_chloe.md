@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_juniors_james_iveson_chloe
 layout: post
 title: ILHC 2018 - Juniors - James Iveson & Chloe Iveson
 youtube_id: 9maHl0z6ySs

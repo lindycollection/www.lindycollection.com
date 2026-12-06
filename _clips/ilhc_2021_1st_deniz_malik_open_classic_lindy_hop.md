@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_1st_deniz_malik_open_classic_lindy_hop
 layout: post
 title: '1st: Deniz & Malik - Open Classic Lindy Hop Finals - ILHC 2021'
 youtube_id: Cx6jYLeSujM

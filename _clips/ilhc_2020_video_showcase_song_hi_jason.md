@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2020_video_showcase_song_hi_jason
 layout: post
 title: ILHC 2020 - Video Showcase - Song Hi & Jason (South Korea)
 youtube_id: TfA0eNbrqf0

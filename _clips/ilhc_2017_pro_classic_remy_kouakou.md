@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_pro_classic_remy_kouakou
 layout: post
 title: ILHC 2017   Pro Classic   Remy Kouakou Kouame & Laura Glaess
 youtube_id: 0qGeBmbbO_0

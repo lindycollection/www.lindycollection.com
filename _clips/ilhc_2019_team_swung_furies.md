@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_team_swung_furies
 layout: post
 title: 'ILHC 2019: Team - Swung Furies'
 youtube_id: ssfqiCGb16k

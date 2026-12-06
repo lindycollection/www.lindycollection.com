@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_team_howdy_hops
 layout: post
 title: 'ILHC 2019: Team - Howdy Hops'
 youtube_id: Qf6Jo07UG8s

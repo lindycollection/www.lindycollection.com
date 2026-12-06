@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_open_showcase_finals_willie
 layout: post
 title: ILHC 2018 - Open Showcase Finals - Willie Lin & Jing Yi Chiew (Taiwan)
 youtube_id: L-b2_kDC9O4

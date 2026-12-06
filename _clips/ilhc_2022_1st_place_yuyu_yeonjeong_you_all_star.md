@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_1st_place_yuyu_yeonjeong_you_all_star
 layout: post
 title: '1st Place: Yuyu Yeonjeong You - All-Star Solo Jazz Finals - ILHC 2022'
 youtube_id: 1fSmvYpTRps

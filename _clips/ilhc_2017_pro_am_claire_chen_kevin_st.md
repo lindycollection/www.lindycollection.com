@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_pro_am_claire_chen_kevin_st
 layout: post
 title: ILHC 2017   Pro Am   Claire Chen & Kevin St  Laurent
 youtube_id: QR1GgfOXfjY

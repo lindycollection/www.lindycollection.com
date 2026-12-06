@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_final_all_skate_all_star_draw_finals
 layout: post
 title: Final All-Skate - All-Star Draw Finals - ILHC 2022
 youtube_id: i7BBxnbLgL4

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_pro_classic_finals_kevin_st
 layout: post
 title: ILHC 2018 - Pro Classic Finals - Kevin St  Laurent & Lee Meidan (Usa & Israel)
 youtube_id: 9L4k1YqdMtg

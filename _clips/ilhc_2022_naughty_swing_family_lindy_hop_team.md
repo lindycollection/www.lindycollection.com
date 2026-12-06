@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_naughty_swing_family_lindy_hop_team
 layout: post
 title: Naughty Swing Family - Lindy Hop Team - ILHC 2022
 youtube_id: YzId4-8F-4M

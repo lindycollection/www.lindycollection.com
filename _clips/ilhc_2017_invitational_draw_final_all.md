@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_invitational_draw_final_all
 layout: post
 title: ILHC 2017 - Invitational Draw - Final All-Skate
 youtube_id: -Vh0eG-CNg4

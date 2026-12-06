@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2023_advanced_draw_finals_full_contest_ilhc
 layout: post
 title: Advanced Draw Finals FULL CONTEST   ILHC 2023
 youtube_id: XsyOsP2xdys

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2023_1st_place_alyssa_anthony_pro_am_finals
 layout: post
 title: '1st Place: Alyssa & Anthony - Pro-Am Strictly Finals (Am Follower) - ILHC
   2023'

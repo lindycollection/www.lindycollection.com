@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_zigzag_solo_jazz_charleston_team_ilhc
 layout: post
 title: Zigzag - Solo Jazz & Charleston Team Finals - ILHC 2021
 youtube_id: bTd7z_hRZSk

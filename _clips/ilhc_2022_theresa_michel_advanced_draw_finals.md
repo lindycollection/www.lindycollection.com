@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_theresa_michel_advanced_draw_finals
 layout: post
 title: Theresa & Michel   Advanced Draw Finals   ILHC 2022
 youtube_id: nbIhx42nf3M

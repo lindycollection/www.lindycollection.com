@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_open_classic_finals_jonatan
 layout: post
 title: ILHC 2017   Open Classic Finals   Jonatan Hedberg & Anna Rio
 youtube_id: qdcpFpwfFBE

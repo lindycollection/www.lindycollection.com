@@ -1,5 +1,4 @@
 ---
-clip_id: ch_2024_olf
 layout: post
 title: "Open Lindy Final - Camp Hollywood 2024"
 youtube_id: ZarMsJhDzM4

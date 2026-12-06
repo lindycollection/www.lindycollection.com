@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_solo_jazz_throwdown_round_3_4_ilhc
 layout: post
 title: Solo Jazz Throwdown - Round 3 & 4 - ILHC 2022
 youtube_id: h4Kek6aC6yQ

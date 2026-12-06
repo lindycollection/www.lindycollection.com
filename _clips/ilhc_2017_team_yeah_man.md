@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_team_yeah_man
 layout: post
 title: ILHC 2017 - Team - Yeah Man
 youtube_id: j7I_mqtKWdA

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_satenik_romain_video_showcase_ilhc
 layout: post
 title: Satenik & Romain - Video Showcase - ILHC 2021
 youtube_id: FiyVKvzVXiw

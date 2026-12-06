@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_advanced_draw_lindy_finals_9
 layout: post
 title: 'ILHC 2019: Advanced Draw Lindy Finals - Tyedric Hill & Renata Wlaczyga'
 youtube_id: MAsd_0wsVrk

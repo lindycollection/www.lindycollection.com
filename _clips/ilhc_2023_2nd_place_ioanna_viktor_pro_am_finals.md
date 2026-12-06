@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2023_2nd_place_ioanna_viktor_pro_am_finals
 layout: post
 title: '2nd Place: Ioanna & Viktor - Pro-Am Strictly Finals (Am Follower) - ILHC 2023'
 youtube_id: YuWOD9VdJZM

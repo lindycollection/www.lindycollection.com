@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_invitational_draw_moe_sakan
 layout: post
 title: ILHC 2017 - Invitational Draw - Moe Sakan & Peter Strom
 youtube_id: VasqLEqdhk0

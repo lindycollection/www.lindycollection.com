@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_marie_eve_kevin_advanced_draw_finals
 layout: post
 title: Marie Ève & Kevin - Advanced Draw Finals - ILHC 2022
 youtube_id: nSr2lTbwtGg

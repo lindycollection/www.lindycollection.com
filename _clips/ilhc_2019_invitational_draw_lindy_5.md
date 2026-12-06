@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_invitational_draw_lindy_5
 layout: post
 title: 'ILHC 2019: Invitational Draw Lindy - Felipe & Hyunjung'
 youtube_id: KpW7e4m9-3w

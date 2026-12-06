@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_showcase_throwdown_finals_4
 layout: post
 title: 'ILHC 2019: Showcase Throwdown Finals - Fabien & Melanie'
 youtube_id: op9TODsii4Y

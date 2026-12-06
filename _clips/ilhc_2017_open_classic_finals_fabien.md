@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_open_classic_finals_fabien
 layout: post
 title: ILHC 2017   Open Classic Finals   Fabien Vrillon & Lisa Clarke
 youtube_id: I4EH20J97uA

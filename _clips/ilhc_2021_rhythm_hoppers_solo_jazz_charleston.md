@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_rhythm_hoppers_solo_jazz_charleston
 layout: post
 title: Rhythm Hoppers - Solo Jazz & Charleston Team Finals - ILHC 2021
 youtube_id: TeJJEGsPeaA

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_invitational_draw_evita_arce
 layout: post
 title: ILHC 2017 - Invitational Draw - Evita Arce & Rikard Ekstrand
 youtube_id: 2yqTwTR8SH8

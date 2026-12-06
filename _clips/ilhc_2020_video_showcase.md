@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2020_video_showcase
 layout: post
 title: ILHC 2020 - Video Showcase
 youtube_id: yXYG4xewSXU

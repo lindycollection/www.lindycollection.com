@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_2nd_place_tine_gatchalian_all_star
 layout: post
 title: '2nd Place: Tine Gatchalian - All-Star Solo Jazz & Charleston Finals - ILHC
   2021'

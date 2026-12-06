@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_open_showcase_finals_maria
 layout: post
 title: ILHC 2017   Open Showcase Finals   Aurélien Darbellay & María Ferrer
 youtube_id: I4aiFiV7FZQ

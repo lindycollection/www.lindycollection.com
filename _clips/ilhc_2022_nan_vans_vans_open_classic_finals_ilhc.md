@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_nan_vans_vans_open_classic_finals_ilhc
 layout: post
 title: Nan & Vans Vans - Open Classic Finals - ILHC 2022
 youtube_id: lwTmq_xJLxg

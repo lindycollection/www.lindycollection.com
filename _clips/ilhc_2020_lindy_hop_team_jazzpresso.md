@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2020_lindy_hop_team_jazzpresso
 layout: post
 title: ILHC 2020 - Lindy Hop Team - Jazzpresso (South Korea)
 youtube_id: vabqJgvp9n4

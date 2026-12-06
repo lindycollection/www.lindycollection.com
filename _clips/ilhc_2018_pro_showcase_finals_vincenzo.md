@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_pro_showcase_finals_vincenzo
 layout: post
 title: ILHC 2018 - Pro Showcase Finals - Vincenzo Fesi & Hyunjung Choi (Italy & South
   Korea)

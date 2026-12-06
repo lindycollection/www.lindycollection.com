@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2023_3rd_place_jonathan_jo_pro_am_strictly
 layout: post
 title: '3rd Place: Jonathan & Jo - Pro-Am Strictly Finals (Am Lead) - ILHC 2023'
 youtube_id: Btnj2Yz_e7w

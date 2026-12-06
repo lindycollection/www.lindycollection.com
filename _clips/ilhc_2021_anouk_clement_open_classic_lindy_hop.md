@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_anouk_clement_open_classic_lindy_hop
 layout: post
 title: Anouk & Clément - Open Classic Lindy Hop Finals - ILHC 2021
 youtube_id: h_QLtQ_ZGds

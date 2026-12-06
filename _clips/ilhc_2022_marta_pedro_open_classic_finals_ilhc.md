@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_marta_pedro_open_classic_finals_ilhc
 layout: post
 title: Marta & Pedro - Open Classic Finals - ILHC 2022
 youtube_id: VMzH0hnGyB8

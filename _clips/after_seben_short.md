@@ -1,5 +1,4 @@
 ---
-clip_id: after_seben_short
 end_time: 158
 layout: post
 start_time: 112

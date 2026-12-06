@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_pro_am_leads_cole_weaver
 layout: post
 title: ILHC 2018 - Pro Am Leads - Cole Weaver & Laura Glaess
 youtube_id: gqwdyvL5KGg

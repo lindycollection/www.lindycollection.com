@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_theresa_manney_farooq_khan_open_lindy
 layout: post
 title: Theresa Manney & Farooq Khan - Open Classic Lindy Hop Finals - ILHC 2021
 youtube_id: aPTl9earBAI

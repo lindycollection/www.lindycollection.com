@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_pro_showcase_finals_adam_usa
 layout: post
 title: ILHC 2018 - Pro Showcase Finals - Adam Brozowski & Máté Csike (Usa & Hungary)
 youtube_id: PcdFWYHxEKk

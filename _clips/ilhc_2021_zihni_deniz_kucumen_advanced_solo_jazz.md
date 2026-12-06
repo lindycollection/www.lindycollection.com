@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_zihni_deniz_kucumen_advanced_solo_jazz
 layout: post
 title: Zihni Deniz Küçümen - Advanced Solo Jazz & Charleston Finals - ILHC 2021
 youtube_id: 3VQC-FpXw-w

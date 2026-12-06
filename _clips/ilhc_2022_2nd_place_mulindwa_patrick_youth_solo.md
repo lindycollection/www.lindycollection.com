@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_2nd_place_mulindwa_patrick_youth_solo
 layout: post
 title: '2nd Place: Mulindwa Patrick - Youth Solo Jazz - ILHC 2022'
 youtube_id: VTm9aNwrxIk

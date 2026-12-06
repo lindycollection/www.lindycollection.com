@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_invitational_draw_lindy_all_2
 layout: post
 title: 'ILHC 2019: Invitational Draw Lindy - Final All-Skate'
 youtube_id: lPiR-WCynsk

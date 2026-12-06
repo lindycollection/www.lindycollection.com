@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2020_invitational_classic_lindy
 layout: post
 title: ILHC 2020 - Invitational Classic Lindy Hop - Frida Segerdahl & Sakarias Larsson
   (Sweden)

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_pro_showcase_felix_berghall
 layout: post
 title: ILHC 2017   Pro Showcase   Felix Berghäll & Egle Regelskis
 youtube_id: rYJq6hpUsAA

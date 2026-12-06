@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2023_2nd_place_jo_peter_invitational_draw
 layout: post
 title: '2nd Place: Jo & Peter - Invitational Draw - ILHC 2023'
 youtube_id: f0QwHwwAi6s

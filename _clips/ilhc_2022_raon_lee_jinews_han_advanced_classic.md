@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_raon_lee_jinews_han_advanced_classic
 layout: post
 title: Raon Lee & Jinews Han - Advanced Classic Lindy Hop - ILHC 2022
 youtube_id: xuHzKWyOvd4

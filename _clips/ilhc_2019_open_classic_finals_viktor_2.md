@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_open_classic_finals_viktor_2
 layout: post
 title: 'ILHC 2019: Open Classic Finals - Viktor & Kerry'
 youtube_id: QpoY0ywie3M

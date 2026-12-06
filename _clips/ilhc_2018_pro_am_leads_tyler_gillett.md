@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_pro_am_leads_tyler_gillett
 layout: post
 title: ILHC 2018 - Pro Am Leads - Tyler Gillett & Irina Amzashvili
 youtube_id: ElL0RTDzDPo

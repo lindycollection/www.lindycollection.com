@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2020_invitational_solo_jazz
 layout: post
 title: ILHC 2020 - Invitational Solo Jazz & Charleston Prelims
 youtube_id: r2K4l_HYWko

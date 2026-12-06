@@ -1,5 +1,4 @@
 ---
-clip_id: hat_trick_shim_sham_tutorial
 clip_type: tutorial
 layout: post
 title: 'Hat Trick Shim Sham Tutorial'

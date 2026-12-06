@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2023_3rd_place_ariadna_simon_invitational
 layout: post
 title: '3rd Place: Ariadna & Simon - Invitational Classic - ILHC 2023'
 youtube_id: 84Z2ZDZgP1s

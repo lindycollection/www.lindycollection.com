@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_juniors_aidan_nunn_klara
 layout: post
 title: ILHC 2018 - Juniors - Aidan Nunn & Klara Johnson
 youtube_id: ZyBY6V3Z33k

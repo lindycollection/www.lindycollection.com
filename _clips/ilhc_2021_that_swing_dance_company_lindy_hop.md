@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_that_swing_dance_company_lindy_hop
 layout: post
 title: That Swing Dance Company - Lindy Hop Team - ILHC 2021
 youtube_id: NUM0XG6ygb4

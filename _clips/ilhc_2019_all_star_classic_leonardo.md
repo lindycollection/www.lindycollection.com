@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_all_star_classic_leonardo
 layout: post
 title: 'ILHC 2019: All-Star Classic - Leonardo & Roser'
 youtube_id: KvF79iSD09c

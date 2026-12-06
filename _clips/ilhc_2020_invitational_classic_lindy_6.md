@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2020_invitational_classic_lindy_6
 layout: post
 title: ILHC 2020 - Invitational Classic Lindy Hop - Lisa Clarke & Fabien Vrillon (France)
 youtube_id: T8HeDZSq1vk

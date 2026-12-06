@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_open_classic_finals_andrew
 layout: post
 title: ILHC 2017   Open Classic Finals   Andrew Hsi & Diana Geisler
 youtube_id: 3OMDjXYufxg

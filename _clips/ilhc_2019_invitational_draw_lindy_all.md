@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_invitational_draw_lindy_all
 layout: post
 title: 'ILHC 2019: Invitational Draw Lindy - All Skate'
 youtube_id: fPBprwDSKb4

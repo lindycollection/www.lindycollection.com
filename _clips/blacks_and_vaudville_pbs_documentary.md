@@ -1,5 +1,4 @@
 ---
-clip_id: blacks_and_vaudville_pbs_documentary
 clip_type: interview
 layout: post
 title: 'Blacks and Vaudeville: PBS documentary'

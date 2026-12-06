@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_juniors_mario_mitchell_jr
 layout: post
 title: ILHC 2017 - Juniors - Mario Mitchell, Jr  & Gabby Gross
 youtube_id: pYeOUA5ey5k

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_paulina_michal_advanced_classic_lindy
 layout: post
 title: Paulina & Michal - Advanced Classic Lindy Hop - ILHC 2021
 youtube_id: zsmmmwjS66Q

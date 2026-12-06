@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_solo_jazz_team_pb_and_g
 layout: post
 title: ILHC 2018 - Solo Jazz Team - PB and G
 youtube_id: fO2TAt1SSN8

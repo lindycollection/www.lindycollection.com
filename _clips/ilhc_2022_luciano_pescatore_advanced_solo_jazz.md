@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_luciano_pescatore_advanced_solo_jazz
 layout: post
 title: Luciano Pescatore - Advanced Solo Jazz Finals - ILHC 2022
 youtube_id: fr79YWywAbw

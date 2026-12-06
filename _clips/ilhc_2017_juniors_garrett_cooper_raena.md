@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_juniors_garrett_cooper_raena
 layout: post
 title: ILHC 2017   Juniors   Garrett Cooper & Raena Hainline
 youtube_id: v4_29t3XRt4

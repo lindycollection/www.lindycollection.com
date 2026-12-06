@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_all_star_classic_peter_elze
 layout: post
 title: 'ILHC 2019: All-Star Classic - Peter & Elze'
 youtube_id: p-7mQ9hdsj8

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_open_classic_finals_cyle_usa
 layout: post
 title: ILHC 2018 - Open Classic Finals - Cyle Dixon & Alexis Davila (USA)
 youtube_id: CgykBOTJles

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_3rd_place_pedro_vieira_open_solo_jazz
 layout: post
 title: '3rd Place: Pedro Vieira - Open Solo Jazz Finals - ILHC 2022'
 youtube_id: ttJAkrwF50c

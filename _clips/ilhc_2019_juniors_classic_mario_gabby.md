@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_juniors_classic_mario_gabby
 layout: post
 title: 'ILHC 2019: Juniors Classic - Mario & Gabby'
 youtube_id: 4RN3-1YAIYg

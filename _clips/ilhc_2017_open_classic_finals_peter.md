@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_open_classic_finals_peter
 layout: post
 title: ILHC 2017   Open Classic Finals   Peter Kertz & Elze Visnevskyte
 youtube_id: ETuw0cCt0Lw

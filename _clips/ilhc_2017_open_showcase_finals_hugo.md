@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_open_showcase_finals_hugo
 layout: post
 title: ILHC 2017 - Open Showcase Finals - Hugo Marty & Mélanie Ohl
 youtube_id: 7ymOV2apjSo

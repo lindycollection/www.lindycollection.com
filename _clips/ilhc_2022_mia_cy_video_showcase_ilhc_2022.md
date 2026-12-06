@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_mia_cy_video_showcase_ilhc_2022
 layout: post
 title: Mia & Cy - Video Showcase - ILHC 2022
 youtube_id: FaZYrQDKuPk

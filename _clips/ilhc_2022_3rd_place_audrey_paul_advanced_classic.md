@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_3rd_place_audrey_paul_advanced_classic
 layout: post
 title: '3rd Place: Audrey & Paul - Advanced Classic Lindy Hop - ILHC 2022'
 youtube_id: ngXe6AFbLkk

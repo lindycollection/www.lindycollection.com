@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_3rd_place_lauren_alihan_open_draw_ilhc
 layout: post
 title: '3rd Place: Lauren & Alihan - Open Draw Finals - ILHC 2022'
 youtube_id: dJRcln3LIrw

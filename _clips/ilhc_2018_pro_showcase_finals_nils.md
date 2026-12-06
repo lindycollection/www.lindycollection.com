@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_pro_showcase_finals_nils
 layout: post
 title: ILHC 2018 - Pro Showcase Finals - Nils Andrén & Bianca Locatelli (Sweden)
 youtube_id: GIyzPF3Tj7E

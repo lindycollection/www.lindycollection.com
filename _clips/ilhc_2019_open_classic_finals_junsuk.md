@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_open_classic_finals_junsuk
 layout: post
 title: 'ILHC 2019: Open Classic Finals - Junsuk & Solji'
 youtube_id: nyC7EBIx4LE

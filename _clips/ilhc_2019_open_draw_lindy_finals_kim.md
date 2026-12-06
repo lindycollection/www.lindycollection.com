@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_open_draw_lindy_finals_kim
 layout: post
 title: 'ILHC 2019: Open Draw Lindy Finals - Kim & Audrey'
 youtube_id: xOTNGjZHd-w

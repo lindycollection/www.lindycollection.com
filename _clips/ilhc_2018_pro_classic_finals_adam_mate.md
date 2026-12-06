@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_pro_classic_finals_adam_mate
 layout: post
 title: ILHC 2018 - Pro Classic Finals - Adam Brozowski & Mate Csike (Usa & Hungary)
 youtube_id: BkRC3QfxXkI

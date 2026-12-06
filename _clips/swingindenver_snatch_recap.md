@@ -1,5 +1,4 @@
 ---
-clip_id: swingindenver_snatch_recap
 clip_type: tutorial
 layout: post
 start_time: "91"

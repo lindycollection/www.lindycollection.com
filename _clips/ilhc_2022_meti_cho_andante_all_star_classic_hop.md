@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_meti_cho_andante_all_star_classic_hop
 layout: post
 title: Meti Cho & Andante - All-Star Classic Lindy Hop
 youtube_id: ZBHtv4kYYNM

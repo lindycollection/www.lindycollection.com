@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_maria_tadas_all_star_draw_finals_ilhc
 layout: post
 title: Maria & Tadas - All-Star Draw Finals - ILHC 2022
 youtube_id: Ekjjo8u-vRc

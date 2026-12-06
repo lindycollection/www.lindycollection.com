@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_hammer_lu_advanced_solo_jazz_finals
 layout: post
 title: Hammer Lu - Advanced Solo Jazz Finals - ILHC 2022
 youtube_id: HvWW1ZnFQYE

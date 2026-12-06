@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_pro_showcase_gustav_laia
 layout: post
 title: ILHC 2017   Pro Showcase   Gustav Jakobsson & Laia Puig
 youtube_id: 2dk6sltof2g

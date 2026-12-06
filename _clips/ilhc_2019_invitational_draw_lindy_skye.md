@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_invitational_draw_lindy_skye
 layout: post
 title: 'ILHC 2019: Invitational Draw Lindy - Skye & Jo'
 youtube_id: kQKJkjIywaQ

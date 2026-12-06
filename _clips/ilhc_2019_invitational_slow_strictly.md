@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_invitational_slow_strictly
 layout: post
 title: 'ILHC 2019: Invitational Slow Strictly Finals'
 youtube_id: XHt7cjdRJ-A

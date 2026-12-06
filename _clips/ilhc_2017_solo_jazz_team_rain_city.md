@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_solo_jazz_team_rain_city
 layout: post
 title: ILHC 2017   Solo Jazz Team   Rain City Rhythm
 youtube_id: 8_NcD5pHIKE

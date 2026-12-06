@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_warm_up_all_skate_all_star_draw_finals
 layout: post
 title: Warm-Up All Skate - All-Star Draw Finals - ILHC 2022
 youtube_id: DRDaRNGdEVs

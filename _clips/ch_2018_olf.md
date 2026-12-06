@@ -1,5 +1,4 @@
 ---
-clip_id: ch_2018_olf
 layout: post
 title: Camp Hollywood 2018 - Open Lindy Final
 youtube_id: uKFHFwFtiLM

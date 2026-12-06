@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_pro_am_brandon_barker_evita
 layout: post
 title: ILHC 2017 - Pro Am - Brandon Barker & Evita Arce
 youtube_id: IGScMIgjC-s

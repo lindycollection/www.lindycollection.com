@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_pro_am_leads_jonathan_laura
 layout: post
 title: 'ILHC 2019: Pro-Am Leads - Jonathan & Laura'
 youtube_id: 9ra94HASaQc

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_open_classic_finals_viktor
 layout: post
 title: 'ILHC 2019: Open Classic Finals - Viktor & Wilma'
 youtube_id: 86bVb7mfW9Q

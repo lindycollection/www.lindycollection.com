@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_juniors_classic_jermaine
 layout: post
 title: 'ILHC 2019: Juniors Classic - Jermaine & Aniyah'
 youtube_id: Gh9angBKfcA

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_solo_jazz_team_the_bqe
 layout: post
 title: ILHC 2018 - Solo Jazz Team - The BQE
 youtube_id: p1xe0jyWYGs

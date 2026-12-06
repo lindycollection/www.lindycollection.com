@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_jo_bogdan_invitational_classic_ilhc
 layout: post
 title: Jo & Bogdan - Invitational Classic - ILHC 2021
 youtube_id: QhRoiaf1KkM

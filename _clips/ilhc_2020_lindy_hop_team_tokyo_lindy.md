@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2020_lindy_hop_team_tokyo_lindy
 layout: post
 title: ILHC 2020 - Lindy Hop Team - Tokyo Lindy Hop Syncopators (Japan)
 youtube_id: IbASvKwMht4

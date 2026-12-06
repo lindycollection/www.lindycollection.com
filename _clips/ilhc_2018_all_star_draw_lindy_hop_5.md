@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_all_star_draw_lindy_hop_5
 layout: post
 title: ILHC 2018 - All Star Draw Lindy Hop Finals - Joshua Mclean & Cajsa Weinemo
 youtube_id: XVNr0M1ozDA

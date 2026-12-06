@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_3rd_place_sylvain_guiheneuc_open_solo
 layout: post
 title: '3rd Place: Sylvain Guiheneuc - Open Solo Jazz & Charleston Finals - ILHC 2021'
 youtube_id: 9DoyaLf9pDk

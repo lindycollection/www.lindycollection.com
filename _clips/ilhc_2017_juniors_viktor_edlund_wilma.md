@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_juniors_viktor_edlund_wilma
 layout: post
 title: ILHC 2017 - Juniors - Viktor Edlund & Wilma Edlund
 youtube_id: zHmuuIco1rE

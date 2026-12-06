@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_invitational_draw_frida_fesi
 layout: post
 title: ILHC 2017 - Invitational Draw - Frida Segerdahl & Vincenzo Fesi
 youtube_id: 6TMisvSg64U

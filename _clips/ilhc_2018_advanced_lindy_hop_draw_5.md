@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_advanced_lindy_hop_draw_5
 layout: post
 title: ILHC 2018 - Advanced Lindy Hop Draw Finals - Aurelien Darbellay & Amanda Collins
 youtube_id: AL_zDx7iASY

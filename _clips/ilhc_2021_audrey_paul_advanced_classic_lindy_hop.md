@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_audrey_paul_advanced_classic_lindy_hop
 layout: post
 title: Audrey & Paul - Advanced Classic Lindy Hop - ILHC 2021
 youtube_id: 9WtR_66OeaI

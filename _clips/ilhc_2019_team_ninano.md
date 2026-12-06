@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_team_ninano
 layout: post
 title: 'ILHC 2019: Team - NiNaNo'
 youtube_id: UClKFZScgFM

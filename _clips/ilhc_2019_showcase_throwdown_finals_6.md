@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_showcase_throwdown_finals_6
 layout: post
 title: 'ILHC 2019: Showcase Throwdown Finals - Andy & Hyeonju'
 youtube_id: GjWTrykZmjQ

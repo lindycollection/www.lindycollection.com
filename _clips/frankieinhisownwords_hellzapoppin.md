@@ -2,7 +2,6 @@
 layout: "post"
 title: "🎙#FrankieinHisOwnWords   - Hellzapoppin"
 youtube_id: "VEARZtS39Yg"
-clip_id: 'frankieinhisownwords_hellzapoppin'
 clip_type: 'interview'
 ---
 

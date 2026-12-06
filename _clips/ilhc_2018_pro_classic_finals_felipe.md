@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_pro_classic_finals_felipe
 layout: post
 title: ILHC 2018 - Pro Classic Finals - Felipe Braga & Alice Mei (Brazil & France)
 youtube_id: lhODOgG4WS8

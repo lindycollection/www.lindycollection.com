@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_meti_cho_all_star_solo_jazz_finals
 layout: post
 title: Meti Cho - All-Star Solo Jazz Finals - ILHC 2022
 youtube_id: L6FoH71on3w

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_open_classic_finals_michel
 layout: post
 title: 'ILHC 2019: Open Classic Finals - Michel & Alice'
 youtube_id: AtAf1JojW8c

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_pro_am_leads_jaewon_hyunjung
 layout: post
 title: 'ILHC 2019: Pro-Am Leads - Jaewon & Hyunjung'
 youtube_id: WgveLmE5YAo

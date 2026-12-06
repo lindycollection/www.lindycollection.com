@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_advanced_draw_lindy_finals_4
 layout: post
 title: 'ILHC 2019: Advanced Draw Lindy Finals - Andrew & Michelle'
 youtube_id: TsHqk23s8zk

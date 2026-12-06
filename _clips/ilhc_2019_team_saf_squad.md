@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_team_saf_squad
 layout: post
 title: 'ILHC 2019: Team - SAF SQUAD'
 youtube_id: XcZiX7ftrRw

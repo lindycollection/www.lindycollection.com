@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_open_showcase_finals_hugo
 layout: post
 title: ILHC 2018 - Open Showcase Finals - Hugo Marty & Mélanie Ohl (France)
 youtube_id: tjbm7z2GhXw

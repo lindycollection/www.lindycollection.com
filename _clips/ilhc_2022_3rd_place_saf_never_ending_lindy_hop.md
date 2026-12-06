@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_3rd_place_saf_never_ending_lindy_hop
 layout: post
 title: '3rd Place: SAF Never ending - Lindy Hop Team - ILHC 2022'
 youtube_id: OlGscJdDeio

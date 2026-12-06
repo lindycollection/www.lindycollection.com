@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_advanced_draw_prelims_ilhc_2022
 layout: post
 title: Advanced Draw Prelims - ILHC 2022
 youtube_id: Dz3Kk3Ot_4I

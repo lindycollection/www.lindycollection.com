@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_showcase_throwdown_finals_2
 layout: post
 title: 'ILHC 2019: Showcase Throwdown Finals - Blake & Grace'
 youtube_id: 1gX5M_BFVp0

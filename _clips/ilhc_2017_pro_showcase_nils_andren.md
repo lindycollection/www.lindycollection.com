@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_pro_showcase_nils_andren
 layout: post
 title: ILHC 2017 - Pro Showcase - Nils Andrén & Bianca Locatelli
 youtube_id: TkySPDjX7_s

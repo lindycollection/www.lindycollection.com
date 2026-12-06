@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_team_brothers_sisters_in
 layout: post
 title: ILHC 2017   Team   Brothers & Sisters in Rhythm
 youtube_id: 5-k_kuCKjSQ

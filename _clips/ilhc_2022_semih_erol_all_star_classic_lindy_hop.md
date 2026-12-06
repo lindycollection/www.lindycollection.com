@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_semih_erol_all_star_classic_lindy_hop
 layout: post
 title: Semih & Erol - All-Star Classic Lindy Hop
 youtube_id: _-WB-HzNZCM

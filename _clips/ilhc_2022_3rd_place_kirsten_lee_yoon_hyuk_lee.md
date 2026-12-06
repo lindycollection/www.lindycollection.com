@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_3rd_place_kirsten_lee_yoon_hyuk_lee
 layout: post
 title: '3rd Place: Kirsten Lee & Yoon Hyuk Lee - Open Classic Finals - ILHC 2022'
 youtube_id: -J_GsrgwAd4

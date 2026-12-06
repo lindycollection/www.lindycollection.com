@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_pro_am_follows_maren_merian
 layout: post
 title: ILHC 2018 - Pro-Am Follows - Maren Merian & Kevin St  Laurent (Germany & USA)
 youtube_id: 5Wyqs49-8aU

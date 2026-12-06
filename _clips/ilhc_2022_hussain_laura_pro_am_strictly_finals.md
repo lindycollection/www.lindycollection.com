@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_hussain_laura_pro_am_strictly_finals
 layout: post
 title: Hussain & Laura - Pro-Am Strictly Finals - ILHC 2022
 youtube_id: IYBdm7ByDcU

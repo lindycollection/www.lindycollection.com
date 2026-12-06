@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_team_messaround_sweden
 layout: post
 title: ILHC 2018 - Team - MessAround (Sweden)
 youtube_id: L05nHVRammE

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_3rd_place_eun_gyeong_park_yejun_choi
 layout: post
 title: '3rd Place: Eun Gyeong Park & Yejun Choi - Video Showcase - ILHC 2022'
 youtube_id: DD33T2TFNj0

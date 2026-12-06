@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_3rd_place_vassiliki_papadopoulou_all
 layout: post
 title: '3rd Place: Vassiliki Papadopoulou - All-Star Solo Jazz & Charleston Finals
   - ILHC 2021'

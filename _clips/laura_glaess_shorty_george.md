@@ -1,5 +1,4 @@
 ---
-clip_id: laura_glaess_shorty_george
 clip_type: tutorial
 layout: post
 title: Shorty George

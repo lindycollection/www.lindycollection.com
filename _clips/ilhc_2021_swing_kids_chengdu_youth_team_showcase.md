@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_swing_kids_chengdu_youth_team_showcase
 layout: post
 title: Swing Kids Chengdu - Youth Team Showcase - ILHC 2021
 youtube_id: R-z-Wpm-hAM

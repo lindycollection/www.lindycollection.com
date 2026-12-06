@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_juniors_tyler_fullwood_lane
 layout: post
 title: ILHC 2017   Juniors   Tyler Fullwood & Ireyonna Lane
 youtube_id: TuyauYpbyzI

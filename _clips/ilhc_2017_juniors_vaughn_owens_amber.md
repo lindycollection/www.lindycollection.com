@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_juniors_vaughn_owens_amber
 layout: post
 title: ILHC 2017   Juniors   Vaughn Owens & Amber Busse
 youtube_id: h-WmBtJsn2k

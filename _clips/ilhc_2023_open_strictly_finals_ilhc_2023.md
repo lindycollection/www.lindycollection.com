@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2023_open_strictly_finals_ilhc_2023
 layout: post
 title: Open Strictly Finals - ILHC 2023
 youtube_id: QoalB6BJUZM

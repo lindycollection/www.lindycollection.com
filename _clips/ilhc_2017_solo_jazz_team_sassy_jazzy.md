@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_solo_jazz_team_sassy_jazzy
 layout: post
 title: ILHC 2017   Solo Jazz Team   Sassy Jazzy Ladies
 youtube_id: dlhl_GSsJcw

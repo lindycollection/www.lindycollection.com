@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_dee_anthony_invitational_draw_ilhc
 layout: post
 title: Dee & Anthony - Invitational Draw - ILHC 2022
 youtube_id: gtl1noSnAXM

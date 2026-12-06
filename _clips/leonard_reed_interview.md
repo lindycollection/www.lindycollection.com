@@ -1,5 +1,4 @@
 ---
-clip_id: leonard_reed_interview
 clip_type: interview
 layout: post
 title: 'Leonard Reed Interview'

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_pro_classic_jakob_bergelin
 layout: post
 title: ILHC 2017 - Pro Classic - Jakob Bergelin & Anna Forss
 youtube_id: EzG8AMIMdY8

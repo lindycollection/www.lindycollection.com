@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_1st_place_ilhc_2018_invitational_lindy
 layout: post
 title: '1st Place: ILHC 2018 - Invitational Lindy Hop Draw - Felix Berghäll & Naomi
   Uyama'

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2020_video_showcase_swingtopia
 layout: post
 title: ILHC 2020 - Video Showcase - SwingTopia (China)
 youtube_id: STwdl8PtbSc

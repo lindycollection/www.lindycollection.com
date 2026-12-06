@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_solo_team_one_two_three
 layout: post
 title: 'ILHC 2019: Solo Team - One, Two, Three'
 youtube_id: LxLbvfL3y0c

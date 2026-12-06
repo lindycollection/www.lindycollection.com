@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_juniors_solo_yiyi_yang
 layout: post
 title: 'ILHC 2019: Juniors Solo - Yiyi Yang'
 youtube_id: _HcnwhkyaPE

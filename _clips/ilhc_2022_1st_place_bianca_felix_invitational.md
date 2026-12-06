@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_1st_place_bianca_felix_invitational
 layout: post
 title: '1st Place: Bianca & Felix - Invitational Draw - ILHC 2022'
 youtube_id: FoSH-UQqB8Q

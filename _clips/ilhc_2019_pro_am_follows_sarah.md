@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_pro_am_follows_sarah
 layout: post
 title: 'ILHC 2019: Pro-Am Follows - Sarah & Christian'
 youtube_id: 9hwH57bmNIQ

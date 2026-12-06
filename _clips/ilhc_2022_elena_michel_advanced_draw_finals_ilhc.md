@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_elena_michel_advanced_draw_finals_ilhc
 layout: post
 title: Elena & Michel - Advanced Draw Finals - ILHC 2022
 youtube_id: zTsvgNaikGo

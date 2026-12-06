@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2023_invitational_solo_jazz_ilhc_2023
 layout: post
 title: Invitational Solo Jazz - ILHC 2023
 youtube_id: LPM6WBUGSbU

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_open_classic_finals_jonatan
 layout: post
 title: ILHC 2018 - Open Classic Finals - Jonatan Hedberg & Anna Rio (Sweden & France)
 youtube_id: avihpsA2Xwc

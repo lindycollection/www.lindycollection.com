@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_3rd_place_vana_kefiridi_youth_solo
 layout: post
 title: '3rd Place: Vana Kefiridi - Youth Solo Jazz - ILHC 2022'
 youtube_id: gRAjwoWVMOs

@@ -140,6 +140,7 @@ class TestAddClipAndPlaylist(unittest.TestCase):
         self.assertEqual(add_clip.main(["--root-dir", str(self.root)]), 0)
 
         clip_meta = frontmatter.load(self.root / "_clips" / "al_leon_shim_sham.md").metadata
+        self.assertNotIn("clip_id", clip_meta)
         self.assertEqual(clip_meta["youtube_id"], "abc123XYZ89")
         self.assertEqual(clip_meta["event"], "ilhc_2024")
         self.assertEqual(clip_meta["clip_type"], "tutorial")
@@ -152,7 +153,7 @@ class TestAddClipAndPlaylist(unittest.TestCase):
     @mock.patch("clip_utils.yt_dlp.YoutubeDL")
     def test_add_playlist_bulk_import_tags_event_and_skips_existing(self, mock_ydl):
         (self.root / "_clips" / "existing.md").write_text(
-            "---\nclip_id: existing\nlayout: post\ntitle: Existing\nyoutube_id: vid00000001\n---\n",
+            "---\nlayout: post\ntitle: Existing\nyoutube_id: vid00000001\n---\n",
             encoding="utf-8",
         )
 

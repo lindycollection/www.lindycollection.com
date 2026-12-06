@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2023_all_star_strictly_finals_ilhc_2023
 layout: post
 title: All-Star Strictly Finals - ILHC 2023
 youtube_id: YSIWioZ1-44

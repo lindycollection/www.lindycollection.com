@@ -1,5 +1,4 @@
 ---
-clip_id: kenny_delilah_aerials
 layout: post
 title: "Hellzapoppin' Aerials - popover, shake the change/treehouse, knicker, big wheel, blue outlaw"
 youtube_id: 7AbVVJcCKCY

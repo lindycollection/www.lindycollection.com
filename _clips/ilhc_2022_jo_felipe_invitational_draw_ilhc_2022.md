@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_jo_felipe_invitational_draw_ilhc_2022
 layout: post
 title: Jo & Felipe - Invitational Draw - ILHC 2022
 youtube_id: hosP75L14Xc

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_open_showcase_finals_rasmus
 layout: post
 title: ILHC 2017   Open Showcase Finals   Rasmus Holmqvist & Mona Reithmeier
 youtube_id: N6pKKMji-zo

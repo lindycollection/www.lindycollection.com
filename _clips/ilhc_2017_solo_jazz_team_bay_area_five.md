@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_solo_jazz_team_bay_area_five
 layout: post
 title: ILHC 2017   Solo Jazz Team   Bay Area Mighty Five
 youtube_id: kUZOhca5pAQ

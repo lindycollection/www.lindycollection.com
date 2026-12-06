@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_team_gothenburg_wallflowers
 layout: post
 title: 'ILHC 2019: Team - Gothenburg Wallflowers'
 youtube_id: RR_gjDP545A

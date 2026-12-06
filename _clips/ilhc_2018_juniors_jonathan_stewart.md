@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_juniors_jonathan_stewart
 layout: post
 title: ILHC 2018 - Juniors - Jonathan Stewart & Mariana Mitchell
 youtube_id: h7s0xX8MKe8

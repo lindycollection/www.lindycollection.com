@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_team_swinging_air_force
 layout: post
 title: 'ILHC 2019: Team - Swinging Air Force Classic Convoy'
 youtube_id: xn6t6A871uI

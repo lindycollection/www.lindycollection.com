@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_pro_classic_remy_kouakou_mei
 layout: post
 title: ILHC 2017 - Pro Classic - Remy Kouakou Kouame & Alice Mei
 youtube_id: lEH1KmcFj5w

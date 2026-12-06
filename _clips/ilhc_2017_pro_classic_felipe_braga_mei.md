@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_pro_classic_felipe_braga_mei
 layout: post
 title: ILHC 2017 - Pro Classic - Felipe Braga & Alice Mei
 youtube_id: uTa_K2pkENQ

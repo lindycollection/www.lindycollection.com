@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2023_2nd_place_sean_dee_pro_am_strictly_am
 layout: post
 title: '2nd Place: Sean & Dee - Pro-Am Strictly Finals (Am Leaders) - ILHC 2024'
 youtube_id: 2bb1jcEOn3k

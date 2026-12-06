@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_1st_place_itzel_coatl_youth_solo_jazz
 layout: post
 title: '1st Place: Itzel Coatl - Youth Solo Jazz - ILHC 2022'
 youtube_id: Imse5-T2tTM

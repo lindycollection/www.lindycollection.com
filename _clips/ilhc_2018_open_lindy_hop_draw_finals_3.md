@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_open_lindy_hop_draw_finals_3
 layout: post
 title: ILHC 2018 - Open Lindy Hop Draw Finals - Jae Yoo & Erin Mccoy
 youtube_id: G5rNnqUcrx8

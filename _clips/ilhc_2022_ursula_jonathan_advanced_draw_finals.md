@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_ursula_jonathan_advanced_draw_finals
 layout: post
 title: Ursula & Jonathan - Advanced Draw Finals - ILHC 2022
 youtube_id: gslD_bJ2IW8

@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_open_classic_finals_peter
 layout: post
 title: ILHC 2018 - Open Classic Finals - Peter Kertz & Elze Visnevskyte (USA & Lithuania)
 youtube_id: kIazRf_DOHA

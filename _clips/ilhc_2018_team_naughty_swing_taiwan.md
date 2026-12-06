@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_team_naughty_swing_taiwan
 layout: post
 title: ILHC 2018 - Team - Naughty Swing (Taiwan)
 youtube_id: HnV7cj8JZ04

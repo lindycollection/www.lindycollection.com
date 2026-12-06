@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2023_1st_place_frida_skye_invitational_draw
 layout: post
 title: '1st Place: Frida & Skye - Invitational Draw - ILHC 2023'
 youtube_id: e_tI30quxvQ

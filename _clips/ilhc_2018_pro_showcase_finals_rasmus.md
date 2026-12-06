@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_pro_showcase_finals_rasmus
 layout: post
 title: ILHC 2018 - Pro Showcase Finals - Rasmus Holmqvist & Mona Reithmeier (Sweden
   & Germany)

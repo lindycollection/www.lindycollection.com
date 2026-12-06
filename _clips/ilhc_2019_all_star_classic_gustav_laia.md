@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2019_all_star_classic_gustav_laia
 layout: post
 title: 'ILHC 2019: All-Star Classic - Gustav & Laia'
 youtube_id: ol6rpKPQM5s

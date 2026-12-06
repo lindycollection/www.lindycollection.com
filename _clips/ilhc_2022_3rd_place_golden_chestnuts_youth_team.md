@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_3rd_place_golden_chestnuts_youth_team
 layout: post
 title: '3rd Place: Golden Chestnuts - Youth Team Showcase - ILHC 2022'
 youtube_id: dIgXPeE64RI

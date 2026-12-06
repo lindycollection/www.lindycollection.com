@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_youth_solo_jazz_charleston_ilhc_2021
 layout: post
 title: Youth Solo Jazz & Charleston - ILHC 2021
 youtube_id: qtaVt5ecNHE

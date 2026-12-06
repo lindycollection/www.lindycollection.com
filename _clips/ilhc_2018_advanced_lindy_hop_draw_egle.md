@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_advanced_lindy_hop_draw_egle
 layout: post
 title: ILHC 2018 - Advanced Lindy Hop Draw Finals - Shelby Johnson & Egle Stasiulyte
 youtube_id: HQ16m1s5I58

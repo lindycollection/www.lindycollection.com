@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_solo_jazz_team_the_b_sides
 layout: post
 title: ILHC 2017   Solo Jazz Team   The B Sides
 youtube_id: LVegxMQqado

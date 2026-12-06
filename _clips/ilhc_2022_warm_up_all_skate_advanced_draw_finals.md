@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_warm_up_all_skate_advanced_draw_finals
 layout: post
 title: Warm-up All-Skate - Advanced Draw Finals - ILHC 2022
 youtube_id: fsa0W5A78WM

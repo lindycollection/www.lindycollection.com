@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2018_open_showcase_finals_ryan
 layout: post
 title: ILHC 2018 - Open Showcase Finals - Ryan Calloway & Erin Morris (USA)
 youtube_id: e525rwgstoU

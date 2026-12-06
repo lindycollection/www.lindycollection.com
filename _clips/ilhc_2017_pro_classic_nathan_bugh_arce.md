@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2017_pro_classic_nathan_bugh_arce
 layout: post
 title: ILHC 2017 - Pro Classic - Nathan Bugh & Evita Arce
 youtube_id: xfo3Na8w6AM

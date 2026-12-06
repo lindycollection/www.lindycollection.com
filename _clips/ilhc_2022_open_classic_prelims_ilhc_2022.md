@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2022_open_classic_prelims_ilhc_2022
 layout: post
 title: Open Classic Prelims - ILHC 2022
 youtube_id: CeqIptsnWg0

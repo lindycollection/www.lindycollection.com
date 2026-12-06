@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_3rd_place_natalia_jeremy_invitational
 layout: post
 title: '3rd Place: Natalia & Jeremy Invitational Classic - ILHC 2021'
 youtube_id: YM4GJK76FUE

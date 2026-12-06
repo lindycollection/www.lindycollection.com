@@ -1,5 +1,4 @@
 ---
-clip_id: ilhc_2021_2nd_place_yuyu_yeonjeong_you_joy_intae
 layout: post
 title: '2nd Place: Yuyu Yeonjeong You & Joy Intae Yeo - Advanced Classic Lindy Hop
   - ILHC 2021'
