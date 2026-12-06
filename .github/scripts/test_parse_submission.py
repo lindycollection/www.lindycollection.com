@@ -101,7 +101,6 @@ class TestParseSubmissionPeopleAndAssociation(unittest.TestCase):
         )
         (repo / "_clips" / "sample_olf.md").write_text(
             "---\n"
-            "clip_id: sample_olf\n"
             "layout: post\n"
             "title: Sample Open Lindy Final\n"
             "youtube_id: P4daXwKm3TU\n"
@@ -296,7 +295,7 @@ class TestParseSubmissionPeopleAndAssociation(unittest.TestCase):
             self._seed_mini_repo(repo)
             ig_clip = repo / "_clips" / "ig_only.md"
             ig_clip.write_text(
-                "---\nclip_id: ig_only\nlayout: post\ntitle: IG Clip\ninstagram_id: C12345\ninstagram_type: reel\n---\n",
+                "---\nlayout: post\ntitle: IG Clip\ninstagram_id: C12345\ninstagram_type: reel\n---\n",
                 encoding="utf-8",
             )
             with self.assertRaisesRegex(ValueError, "YouTube clips only"):
@@ -488,6 +487,114 @@ class TestParseSubmissionPeopleAndAssociation(unittest.TestCase):
                     "routine: test_routine\nstart_time: 10\nbpm: 160\nanchors:\n  - bar: 1\n    time: 10\n  - bar: 2\n    time: 9.5\n",
                     repo_dir=repo,
                 )
+
+    def test_clip_filename_linter_and_redirect_resolution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self._seed_mini_repo(repo)
+            (repo / "_routines").mkdir(exist_ok=True)
+            (repo / "_routines" / "shim_sham.md").write_text(
+                "---\nlayout: post\ntitle: The Shim Sham\nclips: [frankie_erin_shim_sham]\n---\n",
+                encoding="utf-8",
+            )
+            (repo / "_clips" / "frankie_erin_shim_sham.md").write_text(
+                (
+                    "---\n"
+                    "layout: post\n"
+                    'title: "Frankie and Erin Demonstrate the Shim Sham"\n'
+                    'youtube_id: "bjfM4Wrj9UI"\n'
+                    "clip_type: tutorial\n"
+                    "redirect_from:\n"
+                    "  - /clips/FrankieErinShimSham/\n"
+                    "  - /clips/FrankieErinShimSham\n"
+                    "---\n"
+                ),
+                encoding="utf-8",
+            )
+
+            self.assertEqual(ps.validate_all_clips(repo), [])
+            self.assertEqual(
+                ps.resolve_clip_markdown_file("frankie_erin_shim_sham", repo_dir=repo),
+                "_clips/frankie_erin_shim_sham.md",
+            )
+            self.assertEqual(
+                ps.resolve_clip_markdown_file("FrankieErinShimSham", repo_dir=repo),
+                "_clips/frankie_erin_shim_sham.md",
+            )
+
+            # End-to-end routine-sync submission writes no `clip_id:` key
+            gh_out = repo / "gh_out_345.txt"
+            issue_body = (
+                "---LICENSE AGREEMENT---\n"
+                "License-Identifier: CC-BY-NC-SA-4.0\n"
+                "Agreed: YES\n\n"
+                "---METADATA---\n"
+                "Submission-Type: routine-sync\n"
+                "Contributor-Name: tfoote\n"
+                "Existing-Clip: frankie_erin_shim_sham\n"
+                "Routine-ID: shim_sham\n\n"
+                "---SUGGESTED CONTENT---\n"
+                "Calibrate Shim Sham.\n\n"
+                "---ROUTINE SYNC YAML---\n"
+                "routine: shim_sham\n"
+                "start_time: 14.25\n"
+                "bpm: 162.0\n"
+                "---END SUBMISSION---\n"
+            )
+            prev_cwd = Path.cwd()
+            try:
+                os.chdir(repo)
+                with mock.patch.dict(
+                    os.environ,
+                    {
+                        "ISSUE_NUMBER": "345",
+                        "ISSUE_TITLE": "[Site Suggestion] Calibrate routine sync",
+                        "ISSUE_BODY": issue_body,
+                        "GITHUB_OUTPUT": str(gh_out),
+                    },
+                    clear=False,
+                ):
+                    ps.main()
+            finally:
+                os.chdir(prev_cwd)
+
+            self.assertIn("status=success", gh_out.read_text(encoding="utf-8"))
+            fm_after, _ = ps.load_yaml_frontmatter_and_body(repo / "_clips" / "frankie_erin_shim_sham.md")
+            self.assertNotIn("clip_id", fm_after)
+            self.assertEqual(fm_after["routine_sync"]["routine"], "shim_sham")
+            self.assertAlmostEqual(fm_after["routine_sync"]["start_time"], 14.25)
+
+            # Linter catches PascalCase filenames, spaces, date prefixes, and forbidden `clip_id` / `slug` keys
+            (repo / "_clips" / "BadPascalName.md").write_text(
+                "---\nlayout: post\ntitle: Bad\nyoutube_id: bjfM4Wrj9UI\n---\n", encoding="utf-8"
+            )
+            (repo / "_clips" / "2024-05-01-dated_clip.md").write_text(
+                "---\nlayout: post\ntitle: Dated\nyoutube_id: bjfM4Wrj9UI\n---\n", encoding="utf-8"
+            )
+            (repo / "_clips" / "has_legacy_key.md").write_text(
+                "---\nclip_id: has_legacy_key\nlayout: post\ntitle: Legacy\nyoutube_id: bjfM4Wrj9UI\n---\n",
+                encoding="utf-8",
+            )
+            lint_errors = "\n".join(ps.validate_all_clips(repo))
+            self.assertIn("BadPascalName", lint_errors)
+            self.assertIn("2024-05-01-dated_clip", lint_errors)
+            self.assertIn("must not define `clip_id`", lint_errors)
+
+    def test_real_archive_clips_have_compliant_filenames_and_redirects(self):
+        clips_dir = REPO_ROOT / "_clips"
+        for clip_path in sorted(clips_dir.glob("*.md")):
+            self.assertTrue(ps.is_compliant_clip_stem(clip_path.stem), clip_path.name)
+            resolved = ps.resolve_clip_markdown_file(clip_path.stem, repo_dir=REPO_ROOT)
+            self.assertEqual(resolved, f"_clips/{clip_path.name}")
+        # Legacy PascalCase URLs resolve via redirect_from to the canonical snake_case file
+        self.assertEqual(
+            ps.resolve_clip_markdown_file("FrankieErinShimSham", repo_dir=REPO_ROOT),
+            "_clips/frankie_erin_shim_sham.md",
+        )
+        self.assertEqual(
+            ps.resolve_clip_markdown_file("WNH2019TrankyDoo", repo_dir=REPO_ROOT),
+            "_clips/wnh_2019_tranky_doo.md",
+        )
 
 
 if __name__ == "__main__":
