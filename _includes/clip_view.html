@@ -12,6 +12,9 @@
 {% assign cv_base_cid = clip | split: "#" | first %}
 {% assign clip_infos = site.clips | where: 'clip_id', cv_base_cid %}
 {% if clip_infos.size == 0 %}
+  {% assign clip_infos = site.clips | where: 'slug', cv_base_cid %}
+{% endif %}
+{% if clip_infos.size == 0 %}
 <div class="clip-card-error" style="padding: 16px; border: 1px solid #ffcccc; background: #fff5f5; border-radius: 8px;">
   <p>Failed to find clip with reference: <code>{{clip}}</code></p>
 </div>

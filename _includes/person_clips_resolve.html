@@ -35,6 +35,21 @@
   {% endfor %}
 {% endif %}
 
+{% if pcr_doc.crossref and pcr_doc.crossref_id %}
+  {% assign pcr_xref_clips = site.clips | where: pcr_doc.crossref, pcr_doc.crossref_id %}
+  {% for pcr_xclip in pcr_xref_clips %}
+    {% assign pcr_xcstem = pcr_xclip.path | split: "/" | last | replace: ".md", "" %}
+    {% assign pcr_xcid = pcr_xclip.clip_id | default: pcr_xclip.slug | default: pcr_xcstem | strip %}
+    {% if pcr_xcid != "" %}
+      {% assign pcr_xctok = "|" | append: pcr_xcid | append: "|" %}
+      {% unless pcr_seen contains pcr_xctok %}
+        {% assign pcr_seen = pcr_seen | append: pcr_xcid | append: "|" %}
+        {% if pcr_ids_str == "" %}{% assign pcr_ids_str = pcr_xcid %}{% else %}{% assign pcr_ids_str = pcr_ids_str | append: "," | append: pcr_xcid %}{% endif %}
+      {% endunless %}
+    {% endif %}
+  {% endfor %}
+{% endif %}
+
 {% if pcr_col == "people" and pcr_target_id != "" %}
   {% if include.clips_with_people %}
     {% assign pcr_cwp = include.clips_with_people %}

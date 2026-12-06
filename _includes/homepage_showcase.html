@@ -58,16 +58,10 @@
                 {% assign d_eff_clips = resolved_person_clips %}
                 {% assign d_total_segments = resolved_segment_count %}
                 {% if d_eff_clips %}
-                  {% assign d_clips_direct = d_eff_clips | size %}
+                  {% assign d_total_clips = d_eff_clips | size %}
                 {% else %}
-                  {% assign d_clips_direct = 0 %}
+                  {% assign d_total_clips = 0 %}
                 {% endif %}
-                {% if doc.crossref and doc.crossref_id %}
-                  {% assign d_clips_xref = site.clips | where: doc.crossref, doc.crossref_id | size %}
-                {% else %}
-                  {% assign d_clips_xref = 0 %}
-                {% endif %}
-                {% assign d_total_clips = d_clips_direct | plus: d_clips_xref %}
 
                 {% assign d_thumb = "" %}
                 {% if doc.featured-img and doc.featured-img != "" %}
@@ -299,14 +293,8 @@
       {% unless doc.layout == "redirect" %}
         {% assign topic_count = topic_count | plus: 1 %}
         {% include person_clips_resolve.html person_doc=doc clips_with_people=clips_with_people clips_with_segments=clips_with_segments %}
-        {% assign doc_clips_direct = resolved_person_clips | size %}
+        {% assign doc_total_clips = resolved_person_clips | size %}
         {% assign doc_total_segments = resolved_segment_count %}
-        {% if doc.crossref and doc.crossref_id %}
-          {% assign doc_clips_crossref = site.clips | where: doc.crossref, doc.crossref_id | size %}
-        {% else %}
-          {% assign doc_clips_crossref = 0 %}
-        {% endif %}
-        {% assign doc_total_clips = doc_clips_direct | plus: doc_clips_crossref %}
         {% assign category_clip_count = category_clip_count | plus: doc_total_clips %}
         {% assign category_segment_count = category_segment_count | plus: doc_total_segments %}
 

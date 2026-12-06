@@ -28,8 +28,24 @@ layout: compress
   {% if page.collection == 'clips' and page.clip_id %}
     {% assign bl1 = site.documents | where_exp: "doc", "doc.clips" | where_exp: "doc", "doc.url != page.url" | where_exp: "doc", "doc.clips contains page.clip_id" %}
     {% assign bl1_non_people = bl1 | where_exp: "doc", "doc.collection != 'people'" %}
-    {% assign bl2 = site.documents | where_exp: "doc", "doc.url != page.url" | where_exp: "doc", "doc.content contains page.clip_id" %}
-    {% assign backlinks = bl1_non_people | concat: bl2 | uniq %}
+    {% assign bl_pages = site.pages | where_exp: "doc", "doc.clips" | where_exp: "doc", "doc.clips contains page.clip_id" %}
+    {% assign backlinks = bl1_non_people | concat: bl_pages | uniq %}
+    {% assign xref_docs = site.documents | where_exp: "doc", "doc.crossref and doc.crossref_id" %}
+    {% for xdoc in xref_docs %}
+      {% assign xval = page[xdoc.crossref] %}
+      {% if xval %}
+        {% assign xval_fc = xval | jsonify | slice: 0, 1 %}
+        {% if xval_fc == "[" %}
+          {% if xval contains xdoc.crossref_id %}
+            {% assign xdoc_arr = xref_docs | where: "url", xdoc.url %}
+            {% assign backlinks = backlinks | concat: xdoc_arr | uniq %}
+          {% endif %}
+        {% elsif xval == xdoc.crossref_id %}
+          {% assign xdoc_arr = xref_docs | where: "url", xdoc.url %}
+          {% assign backlinks = backlinks | concat: xdoc_arr | uniq %}
+        {% endif %}
+      {% endif %}
+    {% endfor %}
     {% assign clip_tag_cols = "aerials,routines,jazz,historical_clips,events" | split: "," %}
     {% for ct_col in clip_tag_cols %}
       {% if page[ct_col] %}
@@ -48,27 +64,6 @@ layout: compress
         {% endfor %}
       {% endif %}
     {% endfor %}
-    {% if page.segments %}
-      {% for seg_bl in page.segments %}
-        {% for ct_col in clip_tag_cols %}
-          {% if seg_bl[ct_col] %}
-            {% assign ct_fc = seg_bl[ct_col] | jsonify | slice: 0, 1 %}
-            {% if ct_fc == "[" %}{% assign ct_items = seg_bl[ct_col] %}{% else %}{% assign ct_items = seg_bl[ct_col] | append: "" | split: "~~~" %}{% endif %}
-            {% for ct_id_raw in ct_items %}
-              {% assign ct_id = ct_id_raw | append: "" | strip %}
-              {% for cand_bl in site[ct_col] %}
-                {% assign cand_bl_stem = cand_bl.path | split: "/" | last | replace: ".md", "" %}
-                {% if cand_bl_stem == ct_id or cand_bl.slug == ct_id or cand_bl.crossref_id == ct_id %}
-                  {% assign cand_arr = site[ct_col] | where: "url", cand_bl.url %}
-                  {% assign backlinks = backlinks | concat: cand_arr | uniq %}
-                  {% break %}
-                {% endif %}
-              {% endfor %}
-            {% endfor %}
-          {% endif %}
-        {% endfor %}
-      {% endfor %}
-    {% endif %}
   {% elsif page.collection == 'people' %}
     {% assign p_bl_stem = page.path | split: "/" | last | replace: ".md", "" %}
     {% assign p_bl_slug = page.slug | default: p_bl_stem %}
@@ -123,18 +118,6 @@ layout: compress
         {% endif %}
       {% endfor %}
     {% endif %}
-    {% if hero_bg_url == nil and page.crossref %}
-      {% assign crossref_clips = site.clips | where: page.crossref, page.crossref_id %}
-      {% for cand_clip in crossref_clips %}
-        {% if cand_clip.featured-img %}
-          {% assign hero_bg_url = site.url | append: "/assets/img/posts/" | append: cand_clip.featured-img | append: ".jpg" %}
-          {% break %}
-        {% elsif cand_clip.youtube_id and cand_clip.youtube_id != "" %}
-          {% assign hero_bg_url = "https://img.youtube.com/vi/" | append: cand_clip.youtube_id | append: "/hqdefault.jpg" %}
-          {% break %}
-        {% endif %}
-      {% endfor %}
-    {% endif %}
     {% if hero_bg_url %}
     <div class="hero" fetchpriority="high"
       data-bg="{{ hero_bg_url }}">
@@ -158,16 +141,10 @@ layout: compress
           {% else %}
             {% assign clip_count = 0 %}
           {% endif %}
-          {% if page.crossref and page.crossref_id %}
-            {% assign crossref_clip_count = site.clips | where: page.crossref, page.crossref_id | size %}
-          {% else %}
-            {% assign crossref_clip_count = 0 %}
-          {% endif %}
 
           {% if effective_page_clips.size > 0 or page.clips or page.crossref %}
-            {% assign total_hero_clips = clip_count | plus: crossref_clip_count %}
             <span>
-              {{ total_hero_clips }} {% if total_hero_clips == 1 %}Clip{% else %}Clips{% endif %}
+              {{ clip_count }} {% if clip_count == 1 %}Clip{% else %}Clips{% endif %}
             </span>
           {% endif %}
           {% if effective_segment_count > 0 %}
@@ -270,9 +247,6 @@ layout: compress
           {% endif %}
 
           {% include clip_view.html clips=effective_page_clips clip_segments=effective_clip_segments %}
-          {% if page.crossref %}
-          {% include crossref.html type=page.crossref crossref_id=page.crossref_id %}
-          {% endif %}
 
           {% include action_sidebar.html backlinks=backlinks top="80px" %}
 
