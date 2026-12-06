@@ -30,7 +30,7 @@ layout: compress
     {% assign bl1_non_people = bl1 | where_exp: "doc", "doc.collection != 'people'" %}
     {% assign bl_pages = site.pages | where_exp: "doc", "doc.clips" | where_exp: "doc", "doc.clips contains page.clip_id" %}
     {% assign backlinks = bl1_non_people | concat: bl_pages | uniq %}
-    {% assign xref_docs = site.documents | where_exp: "doc", "doc.crossref and doc.crossref_id" %}
+    {% assign xref_docs = site.documents | where_exp: "doc", "doc.crossref" | where_exp: "doc", "doc.crossref_id" %}
     {% for xdoc in xref_docs %}
       {% assign xval = page[xdoc.crossref] %}
       {% if xval %}

@@ -14,10 +14,10 @@ permalink: /calibrate-routine-sync/
       {% assign rstem = rdoc.path | split: "/" | last | replace: ".md", "" %}
       {% assign rdkey = rdoc.routine_data | default: rdoc.slug | default: rstem %}
       {% unless first_r %},{% endunless %}{% assign first_r = false %}
-      {"id": {{ rdkey | jsonify }}, "stem": {{ rstem | jsonify }}, "title": {{ rdoc.title | default: rstem | jsonify }}, "url": {{ rdoc.url | relative_url | jsonify }}, "clips": {{ rdoc.clips | default: empty | jsonify }}}
+      {"id": {{ rdkey | jsonify }}, "stem": {{ rstem | jsonify }}, "title": {{ rdoc.title | default: rstem | jsonify }}, "url": {{ rdoc.url | relative_url | jsonify }}, "clips": {% if rdoc.clips %}{{ rdoc.clips | jsonify }}{% else %}[]{% endif %}}
     {% endfor %}
   ],
-  "routineData": {{ site.data.routines | default: empty | jsonify | replace: '</', '<\/' }},
+  "routineData": {% if site.data.routines %}{{ site.data.routines | jsonify | replace: '</', '<\/' }}{% else %}{}{% endif %},
   "clips": [
     {% assign first_c = true %}
     {% for c in site.clips %}
