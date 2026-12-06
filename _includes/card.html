@@ -1,8 +1,10 @@
 {% unless post.collection == 'posts' or post.collection == 'clips' %}
   {% include person_clips_resolve.html person_doc=post clips_with_people=include.clips_with_people clips_with_segments=include.clips_with_segments %}
   {% assign card_clips = resolved_person_clips %}
+  {% assign card_segment_count = resolved_segment_count %}
 {% else %}
   {% assign card_clips = post.clips %}
+  {% assign card_segment_count = 0 %}
 {% endunless %}
 {% if post.collection == 'people' %}
   {% include person_categories_resolve.html person_doc=post %}
@@ -122,7 +124,11 @@
 
 
         {% if card_clips.size > 0 or post.clips or post.crossref %}
-          <span style="margin-right: 8px;">{{ clip_count | plus: crossref_clip_count }} Clips</span>
+          {% assign total_card_clips = clip_count | plus: crossref_clip_count %}
+          <span class="post-card__stat">{{ total_card_clips }} {% if total_card_clips == 1 %}Clip{% else %}Clips{% endif %}</span>
+        {% endif %}
+        {% if card_segment_count > 0 %}
+          <span class="post-card__stat">{{ card_segment_count }} {% if card_segment_count == 1 %}Segment{% else %}Segments{% endif %}</span>
         {% endif %}
 
         {% if post.collection == 'people' %}
@@ -142,7 +148,7 @@
           {% assign backlinks = site.documents | where_exp: "doc", "doc.url != post.url" | where_exp: "doc", "doc.collection != 'clips'" | where_exp: "doc", "doc.content contains check_str" %}
         {% endif %}
         {% if backlinks.size > 0 %}
-          <span>{{ backlinks.size }} Cross References</span>
+          <span class="post-card__stat">{{ backlinks.size }} {% if backlinks.size == 1 %}Cross Reference{% else %}Cross References{% endif %}</span>
         {% endif %}
 
       </span>

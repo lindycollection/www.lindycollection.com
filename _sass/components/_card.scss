@@ -84,3 +84,13 @@
     font-size: 0.875rem;
   }
 }
+
+.post-card__stat {
+  display: inline-block;
+
+  + .post-card__stat::before {
+    content: "\00b7";
+    margin: 0 0.35rem;
+    opacity: 0.65;
+  }
+}

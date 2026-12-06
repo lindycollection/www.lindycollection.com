@@ -83,6 +83,7 @@ layout: compress
 
   {% assign effective_page_clips = page.clips %}
   {% assign effective_clip_segments = "" %}
+  {% assign effective_segment_count = 0 %}
   {% unless page.collection == 'clips' %}
     {% include prefetch_tagged_clips.html %}
     {% include person_clips_resolve.html person_doc=page clips_with_people=pf_clips_people clips_with_segments=pf_clips_segments %}
@@ -93,6 +94,7 @@ layout: compress
       {% assign effective_page_clips = resolved_person_clips %}
     {% endif %}
     {% assign effective_clip_segments = resolved_clip_segments %}
+    {% assign effective_segment_count = resolved_segment_count %}
   {% endunless %}
 
   {% assign all_video_clips = nil %}
@@ -163,13 +165,19 @@ layout: compress
           {% endif %}
 
           {% if effective_page_clips.size > 0 or page.clips or page.crossref %}
+            {% assign total_hero_clips = clip_count | plus: crossref_clip_count %}
             <span>
-              {{ clip_count | plus: crossref_clip_count }} Clips
+              {{ total_hero_clips }} {% if total_hero_clips == 1 %}Clip{% else %}Clips{% endif %}
+            </span>
+          {% endif %}
+          {% if effective_segment_count > 0 %}
+            <span>
+              {{ effective_segment_count }} {% if effective_segment_count == 1 %}Segment{% else %}Segments{% endif %}
             </span>
           {% endif %}
         {% if backlinks.size > 0 %}
             <span>
-              {{ backlinks.size }} Cross References
+              {{ backlinks.size }} {% if backlinks.size == 1 %}Cross Reference{% else %}Cross References{% endif %}
             </span>
         {% endif %}
           </p>

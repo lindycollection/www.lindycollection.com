@@ -28,6 +28,11 @@
       background-color: $hover-bg;
       border-color: $hover-border;
       color: #0f172a;
+
+      .showcase-tag__seg-count {
+        background-color: #ffffff;
+        border-color: #94a3b8;
+      }
     }
   }
 }
@@ -618,6 +623,27 @@
   font-weight: 700;
   line-height: 1;
   flex-shrink: 0;
+}
+
+.showcase-tag__seg-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.35rem;
+  padding: 0 0.42rem;
+  border-radius: 999px;
+  background-color: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  color: #334155;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.showcase-tag__count + .showcase-tag__seg-count {
+  margin-left: -0.2rem;
 }
 
 .home-welcome {

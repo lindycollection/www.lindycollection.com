@@ -66,6 +66,18 @@
       line-height: 3.125rem;
     }
   }
+
+  .hero__meta {
+    > span {
+      display: inline-block;
+
+      + span::before {
+        content: "\00b7";
+        margin: 0 0.45em;
+        opacity: 0.75;
+      }
+    }
+  }
 }
 
 .page-content {
