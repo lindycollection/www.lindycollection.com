@@ -1,0 +1,419 @@
+{% assign rv_id = include.routine_id | default: "" | strip %}
+{% assign rv_data = include.routine_data %}
+{% if rv_data == nil and rv_id != "" and site.data.routines %}
+  {% assign rv_data = site.data.routines[rv_id] %}
+{% endif %}
+
+{% if rv_data %}
+{% assign rv_mode = include.mode | default: "reference" | strip %}
+{% assign rv_is_karaoke = false %}
+{% if rv_mode == "karaoke" %}
+  {% assign rv_is_karaoke = true %}
+{% endif %}
+{% assign rv_sync = include.routine_sync %}
+{% assign rv_player_key = include.player_key | default: "videoid_1" %}
+{% assign rv_heading = include.heading | default: "Choreography Sequence" %}
+
+{% assign rv_bpb = rv_data.beats_per_bar | default: 8 | plus: 0 %}
+{% if rv_bpb <= 0 %}{% assign rv_bpb = 8 %}{% endif %}
+{% assign rv_def_bpp = rv_data.bars_per_phrase | default: 4 | plus: 0 %}
+{% if rv_def_bpp <= 0 %}{% assign rv_def_bpp = 4 %}{% endif %}
+{% assign rv_lookahead = 2 %}
+{% if rv_sync and rv_sync.lookahead_beats != nil %}
+  {% assign rv_lookahead = rv_sync.lookahead_beats | plus: 0 %}
+{% endif %}
+
+{% capture rv_catalog_json %}{
+  "jazz": {
+    {% assign rv_first = true %}
+    {% for jdoc in site.jazz %}
+      {% assign jstem = jdoc.path | split: "/" | last | replace: ".md", "" %}
+      {% unless rv_first %},{% endunless %}{% assign rv_first = false %}
+      {{ jstem | jsonify }}: {{ jdoc.url | relative_url | jsonify }}
+      {% if jdoc.slug and jdoc.slug != jstem %}, {{ jdoc.slug | jsonify }}: {{ jdoc.url | relative_url | jsonify }}{% endif %}
+    {% endfor %}
+  },
+  "aerials": {
+    {% assign rv_first = true %}
+    {% for adoc in site.aerials %}
+      {% assign astem = adoc.path | split: "/" | last | replace: ".md", "" %}
+      {% unless rv_first %},{% endunless %}{% assign rv_first = false %}
+      {{ astem | jsonify }}: {{ adoc.url | relative_url | jsonify }}
+      {% if adoc.slug and adoc.slug != astem %}, {{ adoc.slug | jsonify }}: {{ adoc.url | relative_url | jsonify }}{% endif %}
+    {% endfor %}
+  },
+  "byTitle": {
+    {% assign rv_first = true %}
+    {% for jdoc in site.jazz %}
+      {% assign jt = jdoc.title | default: "" | strip | downcase %}
+      {% if jt != "" %}
+        {% unless rv_first %},{% endunless %}{% assign rv_first = false %}
+        {{ jt | jsonify }}: {{ jdoc.url | relative_url | jsonify }}
+      {% endif %}
+    {% endfor %}
+    {% for adoc in site.aerials %}
+      {% assign at = adoc.title | default: "" | strip | downcase %}
+      {% if at != "" %}
+        {% unless rv_first %},{% endunless %}{% assign rv_first = false %}
+        {{ at | jsonify }}: {{ adoc.url | relative_url | jsonify }}
+      {% endif %}
+    {% endfor %}
+  }
+}{% endcapture %}
+
+{% assign rv_raw_sections = rv_data.sections %}
+{% assign rv_use_top_bars = false %}
+{% if rv_raw_sections == nil or rv_raw_sections.size == 0 %}
+  {% if rv_data.bars and rv_data.bars.size > 0 %}
+    {% assign rv_use_top_bars = true %}
+  {% endif %}
+{% endif %}
+
+{% assign rv_total_bars = 0 %}
+{% if rv_use_top_bars %}
+  {% assign rv_total_bars = rv_data.bars | size %}
+{% elsif rv_raw_sections %}
+  {% for sec in rv_raw_sections %}
+    {% assign rv_inc_sec = true %}
+    {% if rv_sync and rv_sync.sections and rv_sync.sections.size > 0 %}
+      {% assign rv_inc_sec = false %}
+      {% assign sec_cand_id = sec.id | default: sec.title | slugify | replace: "-", "_" %}
+      {% for req_s in rv_sync.sections %}
+        {% assign req_norm = req_s | append: "" | strip | slugify | replace: "-", "_" %}
+        {% if req_s == sec.id or req_norm == sec_cand_id %}
+          {% assign rv_inc_sec = true %}
+          {% break %}
+        {% endif %}
+      {% endfor %}
+    {% endif %}
+    {% if rv_inc_sec and sec.bars %}
+      {% assign rv_total_bars = rv_total_bars | plus: sec.bars.size %}
+    {% endif %}
+  {% endfor %}
+{% endif %}
+
+<div class="routine-viz-mount" data-routine-viz-mount>
+  <script type="application/json" class="routine-viz-config">{
+    "mode": {{ rv_mode | jsonify }},
+    "playerKey": {{ rv_player_key | jsonify }},
+    "heading": {{ rv_heading | jsonify }},
+    "routineId": {{ rv_id | jsonify }},
+    "routine": {{ rv_data | jsonify | replace: '</', '<\/' }},
+    "sync": {{ rv_sync | jsonify | replace: '</', '<\/' }},
+    "catalog": {{ rv_catalog_json | replace: '</', '<\/' }}
+  }</script>
+
+  <div data-routine-viz-ssr>
+    <div class="routine-viz{% if rv_is_karaoke %} routine-viz--karaoke{% endif %}">
+      {% if rv_is_karaoke %}
+      <div class="routine-teleprompter" role="status" aria-live="polite">
+        <div class="routine-teleprompter__main">
+          <span class="routine-teleprompter__beat" data-role="beat-badge">Ready</span>
+          <div class="routine-teleprompter__slot">
+            <span class="routine-teleprompter__kicker" data-role="now-kicker">Now</span>
+            <span class="routine-teleprompter__now" data-role="now-move">Press Play to start synced choreography</span>
+          </div>
+          <div class="routine-teleprompter__slot">
+            <span class="routine-teleprompter__kicker">Up Next</span>
+            <span class="routine-teleprompter__next" data-role="next-move">—</span>
+          </div>
+        </div>
+        <div class="routine-teleprompter__controls">
+          <label class="routine-teleprompter__label">Cue
+            <select class="routine-teleprompter__select" data-role="lookahead-select" aria-label="Proactive next move lookahead">
+              <option value="0"{% if rv_lookahead == 0 %} selected{% endif %}>Off</option>
+              <option value="2"{% if rv_lookahead == 2 %} selected{% endif %}>2 beats</option>
+              <option value="4"{% if rv_lookahead == 4 %} selected{% endif %}>4 beats</option>
+            </select>
+          </label>
+          <label class="routine-teleprompter__label"><input type="checkbox" data-role="autoscroll-toggle" checked> Follow</label>
+        </div>
+      </div>
+      {% endif %}
+
+      <div class="routine-viz__header">
+        <h2 class="routine-viz__heading">{{ rv_heading | escape }}</h2>
+        <div class="routine-viz__meta">
+          <span class="routine-viz__badge">{{ rv_bpb }} counts/bar</span>
+          <span>{{ rv_total_bars }} {% if rv_total_bars == 1 %}bar{% else %}bars{% endif %}</span>
+          {% if rv_is_karaoke %}
+          <span>· Click any bar to jump, or 🔁 to loop</span>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="routine-viz__scroll-area" data-role="karaoke-scroll">
+      {% assign rv_global_bar = 0 %}
+      {% assign rv_notes_accum = "" %}
+      {% assign rv_has_multi_sec = false %}
+      {% if rv_raw_sections and rv_raw_sections.size > 1 %}
+        {% assign rv_has_multi_sec = true %}
+      {% elsif rv_raw_sections and rv_raw_sections.size == 1 and rv_raw_sections[0].title %}
+        {% assign rv_has_multi_sec = true %}
+      {% endif %}
+
+      {% if rv_use_top_bars %}
+        {% assign rv_iter_sections = "" | split: "" %}
+        {% assign rv_sec_count = 1 %}
+      {% else %}
+        {% assign rv_sec_count = rv_raw_sections | size %}
+      {% endif %}
+
+      {% for rv_s_idx in (1..rv_sec_count) %}
+        {% if rv_use_top_bars %}
+          {% assign rv_sec_title = "" %}
+          {% assign rv_sec_bpp = rv_def_bpp %}
+          {% assign rv_sec_labels = rv_data.phrase_labels %}
+          {% assign rv_sec_bars = rv_data.bars %}
+          {% assign rv_show_sec = true %}
+        {% else %}
+          {% assign rv_s0 = rv_s_idx | minus: 1 %}
+          {% assign rv_sec = rv_raw_sections[rv_s0] %}
+          {% assign rv_sec_title = rv_sec.title | default: "" | strip %}
+          {% assign rv_sec_bpp = rv_sec.bars_per_phrase | default: rv_def_bpp | plus: 0 %}
+          {% if rv_sec_bpp <= 0 %}{% assign rv_sec_bpp = rv_def_bpp %}{% endif %}
+          {% assign rv_sec_labels = rv_sec.phrase_labels %}
+          {% assign rv_sec_bars = rv_sec.bars %}
+          {% assign rv_show_sec = true %}
+          {% if rv_sync and rv_sync.sections and rv_sync.sections.size > 0 %}
+            {% assign rv_show_sec = false %}
+            {% assign sec_cand_id = rv_sec.id | default: rv_sec_title | slugify | replace: "-", "_" %}
+            {% for req_s in rv_sync.sections %}
+              {% assign req_norm = req_s | append: "" | strip | slugify | replace: "-", "_" %}
+              {% if req_s == rv_sec.id or req_norm == sec_cand_id %}
+                {% assign rv_show_sec = true %}
+                {% break %}
+              {% endif %}
+            {% endfor %}
+          {% endif %}
+        {% endif %}
+
+        {% if rv_show_sec and rv_sec_bars and rv_sec_bars.size > 0 %}
+        {% assign rv_p_units = rv_sec_bpp | times: 4 %}
+        <div class="routine-viz__section">
+          {% if rv_sec_title != "" or rv_is_karaoke %}
+          <div class="routine-viz__section-head">
+            <h3 class="routine-viz__section-title">{{ rv_sec_title | default: "Routine" | escape }}</h3>
+          </div>
+          {% endif %}
+
+          <div class="routine-viz__phrases">
+            {% assign rv_phrase_num = 1 %}
+            {% assign rv_bar_in_phrase = 0 %}
+            {% for b_entry in rv_sec_bars %}
+              {% if rv_bar_in_phrase == 0 %}
+                {% assign rv_pl_idx = rv_phrase_num | minus: 1 %}
+                {% assign rv_pl_txt = "" %}
+                {% if rv_sec_labels and rv_sec_labels[rv_pl_idx] %}
+                  {% assign rv_pl_txt = rv_sec_labels[rv_pl_idx] | append: "" | strip %}
+                {% endif %}
+                {% if rv_pl_txt == "" %}
+                  {% assign rv_pl_txt = "P" | append: rv_phrase_num %}
+                {% endif %}
+                <div class="routine-viz__phrase">
+                  <div class="routine-viz__phrase-side"><span>{{ rv_pl_txt | escape }}</span></div>
+                  <div class="routine-viz__phrase-grid" style="--phrase-units:{{ rv_p_units }};">
+              {% endif %}
+
+              {% assign rv_global_bar = rv_global_bar | plus: 1 %}
+              {% assign rv_bar_in_phrase = rv_bar_in_phrase | plus: 1 %}
+              {% assign b_fc = b_entry | jsonify | slice: 0, 1 %}
+              {% assign b_beats = rv_bpb %}
+              {% assign b_pbreak = false %}
+              {% if b_fc == "{" %}
+                {% if b_entry["beats"] %}{% assign b_beats = b_entry["beats"] | plus: 0 %}{% endif %}
+                {% if b_entry["phrase_break"] == true %}{% assign b_pbreak = true %}{% endif %}
+              {% endif %}
+              {% assign b_span = b_beats | times: 4 | divided_by: rv_bpb %}
+              {% if b_span < 1 %}{% assign b_span = 1 %}{% endif %}
+
+              <div class="routine-viz__bar" id="routine-bar-{{ rv_global_bar }}" style="--bar-span:{{ b_span }};" data-bar-num="{{ rv_global_bar }}">
+                <div class="routine-viz__bar-top">
+                  <span class="routine-viz__bar-label" data-role="bar-label">Bar {{ rv_global_bar }}</span>
+                  {% if b_beats != rv_bpb %}
+                  <span class="routine-viz__bar-beats">{{ b_beats }} cts</span>
+                  {% endif %}
+                </div>
+                <div class="routine-viz__bar-body">
+                  {% if b_fc == "{" and b_entry["splits"] and b_entry["splits"].size > 0 %}
+                    {% assign sp_offset = 0 %}
+                    {% for sp in b_entry["splits"] %}
+                      {% assign sp_fc = sp | jsonify | slice: 0, 1 %}
+                      {% if sp_fc == "{" %}
+                        {% assign sp_mv = sp["move"] | default: sp["title"] | append: "" | strip %}
+                        {% assign sp_beats = sp["beats"] | default: 4 | plus: 0 %}
+                        {% assign sp_note = sp["note"] | append: "" | strip %}
+                        {% assign sp_jazz = sp["jazz"] | append: "" | strip %}
+                        {% assign sp_aerial = sp["aerial"] | append: "" | strip %}
+                        {% assign sp_allow_link = true %}
+                        {% if sp["link"] == false %}{% assign sp_allow_link = false %}{% endif %}
+                      {% else %}
+                        {% assign sp_mv = sp | append: "" | strip %}
+                        {% assign sp_beats = b_beats | divided_by: b_entry["splits"].size %}
+                        {% assign sp_note = "" %}
+                        {% assign sp_jazz = "" %}
+                        {% assign sp_aerial = "" %}
+                        {% assign sp_allow_link = true %}
+                      {% endif %}
+                      {% assign c_start = sp_offset | plus: 1 %}
+                      {% assign c_end = sp_offset | plus: sp_beats %}
+                      {% if c_start == c_end %}{% assign c_range = c_start | append: "" %}{% else %}{% assign c_range = c_start | append: "–" | append: c_end %}{% endif %}
+                      {% assign sp_offset = sp_offset | plus: sp_beats %}
+
+                      {% assign sp_url = "" %}
+                      {% if sp_allow_link %}
+                        {% assign cand_u = sp_mv | slugify | replace: "-", "_" %}
+                        {% assign cand_d = sp_mv | slugify %}
+                        {% assign cand_low = sp_mv | downcase %}
+                        {% for jdoc in site.jazz %}
+                          {% assign jstem = jdoc.path | split: "/" | last | replace: ".md", "" %}
+                          {% assign jtl = jdoc.title | default: "" | strip | downcase %}
+                          {% assign j_hit = false %}
+                          {% if sp_jazz != "" %}
+                            {% if jstem == sp_jazz or jdoc.slug == sp_jazz %}{% assign j_hit = true %}{% endif %}
+                          {% elsif sp_aerial == "" %}
+                            {% if jstem == cand_u or jstem == cand_d or jtl == cand_low %}{% assign j_hit = true %}{% endif %}
+                          {% endif %}
+                          {% if j_hit %}
+                            {% assign sp_url = jdoc.url | relative_url %}{% break %}
+                          {% endif %}
+                        {% endfor %}
+                        {% if sp_url == "" %}
+                          {% for adoc in site.aerials %}
+                            {% assign astem = adoc.path | split: "/" | last | replace: ".md", "" %}
+                            {% assign atl = adoc.title | default: "" | strip | downcase %}
+                            {% assign a_hit = false %}
+                            {% if sp_aerial != "" %}
+                              {% if astem == sp_aerial or adoc.slug == sp_aerial %}{% assign a_hit = true %}{% endif %}
+                            {% elsif sp_jazz == "" %}
+                              {% if astem == cand_d or astem == cand_u or atl == cand_low %}{% assign a_hit = true %}{% endif %}
+                            {% endif %}
+                            {% if a_hit %}
+                              {% assign sp_url = adoc.url | relative_url %}{% break %}
+                            {% endif %}
+                          {% endfor %}
+                        {% endif %}
+                      {% endif %}
+
+                      {% if sp_note != "" %}
+                        {% assign loc_pre = "" %}
+                        {% if rv_has_multi_sec and rv_sec_title != "" %}{% assign loc_pre = rv_sec_title | append: " · " %}{% endif %}
+                        {% assign n_lbl = loc_pre | append: "Phrase " | append: rv_phrase_num | append: ", Bar " | append: rv_bar_in_phrase | append: ", Beats " | append: c_range | append: " (" | append: sp_mv | append: ")" %}
+                        {% assign n_rec = rv_global_bar | append: "|||" | append: n_lbl | append: "|||" | append: sp_note %}
+                        {% if rv_notes_accum == "" %}{% assign rv_notes_accum = n_rec %}{% else %}{% assign rv_notes_accum = rv_notes_accum | append: "~~~" | append: n_rec %}{% endif %}
+                      {% endif %}
+
+                      <div class="routine-viz__item routine-viz__item--split" style="--split-beats:{{ sp_beats }};">
+                        <span class="routine-viz__split-counts">{{ c_range }}</span>
+                        <div class="routine-viz__move-row">
+                          <span class="routine-viz__move-name">{{ sp_mv | default: "—" | escape }}</span>
+                          {% if sp_url != "" %}
+                          <a class="routine-viz__move-link" href="{{ sp_url }}" title="View {{ sp_mv | escape }} move page" aria-label="View {{ sp_mv | escape }} move page">↗</a>
+                          {% endif %}
+                        </div>
+                      </div>
+                    {% endfor %}
+                  {% else %}
+                    {% if b_fc == "{" %}
+                      {% assign b_mv = b_entry["move"] | default: b_entry["title"] | append: "" | strip %}
+                      {% assign b_note = b_entry["note"] | append: "" | strip %}
+                      {% assign b_jazz = b_entry["jazz"] | append: "" | strip %}
+                      {% assign b_aerial = b_entry["aerial"] | append: "" | strip %}
+                      {% assign b_allow_link = true %}
+                      {% if b_entry["link"] == false %}{% assign b_allow_link = false %}{% endif %}
+                    {% else %}
+                      {% assign b_mv = b_entry | append: "" | strip %}
+                      {% assign b_note = "" %}
+                      {% assign b_jazz = "" %}
+                      {% assign b_aerial = "" %}
+                      {% assign b_allow_link = true %}
+                    {% endif %}
+
+                    {% assign b_url = "" %}
+                    {% if b_allow_link %}
+                      {% assign cand_u = b_mv | slugify | replace: "-", "_" %}
+                      {% assign cand_d = b_mv | slugify %}
+                      {% assign cand_low = b_mv | downcase %}
+                      {% for jdoc in site.jazz %}
+                        {% assign jstem = jdoc.path | split: "/" | last | replace: ".md", "" %}
+                        {% assign jtl = jdoc.title | default: "" | strip | downcase %}
+                        {% assign j_hit = false %}
+                        {% if b_jazz != "" %}
+                          {% if jstem == b_jazz or jdoc.slug == b_jazz %}{% assign j_hit = true %}{% endif %}
+                        {% elsif b_aerial == "" %}
+                          {% if jstem == cand_u or jstem == cand_d or jtl == cand_low %}{% assign j_hit = true %}{% endif %}
+                        {% endif %}
+                        {% if j_hit %}
+                          {% assign b_url = jdoc.url | relative_url %}{% break %}
+                        {% endif %}
+                      {% endfor %}
+                      {% if b_url == "" %}
+                        {% for adoc in site.aerials %}
+                          {% assign astem = adoc.path | split: "/" | last | replace: ".md", "" %}
+                          {% assign atl = adoc.title | default: "" | strip | downcase %}
+                          {% assign a_hit = false %}
+                          {% if b_aerial != "" %}
+                            {% if astem == b_aerial or adoc.slug == b_aerial %}{% assign a_hit = true %}{% endif %}
+                          {% elsif b_jazz == "" %}
+                            {% if astem == cand_d or astem == cand_u or atl == cand_low %}{% assign a_hit = true %}{% endif %}
+                          {% endif %}
+                          {% if a_hit %}
+                            {% assign b_url = adoc.url | relative_url %}{% break %}
+                          {% endif %}
+                        {% endfor %}
+                      {% endif %}
+                    {% endif %}
+
+                    {% if b_note != "" %}
+                      {% assign loc_pre = "" %}
+                      {% if rv_has_multi_sec and rv_sec_title != "" %}{% assign loc_pre = rv_sec_title | append: " · " %}{% endif %}
+                      {% assign n_lbl = loc_pre | append: "Phrase " | append: rv_phrase_num | append: ", Bar " | append: rv_bar_in_phrase | append: " (" | append: b_mv | append: ")" %}
+                      {% assign n_rec = rv_global_bar | append: "|||" | append: n_lbl | append: "|||" | append: b_note %}
+                      {% if rv_notes_accum == "" %}{% assign rv_notes_accum = n_rec %}{% else %}{% assign rv_notes_accum = rv_notes_accum | append: "~~~" | append: n_rec %}{% endif %}
+                    {% endif %}
+
+                    <div class="routine-viz__item" style="--split-beats:{{ b_beats }};">
+                      <div class="routine-viz__move-row">
+                        <span class="routine-viz__move-name">{{ b_mv | default: "—" | escape }}</span>
+                        {% if b_url != "" %}
+                        <a class="routine-viz__move-link" href="{{ b_url }}" title="View {{ b_mv | escape }} move page" aria-label="View {{ b_mv | escape }} move page">↗</a>
+                        {% endif %}
+                      </div>
+                    </div>
+                  {% endif %}
+                </div>
+              </div>
+
+              {% if rv_bar_in_phrase >= rv_sec_bpp or b_pbreak or forloop.last %}
+                  </div>
+                </div>
+                {% assign rv_phrase_num = rv_phrase_num | plus: 1 %}
+                {% assign rv_bar_in_phrase = 0 %}
+              {% endif %}
+            {% endfor %}
+          </div>
+        </div>
+        {% endif %}
+      {% endfor %}
+
+      {% if rv_notes_accum != "" %}
+      {% assign rv_note_rows = rv_notes_accum | split: "~~~" %}
+      <div class="routine-viz__notes">
+        <h4 class="routine-viz__notes-title">Notes</h4>
+        <ul class="routine-viz__notes-list">
+          {% for nr in rv_note_rows %}
+            {% assign np = nr | split: "|||" %}
+            <li class="routine-viz__note-item">
+              <button type="button" class="routine-viz__note-ref" data-note-bar="{{ np[0] }}">{{ np[1] | escape }}:</button>
+              <span>{{ np[2] | escape }}</span>
+            </li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+<script defer src="{{ '/assets/js/routine-visualizer.js' | relative_url }}"></script>
+{% endif %}

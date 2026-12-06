@@ -145,6 +145,45 @@ Each segment automatically:
     --yes
   ```
 
+### Routine Choreography Sequences & Karaoke Video Sync
+
+Choreographed routine move sequences can be stored in `_data/routines/<routine_id>.yml` (matching `_routines/<routine_id>.md` or an explicit `routine_data:` frontmatter key) and proposed interactively at `/suggest-routine-sequence/`:
+
+```yaml
+beats_per_bar: 8
+bars_per_phrase: 4
+sections:
+  - id: section_1
+    title: "Section 1"
+    bars:
+      - "Move A"
+      - move: "Move B"
+        jazz: half_break
+        note: "Optional footnote rendered below the routine chart"
+      - beats: 8
+        splits:
+          - move: "First Half"
+            beats: 4
+          - move: "Second Half"
+            beats: 4
+```
+
+YouTube clips in `_clips/<clip_id>.md` can calibrate Karaoke-style playback (including `"5-6-7-8"` pre-roll count-in, sweeping beat progress, and proactive next-move lookahead) via `routine_sync:` (calibrated interactively at `/calibrate-routine-sync/`):
+
+```yaml
+routine_sync:
+  routine: <routine_id>
+  start_time: 12.42
+  bpm: 168.0
+  lookahead_beats: 2
+  # Optional bar downbeat timestamps for live-band tempo drift:
+  # anchors:
+  #   - bar: 1
+  #     time: 12.42
+  #   - bar: 17
+  #     time: 35.20
+```
+
 ## Creating a New Collection
 
 To add a new content collection to the site:

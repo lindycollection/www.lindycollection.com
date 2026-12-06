@@ -64,6 +64,17 @@ layout: compress
         {% endfor %}
       {% endif %}
     {% endfor %}
+    {% if page.routine_sync and page.routine_sync.routine %}
+      {% assign rs_bl_id = page.routine_sync.routine | append: "" | strip %}
+      {% for cand_r in site.routines %}
+        {% assign cand_r_stem = cand_r.path | split: "/" | last | replace: ".md", "" %}
+        {% if cand_r_stem == rs_bl_id or cand_r.slug == rs_bl_id or cand_r.routine_data == rs_bl_id %}
+          {% assign cand_r_arr = site.routines | where: "url", cand_r.url %}
+          {% assign backlinks = backlinks | concat: cand_r_arr | uniq %}
+          {% break %}
+        {% endif %}
+      {% endfor %}
+    {% endif %}
   {% elsif page.collection == 'people' %}
     {% assign p_bl_stem = page.path | split: "/" | last | replace: ".md", "" %}
     {% assign p_bl_slug = page.slug | default: p_bl_stem %}
@@ -74,6 +85,34 @@ layout: compress
     {% assign backlinks = bl_a | concat: bl_b | uniq %}
   {% else %}
     {% assign backlinks = site.documents | where_exp: "doc", "doc.url != page.url" | where_exp: "doc", "doc.collection != 'clips'" | where_exp: "doc", "doc.content contains check_str" %}
+    {% assign is_move_col = false %}
+    {% if page.collection == 'jazz' or page.collection == 'aerials' %}
+      {% assign is_move_col = true %}
+    {% endif %}
+    {% if is_move_col and site.data.routines %}
+      {% assign mv_bl_stem = page.path | split: "/" | last | replace: ".md", "" | downcase %}
+      {% assign mv_bl_title = page.title | default: "" | strip | downcase %}
+      {% assign mv_tok_stem = '"' | append: mv_bl_stem | append: '"' %}
+      {% assign mv_tok_title = '"' | append: mv_bl_title | append: '"' %}
+      {% for r_doc in site.routines %}
+        {% assign r_stem = r_doc.path | split: "/" | last | replace: ".md", "" %}
+        {% assign r_dkey = r_doc.routine_data | default: r_doc.slug | default: r_stem %}
+        {% assign r_data_obj = site.data.routines[r_dkey] %}
+        {% if r_data_obj %}
+          {% assign r_json_low = r_data_obj | jsonify | downcase %}
+          {% assign mv_matched = false %}
+          {% if r_json_low contains mv_tok_stem %}
+            {% assign mv_matched = true %}
+          {% elsif mv_bl_title != "" and r_json_low contains mv_tok_title %}
+            {% assign mv_matched = true %}
+          {% endif %}
+          {% if mv_matched %}
+            {% assign r_doc_arr = site.routines | where: "url", r_doc.url %}
+            {% assign backlinks = backlinks | concat: r_doc_arr | uniq %}
+          {% endif %}
+        {% endif %}
+      {% endfor %}
+    {% endif %}
   {% endif %}
 
   {% assign effective_page_clips = page.clips %}
@@ -235,7 +274,17 @@ layout: compress
           <script async src="https://www.instagram.com/embed.js"></script>
           {% endif %}
 
+          {% if page.collection == 'clips' and page.youtube_id and page.routine_sync and page.routine_sync.routine %}
+            {% include routine_visualizer.html routine_id=page.routine_sync.routine routine_sync=page.routine_sync mode="karaoke" %}
+          {% endif %}
+
           {{ content }}
+
+          {% if page.collection == 'routines' %}
+            {% assign r_page_stem = page.path | split: "/" | last | replace: ".md", "" %}
+            {% assign r_data_key = page.routine_data | default: page.slug | default: r_page_stem %}
+            {% include routine_visualizer.html routine_id=r_data_key mode="reference" %}
+          {% endif %}
 
           {% if page.collection == 'clips' %}
             {% include video_segments_timeline.html clip=page %}

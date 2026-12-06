@@ -327,6 +327,168 @@ class TestParseSubmissionPeopleAndAssociation(unittest.TestCase):
         errors = ps.validate_all_clips(REPO_ROOT)
         self.assertEqual(errors, [], f"Clip validation errors:\n" + "\n".join(errors[:20]))
 
+    def test_routine_sequence_submission_and_guardrails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self._seed_mini_repo(repo)
+            (repo / "_jazz").mkdir(exist_ok=True)
+            (repo / "_jazz" / "half_break.md").write_text(
+                "---\nlayout: post\ntitle: Half Break\nclips: []\n---\n",
+                encoding="utf-8",
+            )
+            gh_out = repo / "gh_out_seq.txt"
+
+            routine_yaml = (
+                "beats_per_bar: 8\n"
+                "bars_per_phrase: 4\n"
+                "default_bpm: 165\n"
+                "sections:\n"
+                "  - id: chorus_1\n"
+                '    title: "Chorus 1"\n'
+                "    bars:\n"
+                '      - "Move One"\n'
+                "      - move: \"Half Break\"\n"
+                "        jazz: half_break\n"
+                '        note: "Submitted by user@example.com on count 8"\n'
+                "      - beats: 8\n"
+                "        splits:\n"
+                '          - move: "First Half"\n'
+                "            beats: 4\n"
+                '          - move: "Second Half"\n'
+                "            beats: 4\n"
+            )
+            issue_body = (
+                "---LICENSE AGREEMENT---\n"
+                "License-Identifier: CC-BY-NC-SA-4.0\n"
+                "Agreed: YES\n\n"
+                "---METADATA---\n"
+                "Submission-Type: routine-sequence\n"
+                "Contributor-Name: Test Choreo\n"
+                "Routine-ID: new_test_routine\n"
+                "Routine-Title: New Test Routine\n"
+                "Is-New-Routine: true\n\n"
+                "---SUGGESTED CONTENT---\n"
+                "Add test routine sequence.\n\n"
+                "---ROUTINE YAML---\n"
+                f"{routine_yaml}"
+                "---END SUBMISSION---\n"
+            )
+
+            prev_cwd = Path.cwd()
+            try:
+                os.chdir(repo)
+                with mock.patch.dict(
+                    os.environ,
+                    {
+                        "ISSUE_NUMBER": "105",
+                        "ISSUE_TITLE": "[Site Suggestion] Routine Sequence",
+                        "ISSUE_BODY": issue_body,
+                        "GITHUB_OUTPUT": str(gh_out),
+                    },
+                    clear=False,
+                ):
+                    ps.main()
+            finally:
+                os.chdir(prev_cwd)
+
+            self.assertIn("status=success", gh_out.read_text(encoding="utf-8"))
+            written_yaml = (repo / "_data" / "routines" / "new_test_routine.yml").read_text(encoding="utf-8")
+            self.assertNotIn("@example.com", written_yaml)
+            self.assertIn("half_break", written_yaml)
+            stub_md = (repo / "_routines" / "new_test_routine.md").read_text(encoding="utf-8")
+            self.assertTrue(stub_md.endswith("---\n"))
+
+            # Reject nested phrases:
+            with self.assertRaisesRegex(ValueError, "flat `bars:` list"):
+                ps.apply_routine_sequence_payload(
+                    "new_test_routine",
+                    "New Test Routine",
+                    False,
+                    "sections:\n  - title: C1\n    phrases:\n      - bars: ['A']\n",
+                    repo_dir=repo,
+                )
+            # Reject mismatched split beat sum
+            with self.assertRaisesRegex(ValueError, "split beats sum"):
+                ps.apply_routine_sequence_payload(
+                    "new_test_routine",
+                    "New Test Routine",
+                    False,
+                    "bars:\n  - beats: 8\n    splits:\n      - move: A\n        beats: 4\n      - move: B\n        beats: 2\n",
+                    repo_dir=repo,
+                )
+
+    def test_routine_sync_submission_and_guardrails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self._seed_mini_repo(repo)
+            (repo / "_routines").mkdir(exist_ok=True)
+            (repo / "_routines" / "test_routine.md").write_text(
+                "---\nlayout: post\ntitle: Test Routine\nclips: []\n---\n",
+                encoding="utf-8",
+            )
+            gh_out = repo / "gh_out_sync.txt"
+
+            sync_yaml = (
+                "routine: test_routine\n"
+                "start_time: 12.42\n"
+                "bpm: 168.5\n"
+                "lookahead_beats: 4\n"
+                "anchors:\n"
+                "  - bar: 1\n"
+                "    time: 12.42\n"
+                "  - bar: 5\n"
+                "    time: 23.81\n"
+            )
+            issue_body = (
+                "---LICENSE AGREEMENT---\n"
+                "License-Identifier: CC-BY-NC-SA-4.0\n"
+                "Agreed: YES\n\n"
+                "---METADATA---\n"
+                "Submission-Type: routine-sync\n"
+                "Contributor-Name: Sync Tester\n"
+                "Existing-Clip: sample_olf\n"
+                "Routine-ID: test_routine\n\n"
+                "---SUGGESTED CONTENT---\n"
+                "Calibrated bar anchors.\n\n"
+                "---ROUTINE SYNC YAML---\n"
+                f"{sync_yaml}"
+                "---END SUBMISSION---\n"
+            )
+
+            prev_cwd = Path.cwd()
+            try:
+                os.chdir(repo)
+                with mock.patch.dict(
+                    os.environ,
+                    {
+                        "ISSUE_NUMBER": "106",
+                        "ISSUE_TITLE": "[Site Suggestion] Routine Sync",
+                        "ISSUE_BODY": issue_body,
+                        "GITHUB_OUTPUT": str(gh_out),
+                    },
+                    clear=False,
+                ):
+                    ps.main()
+            finally:
+                os.chdir(prev_cwd)
+
+            self.assertIn("status=success", gh_out.read_text(encoding="utf-8"))
+            fm, body = ps.load_yaml_frontmatter_and_body(repo / "_clips" / "sample_olf.md")
+            self.assertEqual(fm["routine_sync"]["routine"], "test_routine")
+            self.assertAlmostEqual(fm["routine_sync"]["start_time"], 12.42)
+            self.assertAlmostEqual(fm["routine_sync"]["bpm"], 168.5)
+            self.assertEqual(fm["routine_sync"]["lookahead_beats"], 4)
+            self.assertEqual(len(fm["routine_sync"]["anchors"]), 2)
+            self.assertIn("Stephen Sayer", body)
+
+            # Reject non-monotonic anchor timestamps
+            with self.assertRaisesRegex(ValueError, "strictly greater"):
+                ps.apply_routine_sync_payload(
+                    repo / "_clips" / "sample_olf.md",
+                    "routine: test_routine\nstart_time: 10\nbpm: 160\nanchors:\n  - bar: 1\n    time: 10\n  - bar: 2\n    time: 9.5\n",
+                    repo_dir=repo,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

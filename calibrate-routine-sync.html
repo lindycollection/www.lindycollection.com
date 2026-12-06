@@ -1,0 +1,200 @@
+---
+layout: page
+title: Calibrate Clip Routine Sync
+permalink: /calibrate-routine-sync/
+---
+
+{% include submission_styles.html %}
+<link rel="stylesheet" href="{{ '/assets/css/routine-editor.css' | relative_url }}?v={{ site.time | date: '%s' }}">
+
+{% capture rc_catalog_json %}{
+  "routines": [
+    {% assign first_r = true %}
+    {% for rdoc in site.routines %}
+      {% assign rstem = rdoc.path | split: "/" | last | replace: ".md", "" %}
+      {% assign rdkey = rdoc.routine_data | default: rdoc.slug | default: rstem %}
+      {% unless first_r %},{% endunless %}{% assign first_r = false %}
+      {"id": {{ rdkey | jsonify }}, "stem": {{ rstem | jsonify }}, "title": {{ rdoc.title | default: rstem | jsonify }}, "url": {{ rdoc.url | relative_url | jsonify }}, "clips": {{ rdoc.clips | default: empty | jsonify }}}
+    {% endfor %}
+  ],
+  "routineData": {{ site.data.routines | default: empty | jsonify | replace: '</', '<\/' }},
+  "clips": [
+    {% assign first_c = true %}
+    {% for c in site.clips %}
+      {% if c.youtube_id and c.youtube_id != "" %}
+        {% assign cstem = c.path | split: "/" | last | replace: ".md", "" %}
+        {% assign cid = c.clip_id | default: cstem %}
+        {% unless first_c %},{% endunless %}{% assign first_c = false %}
+        {"id": {{ cid | jsonify }}, "title": {{ c.title | default: cid | jsonify }}, "url": {{ c.url | relative_url | jsonify }}, "yt": {{ c.youtube_id | jsonify }}{% if c.start_time != nil and c.start_time != "" %}, "st": {{ c.start_time | jsonify }}{% endif %}{% if c.end_time != nil and c.end_time != "" %}, "et": {{ c.end_time | jsonify }}{% endif %}{% if c.routines %}, "routines": {{ c.routines | jsonify }}{% endif %}{% if c.routine_sync %}, "routineSync": {{ c.routine_sync | jsonify }}{% endif %}}
+      {% endif %}
+    {% endfor %}
+  ],
+  "moves": [
+    {% assign first_m = true %}
+    {% for jdoc in site.jazz %}
+      {% assign jstem = jdoc.path | split: "/" | last | replace: ".md", "" %}
+      {% unless first_m %},{% endunless %}{% assign first_m = false %}
+      {"col": "jazz", "id": {{ jstem | jsonify }}, "title": {{ jdoc.title | default: jstem | jsonify }}, "url": {{ jdoc.url | relative_url | jsonify }}}
+    {% endfor %}
+    {% for adoc in site.aerials %}
+      {% assign astem = adoc.path | split: "/" | last | replace: ".md", "" %}
+      {% unless first_m %},{% endunless %}{% assign first_m = false %}
+      {"col": "aerials", "id": {{ astem | jsonify }}, "title": {{ adoc.title | default: astem | jsonify }}, "url": {{ adoc.url | relative_url | jsonify }}}
+    {% endfor %}
+  ]
+}{% endcapture %}
+<script id="routineCalibratorCatalog" type="application/json">{{ rc_catalog_json | replace: '</', '<\/' }}</script>
+
+<div class="submission-container">
+  <p class="submission-intro">
+    Calibrate Karaoke choreography timing for an existing YouTube clip. Play the video and tap the <strong>"1"</strong> of each 8-count bar to automatically fit swing BPM (or preserve bar anchors for live-band tempo drift), preview the moving highlight and proactive next-move cue live, and submit via GitHub or Email under <strong>CC-BY-NC-SA 4.0</strong>.
+  </p>
+
+  <div class="sub-nav-banner sub-nav-banner--green">
+    <span>🎼</span>
+    <span>Need to create or edit a routine's choreography bars first? Open the <a id="linkToRoutineEditor" href="{{ '/suggest-routine-sequence/' | relative_url }}">Routine Sequence Editor</a>.</span>
+  </div>
+
+  <form id="routineSyncForm" data-site-email="{{ site.email }}" data-github-repo="{{ site.github.repository }}" novalidate>
+    <div class="submission-form-group">
+      <label for="contributorName">Contributor Name or Handle <span class="required-star">*</span></label>
+      <input type="text" id="contributorName" class="submission-input" required placeholder="e.g., Jane Doe or SavoyDancer" autocomplete="name">
+      <span class="field-error-msg" id="err-contributorName">Please provide your name or handle.</span>
+    </div>
+
+    <div class="submission-grid-2">
+      <div class="submission-form-group">
+        <label for="syncClipSelect">Existing YouTube Clip <span class="required-star">*</span></label>
+        <input type="search" id="syncClipFilter" class="submission-input" style="margin-bottom: 6px;" placeholder="🔍 Filter clips by title, clip ID, or YouTube ID…">
+        <select id="syncClipSelect" class="submission-select">
+          <option value="">-- Select a YouTube Clip --</option>
+        </select>
+        <span class="field-error-msg" id="err-syncClipSelect">Please select an existing YouTube clip.</span>
+      </div>
+
+      <div class="submission-form-group">
+        <label for="syncRoutineSelect">Routine Sequence <span class="required-star">*</span></label>
+        <select id="syncRoutineSelect" class="submission-select">
+          <option value="">-- Select a Routine Sequence --</option>
+        </select>
+        <span class="field-hint" id="syncRoutineHint">Includes published sequences and any local browser drafts saved in the Routine Sequence Editor.</span>
+        <span class="field-error-msg" id="err-syncRoutineSelect">Please select a routine with a defined choreography sequence.</span>
+      </div>
+    </div>
+
+    <div id="rcSectionsGroup" class="submission-form-group" style="display: none;">
+      <label>Performed Sections in This Clip</label>
+      <div id="rcSectionsChecks" class="rc-sections-checks"></div>
+      <span class="field-hint">Uncheck any sections skipped in this video clip.</span>
+    </div>
+
+    <div id="rcCalibrationWorkspace" style="display: none;">
+      <div class="rc-player-grid">
+        <div>
+          <div class="rc-video-wrap">
+            <div id="rcYoutubePlayer"></div>
+          </div>
+          <div style="margin-top: 8px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+            <div style="display: inline-flex; gap: 6px; flex-wrap: wrap;">
+              <button type="button" class="re-btn re-btn--sm" data-speed="1">1x Speed</button>
+              <button type="button" class="re-btn re-btn--sm" data-speed="0.75">0.75x Speed</button>
+              <button type="button" class="re-btn re-btn--sm" data-speed="0.5">0.5x Speed</button>
+            </div>
+            <button type="button" id="btnSeekPreRoll" class="re-btn re-btn--sm">⏮ Play from 5-6-7-8 Count-In</button>
+          </div>
+        </div>
+
+        <div class="rc-recorder-card">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px;">
+            <strong style="color: #1e293b; font-size: 0.92rem;">Tap-Each-Bar Recorder</strong>
+            <div style="display: inline-flex; gap: 4px;">
+              <button type="button" id="btnPrevTargetBar" class="re-btn re-btn--sm" title="Target previous bar">◄</button>
+              <span id="rcTargetBarBadge" style="font-size: 0.8rem; font-weight: 700; padding: 3px 8px; background: #e2e8f0; border-radius: 4px;">Bar 1</span>
+              <button type="button" id="btnNextTargetBar" class="re-btn re-btn--sm" title="Target next bar">►</button>
+            </div>
+          </div>
+          <div id="rcNextBarMovePrompt" class="rc-next-prompt">Next tap: <strong>Bar 1</strong></div>
+
+          <button type="button" id="btnTapBarOne" class="rc-tap-btn">
+            🥁 Tap "1" of Bar 1 (or press M)
+          </button>
+
+          <div style="display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+            <button type="button" id="btnUndoLastTap" class="re-btn re-btn--sm">⌫ Undo Last Tap</button>
+            <button type="button" id="btnClearAllTaps" class="re-btn re-btn--sm re-btn--danger">🗑 Clear Taps</button>
+          </div>
+
+          <div id="rcFitSummary" class="rc-fit-box">
+            Play the video and tap the button (or press <kbd>M</kbd>) on beat <strong>1</strong> of each 8-count bar to auto-fit start time &amp; BPM.
+          </div>
+
+          <div style="margin-top: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 0.82rem; color: #1e293b;">
+            <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
+              <input type="radio" name="syncFitMode" value="steady" checked>
+              <span><strong>Auto-fit steady BPM</strong> (clean <code>start_time</code> + <code>bpm</code>)</span>
+            </label>
+            <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
+              <input type="radio" name="syncFitMode" value="anchors">
+              <span><strong>Keep bar anchors</strong> (compensates live-band tempo drift)</span>
+            </label>
+          </div>
+
+          <div id="rcTapsList" class="rc-taps-list">
+            <div class="rc-taps-empty">No bar taps recorded yet.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="re-preview-box rc-karaoke-preview-box">
+        <div class="re-preview-box__head">
+          <strong style="color: #1e293b; font-size: 0.95rem;">Live Karaoke Sync Preview</strong>
+          <span style="font-size: 0.78rem; color: #64748b;">Scrolls internally — player and tap button above stay locked in place</span>
+        </div>
+        <div id="rcKaraokePreviewMount"></div>
+      </div>
+
+      <div class="submission-grid-2" style="grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));">
+        <div class="submission-form-group">
+          <div class="field-label-row">
+            <label for="syncStartTime">Beat 1 Start Time (sec) <span class="required-star">*</span></label>
+            <button type="button" id="btnSetBeat1Now" class="inline-action-btn">⏱ Player time</button>
+          </div>
+          <div style="display: flex; gap: 4px; align-items: center;">
+            <input type="number" id="syncStartTime" class="submission-input" step="0.01" min="0" value="0">
+            <button type="button" class="re-btn re-btn--sm" data-nudge="-0.02">-0.02s</button>
+            <button type="button" class="re-btn re-btn--sm" data-nudge="0.02">+0.02s</button>
+          </div>
+        </div>
+
+        <div class="submission-form-group">
+          <label for="syncBpm">Tempo (Swing BPM) <span class="required-star">*</span></label>
+          <input type="number" id="syncBpm" class="submission-input" step="0.1" min="40" max="350" value="160">
+          <span class="field-hint">8 beats = 1 eight-count bar.</span>
+        </div>
+
+        <div class="submission-form-group">
+          <label for="syncLookahead">Default Proactive Cue</label>
+          <select id="syncLookahead" class="submission-select">
+            <option value="2" selected>2 beats ahead (Recommended)</option>
+            <option value="4">4 beats ahead</option>
+            <option value="0">Off</option>
+          </select>
+        </div>
+
+        <div class="submission-form-group" style="display: flex; flex-direction: column; justify-content: flex-end;">
+          <button type="button" id="btnCopySyncYaml" class="re-btn" style="height: 40px;">📋 Copy routine_sync YAML</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="submission-form-group">
+      <label for="syncNotes">Calibration Notes (optional)</label>
+      <textarea id="syncNotes" class="submission-textarea" rows="2" placeholder="Optional notes for reviewers (e.g., starts after 4-bar trumpet intro)..."></textarea>
+    </div>
+
+    {% include submission_actions.html %}
+  </form>
+</div>
+
+<script src="{{ '/assets/js/routine-visualizer.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>
+<script src="{{ '/assets/js/routine-calibrator.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>

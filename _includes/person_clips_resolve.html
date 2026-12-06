@@ -126,6 +126,25 @@
       {% endif %}
     {% endfor %}
   {% endif %}
+  {% if pcr_col == "routines" %}
+    {% if pf_clips_routine_sync %}{% assign pcr_sync_cands = pf_clips_routine_sync %}{% else %}{% assign pcr_sync_cands = site.clips | where_exp: "c", "c.routine_sync" %}{% endif %}
+    {% for pcr_sclip in pcr_sync_cands %}
+      {% assign pcr_srid = pcr_sclip.routine_sync.routine | append: "" | strip %}
+      {% if pcr_srid != "" %}
+        {% if pcr_srid == pcr_target_id or pcr_srid == pcr_stem or pcr_srid == pcr_slug or pcr_srid == pcr_doc.routine_data %}
+          {% assign pcr_scstem = pcr_sclip.path | split: "/" | last | replace: ".md", "" %}
+          {% assign pcr_scid = pcr_sclip.clip_id | default: pcr_sclip.slug | default: pcr_scstem | strip %}
+          {% if pcr_scid != "" %}
+            {% assign pcr_sctok = "|" | append: pcr_scid | append: "|" %}
+            {% unless pcr_seen contains pcr_sctok %}
+              {% assign pcr_seen = pcr_seen | append: pcr_scid | append: "|" %}
+              {% if pcr_ids_str == "" %}{% assign pcr_ids_str = pcr_scid %}{% else %}{% assign pcr_ids_str = pcr_ids_str | append: "," | append: pcr_scid %}{% endif %}
+            {% endunless %}
+          {% endif %}
+        {% endif %}
+      {% endif %}
+    {% endfor %}
+  {% endif %}
 {% endif %}
 
 {% if include.clips_with_segments %}

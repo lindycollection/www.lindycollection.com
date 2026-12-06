@@ -503,6 +503,413 @@ def apply_segments_and_stubs_payload(
     return created_stubs, clip_modified, summary_md
 
 
+def _clean_fenced_yaml(raw_str: str) -> str:
+    cleaned = str(raw_str or "").strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:ya?ml)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+    return cleaned
+
+
+def _validate_and_normalize_bar_list(
+    raw_bars: Any,
+    default_bpb: float | int,
+    catalog_ids: dict[str, set[str]],
+    ctx_prefix: str,
+) -> tuple[list[Any], int]:
+    if not isinstance(raw_bars, list) or not raw_bars:
+        raise ValueError(f"{ctx_prefix} must include a non-empty `bars` list.")
+    out_bars: list[Any] = []
+    for idx, bar in enumerate(raw_bars, 1):
+        b_ctx = f"{ctx_prefix}.bars[{idx}]"
+        if isinstance(bar, str):
+            mv = sanitize_no_email(bar.strip())
+            if not mv:
+                raise ValueError(f"{b_ctx}: move string cannot be empty.")
+            out_bars.append(mv)
+            continue
+        if not isinstance(bar, dict):
+            raise ValueError(f"{b_ctx}: expected a move string or mapping object.")
+        if "phrases" in bar:
+            raise ValueError(f"{b_ctx}: nested `phrases` is not supported; use a flat `bars` list.")
+
+        raw_beats = bar.get("beats", default_bpb)
+        if isinstance(raw_beats, bool) or not isinstance(raw_beats, (int, float)) or raw_beats <= 0 or raw_beats > 64:
+            raise ValueError(f"{b_ctx}: `beats` must be a positive number <= 64.")
+        bar_beats: int | float = int(raw_beats) if float(raw_beats).is_integer() else round(float(raw_beats), 2)
+        phrase_break = bool(bar.get("phrase_break"))
+
+        if "splits" in bar and bar["splits"] is not None:
+            raw_splits = bar["splits"]
+            if not isinstance(raw_splits, list) or not raw_splits:
+                raise ValueError(f"{b_ctx}.splits must be a non-empty list.")
+            norm_splits: list[dict[str, Any]] = []
+            beat_sum = 0.0
+            for s_idx, sp in enumerate(raw_splits, 1):
+                s_ctx = f"{b_ctx}.splits[{s_idx}]"
+                if not isinstance(sp, dict):
+                    raise ValueError(f"{s_ctx}: split entry must be an object with `move` and `beats`.")
+                sp_mv = sanitize_no_email(str(sp.get("move") or "").strip())
+                if not sp_mv:
+                    raise ValueError(f"{s_ctx}: `move` is required.")
+                sp_b_raw = sp.get("beats")
+                if isinstance(sp_b_raw, bool) or not isinstance(sp_b_raw, (int, float)) or sp_b_raw <= 0:
+                    raise ValueError(f"{s_ctx}: `beats` must be a positive number.")
+                sp_b: int | float = int(sp_b_raw) if float(sp_b_raw).is_integer() else round(float(sp_b_raw), 2)
+                beat_sum += float(sp_b)
+                sp_out: dict[str, Any] = {"move": sp_mv, "beats": sp_b}
+                if sp.get("jazz"):
+                    j_slug = slugify_collection_id(str(sp["jazz"]), sep="_")
+                    j_dash = slugify_collection_id(str(sp["jazz"]), sep="-")
+                    if str(sp["jazz"]) in catalog_ids["jazz"]:
+                        sp_out["jazz"] = str(sp["jazz"])
+                    elif j_slug in catalog_ids["jazz"]:
+                        sp_out["jazz"] = j_slug
+                    elif j_dash in catalog_ids["jazz"]:
+                        sp_out["jazz"] = j_dash
+                    else:
+                        raise ValueError(f"{s_ctx}: unknown `jazz` move ID `{sp['jazz']}`.")
+                if sp.get("aerial"):
+                    a_dash = slugify_collection_id(str(sp["aerial"]), sep="-")
+                    a_slug = slugify_collection_id(str(sp["aerial"]), sep="_")
+                    if str(sp["aerial"]) in catalog_ids["aerials"]:
+                        sp_out["aerial"] = str(sp["aerial"])
+                    elif a_dash in catalog_ids["aerials"]:
+                        sp_out["aerial"] = a_dash
+                    elif a_slug in catalog_ids["aerials"]:
+                        sp_out["aerial"] = a_slug
+                    else:
+                        raise ValueError(f"{s_ctx}: unknown `aerial` move ID `{sp['aerial']}`.")
+                if sp.get("link") is False:
+                    sp_out["link"] = False
+                if sp.get("note"):
+                    n_clean = sanitize_no_email(str(sp["note"]).replace("\n", " ").strip())
+                    if n_clean:
+                        sp_out["note"] = n_clean
+                norm_splits.append(sp_out)
+
+            if abs(beat_sum - float(bar_beats)) > 0.01:
+                raise ValueError(
+                    f"{b_ctx}: split beats sum to {beat_sum:g}, expected bar `beats` ({bar_beats})."
+                )
+            b_split_out: dict[str, Any] = {"beats": bar_beats}
+            if phrase_break:
+                b_split_out["phrase_break"] = True
+            b_split_out["splits"] = norm_splits
+            out_bars.append(b_split_out)
+        else:
+            mv = sanitize_no_email(str(bar.get("move") or "").strip())
+            if not mv:
+                raise ValueError(f"{b_ctx}: `move` is required.")
+            note_clean = sanitize_no_email(str(bar.get("note") or "").replace("\n", " ").strip()) if bar.get("note") else ""
+            j_val = ""
+            if bar.get("jazz"):
+                j_slug = slugify_collection_id(str(bar["jazz"]), sep="_")
+                j_dash = slugify_collection_id(str(bar["jazz"]), sep="-")
+                if str(bar["jazz"]) in catalog_ids["jazz"]:
+                    j_val = str(bar["jazz"])
+                elif j_slug in catalog_ids["jazz"]:
+                    j_val = j_slug
+                elif j_dash in catalog_ids["jazz"]:
+                    j_val = j_dash
+                else:
+                    raise ValueError(f"{b_ctx}: unknown `jazz` move ID `{bar['jazz']}`.")
+            a_val = ""
+            if bar.get("aerial"):
+                a_dash = slugify_collection_id(str(bar["aerial"]), sep="-")
+                a_slug = slugify_collection_id(str(bar["aerial"]), sep="_")
+                if str(bar["aerial"]) in catalog_ids["aerials"]:
+                    a_val = str(bar["aerial"])
+                elif a_dash in catalog_ids["aerials"]:
+                    a_val = a_dash
+                elif a_slug in catalog_ids["aerials"]:
+                    a_val = a_slug
+                else:
+                    raise ValueError(f"{b_ctx}: unknown `aerial` move ID `{bar['aerial']}`.")
+            link_false = bar.get("link") is False
+            if bar_beats == default_bpb and not note_clean and not j_val and not a_val and not link_false and not phrase_break:
+                out_bars.append(mv)
+            else:
+                b_out: dict[str, Any] = {"move": mv}
+                if bar_beats != default_bpb:
+                    b_out["beats"] = bar_beats
+                if j_val:
+                    b_out["jazz"] = j_val
+                if a_val:
+                    b_out["aerial"] = a_val
+                if link_false:
+                    b_out["link"] = False
+                if note_clean:
+                    b_out["note"] = note_clean
+                if phrase_break:
+                    b_out["phrase_break"] = True
+                out_bars.append(b_out)
+
+    return out_bars, len(out_bars)
+
+
+def apply_routine_sequence_payload(
+    routine_id: str,
+    routine_title: str,
+    is_new_routine: bool,
+    raw_yaml_str: str,
+    repo_dir: str | Path = ".",
+) -> tuple[list[str], list[str], str]:
+    """
+    Validate and write `_data/routines/<routine_id>.yml` (plus optional frontmatter-only `_routines/<routine_id>.md` stub).
+    Returns (created_relpaths, modified_relpaths, summary_markdown).
+    """
+    cleaned = _clean_fenced_yaml(raw_yaml_str)
+    if not cleaned:
+        raise ValueError("Missing routine choreography YAML in `---ROUTINE YAML---` section.")
+    try:
+        payload = yaml.safe_load(cleaned)
+    except yaml.YAMLError as exc:
+        raise ValueError(f"Invalid YAML in `---ROUTINE YAML---`: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("Routine YAML must be a mapping object.")
+    if "phrases" in payload:
+        raise ValueError("Nested `phrases:` is not supported; use a flat `bars:` list.")
+
+    root = Path(repo_dir)
+    catalog_ids = build_repo_catalog(root)
+    r_slug = slugify_collection_id(routine_id, sep="_")
+    if not r_slug:
+        raise ValueError("Valid `Routine-ID` is required.")
+
+    created_rel: list[str] = []
+    modified_rel: list[str] = []
+
+    if r_slug not in catalog_ids["routines"]:
+        if not is_new_routine:
+            raise ValueError(
+                f"Routine `{r_slug}` does not exist in `_routines/`. Enable new routine creation with a title to create a stub."
+            )
+        clean_title = sanitize_no_email(str(routine_title or "").strip())
+        if not clean_title:
+            raise ValueError("`Routine-Title` is required when proposing a new routine.")
+        stub_rel = f"_routines/{r_slug}.md"
+        stub_abs = root / stub_rel
+        if not stub_abs.exists():
+            stub_abs.parent.mkdir(parents=True, exist_ok=True)
+            stub_md = dump_yaml_frontmatter_and_body({"layout": "post", "title": clean_title, "clips": []}, body="")
+            stub_abs.write_text(stub_md, encoding="utf-8")
+            created_rel.append(stub_rel)
+
+    raw_bpb = payload.get("beats_per_bar", 8)
+    if isinstance(raw_bpb, bool) or not isinstance(raw_bpb, (int, float)) or raw_bpb < 1 or raw_bpb > 32:
+        raise ValueError("`beats_per_bar` must be between 1 and 32.")
+    bpb: int | float = int(raw_bpb) if float(raw_bpb).is_integer() else round(float(raw_bpb), 2)
+
+    raw_bpp = payload.get("bars_per_phrase", 4)
+    if isinstance(raw_bpp, bool) or not isinstance(raw_bpp, int) or raw_bpp < 1 or raw_bpp > 32:
+        raise ValueError("`bars_per_phrase` must be an integer between 1 and 32.")
+
+    normalized: dict[str, Any] = {
+        "beats_per_bar": bpb,
+        "bars_per_phrase": raw_bpp,
+    }
+    if payload.get("default_bpm") is not None:
+        raw_bpm = payload["default_bpm"]
+        if isinstance(raw_bpm, bool) or not isinstance(raw_bpm, (int, float)) or raw_bpm < 40 or raw_bpm > 350:
+            raise ValueError("`default_bpm` must be between 40 and 350.")
+        normalized["default_bpm"] = int(raw_bpm) if float(raw_bpm).is_integer() else round(float(raw_bpm), 1)
+
+    total_bars = 0
+    if "sections" in payload and payload["sections"] is not None:
+        raw_secs = payload["sections"]
+        if not isinstance(raw_secs, list) or not raw_secs:
+            raise ValueError("`sections` must be a non-empty list when provided.")
+        norm_secs: list[dict[str, Any]] = []
+        for s_idx, sec in enumerate(raw_secs, 1):
+            s_ctx = f"sections[{s_idx}]"
+            if not isinstance(sec, dict):
+                raise ValueError(f"{s_ctx} must be an object.")
+            if "phrases" in sec:
+                raise ValueError(f"{s_ctx}: nested `phrases:` is not supported; use a flat `bars:` list.")
+            s_title = sanitize_no_email(str(sec.get("title") or "").strip())
+            s_id = slugify_collection_id(str(sec.get("id") or s_title or f"section_{s_idx}"), sep="_")
+            sec_out: dict[str, Any] = {"id": s_id, "title": s_title}
+            if sec.get("bars_per_phrase") is not None:
+                sbpp = sec["bars_per_phrase"]
+                if isinstance(sbpp, bool) or not isinstance(sbpp, int) or sbpp < 1 or sbpp > 32:
+                    raise ValueError(f"{s_ctx}.bars_per_phrase must be an integer between 1 and 32.")
+                if sbpp != raw_bpp:
+                    sec_out["bars_per_phrase"] = sbpp
+            if sec.get("phrase_labels") is not None:
+                pls = sec["phrase_labels"]
+                if not isinstance(pls, list):
+                    raise ValueError(f"{s_ctx}.phrase_labels must be a list of strings.")
+                sec_out["phrase_labels"] = [sanitize_no_email(str(x).strip()) for x in pls]
+            bars_out, cnt = _validate_and_normalize_bar_list(sec.get("bars"), bpb, catalog_ids, s_ctx)
+            sec_out["bars"] = bars_out
+            total_bars += cnt
+            norm_secs.append(sec_out)
+        normalized["sections"] = norm_secs
+    elif "bars" in payload and payload["bars"] is not None:
+        if payload.get("phrase_labels") is not None:
+            if not isinstance(payload["phrase_labels"], list):
+                raise ValueError("`phrase_labels` must be a list of strings.")
+            normalized["phrase_labels"] = [sanitize_no_email(str(x).strip()) for x in payload["phrase_labels"]]
+        bars_out, total_bars = _validate_and_normalize_bar_list(payload["bars"], bpb, catalog_ids, "routine")
+        normalized["bars"] = bars_out
+    else:
+        raise ValueError("Routine YAML must define either `sections:` or top-level `bars:`.")
+
+    data_rel = f"_data/routines/{r_slug}.yml"
+    data_abs = root / data_rel
+    existed = data_abs.exists()
+    orig_text = data_abs.read_text(encoding="utf-8") if existed else ""
+    new_text = yaml.dump(
+        normalized,
+        Dumper=_ClipSafeDumper,
+        sort_keys=False,
+        allow_unicode=True,
+        default_flow_style=False,
+        width=1000,
+    )
+    if new_text != orig_text:
+        data_abs.parent.mkdir(parents=True, exist_ok=True)
+        data_abs.write_text(new_text, encoding="utf-8")
+        if existed:
+            modified_rel.append(data_rel)
+        else:
+            created_rel.append(data_rel)
+
+    summary_md = f"- **Routine Sequence:** `{data_rel}` ({total_bars} bar(s))\n"
+    if f"_routines/{r_slug}.md" in created_rel:
+        summary_md += f"- **New Routine Stub:** `_routines/{r_slug}.md`\n"
+    return created_rel, modified_rel, summary_md
+
+
+def apply_routine_sync_payload(
+    clip_file: str | Path,
+    raw_sync_yaml_str: str,
+    routine_id_meta: str = "",
+    repo_dir: str | Path = ".",
+) -> tuple[list[str], bool, str]:
+    """
+    Validate and write `routine_sync:` into an existing YouTube clip markdown file.
+    Returns (extra_modified_files, clip_modified, summary_markdown).
+    """
+    cleaned = _clean_fenced_yaml(raw_sync_yaml_str)
+    if not cleaned:
+        raise ValueError("Missing calibration YAML in `---ROUTINE SYNC YAML---` section.")
+    try:
+        parsed = yaml.safe_load(cleaned)
+    except yaml.YAMLError as exc:
+        raise ValueError(f"Invalid YAML in `---ROUTINE SYNC YAML---`: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError("Routine sync payload must be a YAML mapping.")
+    if isinstance(parsed.get("routine_sync"), dict):
+        parsed = parsed["routine_sync"]
+
+    root = Path(repo_dir)
+    clip_path = Path(clip_file)
+    if not clip_path.is_absolute():
+        clip_path = root / clip_path
+    if not clip_path.is_file():
+        raise ValueError(f"Target clip file `{clip_file}` does not exist.")
+
+    orig_text = clip_path.read_text(encoding="utf-8")
+    orig_fm, orig_body = load_yaml_frontmatter_and_body(clip_path)
+    if not orig_fm.get("youtube_id"):
+        raise ValueError("Routine Karaoke sync is supported for YouTube clips only (`youtube_id` required).")
+
+    catalog_ids = build_repo_catalog(root)
+    r_slug = slugify_collection_id(str(parsed.get("routine") or routine_id_meta or ""), sep="_")
+    if not r_slug:
+        raise ValueError("`routine` identifier is required in `routine_sync`.")
+    has_routine_doc = r_slug in catalog_ids["routines"]
+    has_routine_data = (root / "_data" / "routines" / f"{r_slug}.yml").is_file()
+    if not has_routine_doc and not has_routine_data:
+        raise ValueError(f"Unknown routine `{r_slug}` (not found in `_routines/` or `_data/routines/`).")
+
+    raw_st = parsed.get("start_time")
+    if raw_st is None or isinstance(raw_st, bool):
+        raise ValueError("`start_time` is required in `routine_sync`.")
+    try:
+        st_val = float(raw_st) if isinstance(raw_st, (int, float)) else float(str(raw_st).strip().rstrip("s"))
+    except ValueError as exc:
+        raise ValueError(f"Invalid `start_time`: {raw_st!r}") from exc
+    if st_val < 0:
+        raise ValueError("`start_time` must be >= 0.")
+
+    raw_bpm = parsed.get("bpm")
+    if raw_bpm is None or isinstance(raw_bpm, bool) or not isinstance(raw_bpm, (int, float)):
+        raise ValueError("`bpm` is required and must be a number.")
+    bpm_val = float(raw_bpm)
+    if bpm_val < 40 or bpm_val > 350:
+        raise ValueError("`bpm` must be between 40 and 350.")
+
+    sync_out: dict[str, Any] = {
+        "routine": r_slug,
+        "start_time": int(st_val) if st_val.is_integer() else round(st_val, 2),
+        "bpm": int(bpm_val) if bpm_val.is_integer() else round(bpm_val, 1),
+    }
+
+    if parsed.get("lookahead_beats") is not None:
+        lb = parsed["lookahead_beats"]
+        if isinstance(lb, bool) or not isinstance(lb, (int, float)) or lb < 0 or lb > 16:
+            raise ValueError("`lookahead_beats` must be between 0 and 16.")
+        lb_clean = int(lb) if float(lb).is_integer() else round(float(lb), 1)
+        if lb_clean != 2:
+            sync_out["lookahead_beats"] = lb_clean
+
+    if parsed.get("sections") is not None:
+        secs = parsed["sections"]
+        if not isinstance(secs, list):
+            raise ValueError("`sections` in `routine_sync` must be a list of section IDs.")
+        clean_secs = [slugify_collection_id(str(s), sep="_") for s in secs if str(s).strip()]
+        if clean_secs:
+            sync_out["sections"] = clean_secs
+
+    if parsed.get("anchors") is not None:
+        raw_anchors = parsed["anchors"]
+        if not isinstance(raw_anchors, list):
+            raise ValueError("`anchors` in `routine_sync` must be a list.")
+        clean_anchors: list[dict[str, Any]] = []
+        prev_bar = 0
+        prev_time = -1.0
+        for a_idx, anc in enumerate(raw_anchors, 1):
+            if not isinstance(anc, dict):
+                raise ValueError(f"anchors[{a_idx}] must be an object with `bar` and `time`.")
+            b_raw = anc.get("bar")
+            t_raw = anc.get("time")
+            if isinstance(b_raw, bool) or not isinstance(b_raw, int) or b_raw < 1:
+                raise ValueError(f"anchors[{a_idx}].bar must be an integer >= 1.")
+            if isinstance(t_raw, bool) or not isinstance(t_raw, (int, float)) or float(t_raw) < 0:
+                raise ValueError(f"anchors[{a_idx}].time must be a number >= 0.")
+            t_f = float(t_raw)
+            if b_raw <= prev_bar:
+                raise ValueError(f"anchors[{a_idx}].bar ({b_raw}) must be strictly greater than previous bar ({prev_bar}).")
+            if t_f <= prev_time:
+                raise ValueError(f"anchors[{a_idx}].time ({t_f}) must be strictly greater than previous time ({prev_time}).")
+            prev_bar = b_raw
+            prev_time = t_f
+            clean_anchors.append({
+                "bar": b_raw,
+                "time": int(t_f) if t_f.is_integer() else round(t_f, 2),
+            })
+        if clean_anchors:
+            sync_out["anchors"] = clean_anchors
+
+    new_fm = dict(orig_fm)
+    new_fm["routine_sync"] = sync_out
+    updated_md = dump_yaml_frontmatter_and_body(new_fm, body=orig_body)
+    clip_modified = updated_md != orig_text
+    if clip_modified:
+        clip_path.write_text(updated_md, encoding="utf-8")
+
+    rel_clip = os.path.relpath(clip_path, root)
+    anchor_info = f", {len(sync_out.get('anchors', []))} anchor(s)" if sync_out.get("anchors") else ""
+    summary_md = (
+        f"- **Clip Routine Sync Updated:** `{rel_clip}` "
+        f"(routine `{r_slug}`, start `{sync_out['start_time']}s`, `{sync_out['bpm']} BPM`{anchor_info})\n"
+    )
+    return [], clip_modified, summary_md
+
+
 def validate_all_clips(repo_dir: str | Path = ".") -> list[str]:
     """Validate all `_clips/*.md` files for timestamp bounds, unique segment IDs, and catalog cross-references."""
     root = Path(repo_dir)
@@ -927,6 +1334,8 @@ def parse_submission_sections(body: str) -> dict:
         '---METADATA---': 'metadata',
         '---SUGGESTED CONTENT---': 'content',
         '---SEGMENTS JSON---': 'segments_json',
+        '---ROUTINE YAML---': 'routine_yaml',
+        '---ROUTINE SYNC YAML---': 'routine_sync_yaml',
         '---END SUBMISSION---': None
     }
     for line in body.split("\n"):
@@ -1288,6 +1697,139 @@ def main():
                 f"Target-Page: {target_page_raw}\n\n"
                 f"License: CC-BY-NC-SA-4.0"
             )
+
+    elif submission_type == "routine-sequence":
+        routine_id_raw = meta.get("routine-id", "").strip()
+        routine_title_raw = sanitize_no_email(meta.get("routine-title", "")).strip()
+        is_new_routine = meta.get("is-new-routine", "false").strip().lower() in ("true", "yes", "1")
+        routine_yaml_raw = sections.get("routine_yaml", "").strip()
+        try:
+            seq_created, seq_modified, seq_summary_md = apply_routine_sequence_payload(
+                routine_id=routine_id_raw,
+                routine_title=routine_title_raw,
+                is_new_routine=is_new_routine,
+                raw_yaml_str=routine_yaml_raw,
+                repo_dir=".",
+            )
+        except ValueError as exc:
+            print(f"[ERROR] Invalid routine-sequence payload for '{routine_id_raw}': {exc}")
+            abort_comment = (
+                f"👋 Thank you for your contribution to Lindy Collection!\n\n"
+                f"⚠️ **Automated Pull Request Aborted: Invalid Routine Sequence**\n\n"
+                f"{exc}\n\n"
+                f"Please review your choreography YAML in the [Routine Sequence Editor](https://www.lindycollection.com/suggest-routine-sequence/) and re-submit."
+            )
+            post_issue_comment(github_repo, issue_number, github_token, abort_comment)
+            set_github_output("status", "aborted")
+            set_github_output("abort_reason", str(exc))
+            sys.exit(0)
+
+        if not seq_created and not seq_modified:
+            abort_comment = (
+                f"👋 Thank you for your contribution to Lindy Collection!\n\n"
+                f"ℹ️ **Pull Request Not Needed: No Changes Detected**\n\n"
+                f"The submitted routine sequence for `{routine_id_raw}` already matches the archive."
+            )
+            post_issue_comment(github_repo, issue_number, github_token, abort_comment)
+            set_github_output("status", "aborted")
+            set_github_output("abort_reason", f"No routine sequence changes for '{routine_id_raw}'")
+            sys.exit(0)
+
+        created_files.extend(seq_created)
+        modified_files.extend(seq_modified)
+        associated_page_msg = seq_summary_md
+        r_slug_clean = slugify_collection_id(routine_id_raw, sep="_")
+        r_disp = routine_title_raw or r_slug_clean
+        summary = sanitize_no_email(meta.get("summary") or f"Routine Sequence: {r_disp} ({r_slug_clean})")
+        pr_title = f"[Routine Sequence] {r_disp} ({r_slug_clean}) (Closes #{issue_number})"
+        commit_msg = (
+            f"Update routine sequence for {r_disp} ({r_slug_clean})\n\n"
+            f"Contributor: {contributor}\n"
+            f"Routine-ID: {r_slug_clean}\n\n"
+            f"License: CC-BY-NC-SA-4.0"
+        )
+
+    elif submission_type == "routine-sync":
+        existing_clip = meta.get("existing-clip", "").strip().strip("/")
+        if existing_clip.startswith("clips/"):
+            existing_clip = existing_clip.split("/")[-1]
+        if existing_clip.endswith(".md"):
+            existing_clip = existing_clip[:-3]
+        if not existing_clip or not re.fullmatch(r"[A-Za-z0-9_-]+", existing_clip):
+            abort_comment = (
+                f"👋 Thank you for your contribution to Lindy Collection!\n\n"
+                f"⚠️ **Automated Pull Request Aborted: Invalid Clip Identifier**\n\n"
+                f"Could not resolve `Existing-Clip: {existing_clip}`.\n\n"
+                f"Please select an existing YouTube clip in the [Routine Sync Calibrator](https://www.lindycollection.com/calibrate-routine-sync/)."
+            )
+            post_issue_comment(github_repo, issue_number, github_token, abort_comment)
+            set_github_output("status", "aborted")
+            set_github_output("abort_reason", f"Invalid Existing-Clip '{existing_clip}'")
+            sys.exit(0)
+
+        clip_file = os.path.join("_clips", f"{existing_clip}.md")
+        if not os.path.isfile(clip_file):
+            found = find_target_page_file(f"/clips/{existing_clip}/")
+            if found and found.startswith("_clips/") and os.path.isfile(found):
+                clip_file = found
+            else:
+                abort_comment = (
+                    f"👋 Thank you for your contribution to Lindy Collection!\n\n"
+                    f"⚠️ **Automated Pull Request Aborted: Clip Not Found**\n\n"
+                    f"Could not find clip `{existing_clip}` in `_clips/`."
+                )
+                post_issue_comment(github_repo, issue_number, github_token, abort_comment)
+                set_github_output("status", "aborted")
+                set_github_output("abort_reason", f"Clip '{existing_clip}' not found")
+                sys.exit(0)
+
+        routine_id_meta = meta.get("routine-id", "").strip()
+        sync_yaml_raw = sections.get("routine_sync_yaml", "").strip()
+        try:
+            extra_mods, clip_mod, sync_summary_md = apply_routine_sync_payload(
+                clip_file=clip_file,
+                raw_sync_yaml_str=sync_yaml_raw,
+                routine_id_meta=routine_id_meta,
+                repo_dir=".",
+            )
+        except ValueError as exc:
+            print(f"[ERROR] Invalid routine-sync payload for '{existing_clip}': {exc}")
+            abort_comment = (
+                f"👋 Thank you for your contribution to Lindy Collection!\n\n"
+                f"⚠️ **Automated Pull Request Aborted: Invalid Routine Sync Calibration**\n\n"
+                f"{exc}\n\n"
+                f"Please review your calibration in the [Routine Sync Calibrator](https://www.lindycollection.com/calibrate-routine-sync/?clip={existing_clip}) and re-submit."
+            )
+            post_issue_comment(github_repo, issue_number, github_token, abort_comment)
+            set_github_output("status", "aborted")
+            set_github_output("abort_reason", str(exc))
+            sys.exit(0)
+
+        if not clip_mod and not extra_mods:
+            abort_comment = (
+                f"👋 Thank you for your contribution to Lindy Collection!\n\n"
+                f"ℹ️ **Pull Request Not Needed: No Changes Detected**\n\n"
+                f"The submitted routine sync calibration for `{existing_clip}` already matches the archive."
+            )
+            post_issue_comment(github_repo, issue_number, github_token, abort_comment)
+            set_github_output("status", "aborted")
+            set_github_output("abort_reason", f"No routine sync changes for '{existing_clip}'")
+            sys.exit(0)
+
+        if clip_mod:
+            modified_files.append(clip_file)
+        modified_files.extend(extra_mods)
+        associated_page_msg = sync_summary_md
+        fm_now, _ = load_yaml_frontmatter_and_body(clip_file)
+        clip_title_disp = str(fm_now.get("title") or existing_clip)
+        summary = sanitize_no_email(meta.get("summary") or f"Calibrate routine sync for {clip_title_disp} ({existing_clip})")
+        pr_title = f"[Routine Sync] {clip_title_disp} ({existing_clip}) (Closes #{issue_number})"
+        commit_msg = (
+            f"Calibrate routine sync for {clip_title_disp} ({existing_clip})\n\n"
+            f"Contributor: {contributor}\n"
+            f"Clip-ID: {existing_clip}\n\n"
+            f"License: CC-BY-NC-SA-4.0"
+        )
 
     else:  # page-content
         target_page_raw = sanitize_no_email(meta.get("target-page", "")).strip()

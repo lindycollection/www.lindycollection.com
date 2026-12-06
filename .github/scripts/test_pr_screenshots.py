@@ -80,6 +80,10 @@ class TestCaptureScreenshotsLogic(unittest.TestCase):
                 ["/routines/tranky_doo/"],
             )
             self.assertEqual(
+                cap.map_source_file_to_candidate_urls("_data/routines/tranky_doo.yml", repo),
+                ["/routines/tranky_doo/"],
+            )
+            self.assertEqual(
                 cap.map_source_file_to_candidate_urls("_posts/2026-03-01-welcome-post.md", repo),
                 ["/welcome-post/"],
             )
