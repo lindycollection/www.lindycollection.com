@@ -13,6 +13,7 @@
 {% assign pcr_seen = "|" %}
 {% assign pcr_segs_map_str = "" %}
 {% assign pcr_explicit_segs_str = "" %}
+{% assign pcr_total_segs = 0 %}
 
 {% if pcr_doc.clips %}
   {% for pcr_cid in pcr_doc.clips %}
@@ -29,6 +30,21 @@
       {% unless pcr_seen contains pcr_tok %}
         {% assign pcr_seen = pcr_seen | append: pcr_base_cid | append: "|" %}
         {% if pcr_ids_str == "" %}{% assign pcr_ids_str = pcr_base_cid %}{% else %}{% assign pcr_ids_str = pcr_ids_str | append: "," | append: pcr_base_cid %}{% endif %}
+      {% endunless %}
+    {% endif %}
+  {% endfor %}
+{% endif %}
+
+{% if pcr_doc.crossref and pcr_doc.crossref_id %}
+  {% assign pcr_xref_clips = site.clips | where: pcr_doc.crossref, pcr_doc.crossref_id %}
+  {% for pcr_xclip in pcr_xref_clips %}
+    {% assign pcr_xcstem = pcr_xclip.path | split: "/" | last | replace: ".md", "" %}
+    {% assign pcr_xcid = pcr_xclip.clip_id | default: pcr_xclip.slug | default: pcr_xcstem | strip %}
+    {% if pcr_xcid != "" %}
+      {% assign pcr_xctok = "|" | append: pcr_xcid | append: "|" %}
+      {% unless pcr_seen contains pcr_xctok %}
+        {% assign pcr_seen = pcr_seen | append: pcr_xcid | append: "|" %}
+        {% if pcr_ids_str == "" %}{% assign pcr_ids_str = pcr_xcid %}{% else %}{% assign pcr_ids_str = pcr_ids_str | append: "," | append: pcr_xcid %}{% endif %}
       {% endunless %}
     {% endif %}
   {% endfor %}
@@ -278,6 +294,8 @@
             {% assign pcr_seen = pcr_seen | append: pcr_scid | append: "|" %}
             {% if pcr_ids_str == "" %}{% assign pcr_ids_str = pcr_scid %}{% else %}{% assign pcr_ids_str = pcr_ids_str | append: "," | append: pcr_scid %}{% endif %}
           {% endunless %}
+          {% assign pcr_matched_cnt = pcr_matched_sids_csv | split: "," | size %}
+          {% assign pcr_total_segs = pcr_total_segs | plus: pcr_matched_cnt %}
           {% assign pcr_smrec = pcr_scid | append: "|||" | append: pcr_matched_sids_csv | append: "|||_" %}
           {% if pcr_segs_map_str == "" %}{% assign pcr_segs_map_str = pcr_smrec %}{% else %}{% assign pcr_segs_map_str = pcr_segs_map_str | append: "~~~" | append: pcr_smrec %}{% endif %}
         {% endif %}
@@ -288,3 +306,4 @@
 
 {% assign resolved_person_clips = pcr_ids_str | split: "," %}
 {% assign resolved_clip_segments = pcr_segs_map_str %}
+{% assign resolved_segment_count = pcr_total_segs %}

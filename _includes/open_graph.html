@@ -21,15 +21,15 @@
     {% endif %}
     {% assign og_desc = og_desc | append: " on Lindy Collection." %}
   {% elsif page.clips or page.crossref %}
+    {% assign og_clip_ids = "" | split: "" %}
     {% if page.clips %}
-      {% assign og_clip_count = page.clips | size %}
-    {% else %}
-      {% assign og_clip_count = 0 %}
+      {% assign og_clip_ids = og_clip_ids | concat: page.clips %}
     {% endif %}
     {% if page.crossref and page.crossref_id %}
-      {% assign og_crossref_clip_count = site.clips | where: page.crossref, page.crossref_id | size %}
-      {% assign og_clip_count = og_clip_count | plus: og_crossref_clip_count %}
+      {% assign og_xref_ids = site.clips | where: page.crossref, page.crossref_id | map: "clip_id" %}
+      {% assign og_clip_ids = og_clip_ids | concat: og_xref_ids %}
     {% endif %}
+    {% assign og_clip_count = og_clip_ids | uniq | size %}
     {% assign og_desc = page.title | append: " - A collection of " | append: og_clip_count | append: " Lindy Hop clips and resources on Lindy Collection." %}
   {% else %}
     {% assign og_desc = page.excerpt | strip_html | strip_newlines | truncate: 160 | default: site.description %}

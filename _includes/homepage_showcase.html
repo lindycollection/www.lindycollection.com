@@ -46,6 +46,7 @@
             {% assign init_url = "" %}
             {% assign init_thumb = "" %}
             {% assign init_clips = 0 %}
+            {% assign init_segments = 0 %}
             {% assign init_excerpt = "" %}
             {% capture cat_json_items %}{% endcapture %}
 
@@ -55,17 +56,12 @@
                 {% assign d_url = doc.url | relative_url %}
                 {% include person_clips_resolve.html person_doc=doc clips_with_people=clips_with_people clips_with_segments=clips_with_segments %}
                 {% assign d_eff_clips = resolved_person_clips %}
+                {% assign d_total_segments = resolved_segment_count %}
                 {% if d_eff_clips %}
-                  {% assign d_clips_direct = d_eff_clips | size %}
+                  {% assign d_total_clips = d_eff_clips | size %}
                 {% else %}
-                  {% assign d_clips_direct = 0 %}
+                  {% assign d_total_clips = 0 %}
                 {% endif %}
-                {% if doc.crossref and doc.crossref_id %}
-                  {% assign d_clips_xref = site.clips | where: doc.crossref, doc.crossref_id | size %}
-                {% else %}
-                  {% assign d_clips_xref = 0 %}
-                {% endif %}
-                {% assign d_total_clips = d_clips_direct | plus: d_clips_xref %}
 
                 {% assign d_thumb = "" %}
                 {% if doc.featured-img and doc.featured-img != "" %}
@@ -101,10 +97,11 @@
                   {% assign init_url = d_url %}
                   {% assign init_thumb = d_thumb %}
                   {% assign init_clips = d_total_clips %}
+                  {% assign init_segments = d_total_segments %}
                   {% assign init_excerpt = d_excerpt %}
                 {% endif %}
 
-                {% capture item_json %}{% if cur_idx > 0 %},{% endif %}{"title":{{ d_title | jsonify }},"url":{{ d_url | jsonify }},"thumb":{{ d_thumb | jsonify }},"clips":{{ d_total_clips }},"excerpt":{{ d_excerpt | jsonify }}}{% endcapture %}
+                {% capture item_json %}{% if cur_idx > 0 %},{% endif %}{"title":{{ d_title | jsonify }},"url":{{ d_url | jsonify }},"thumb":{{ d_thumb | jsonify }},"clips":{{ d_total_clips }},"segments":{{ d_total_segments }},"excerpt":{{ d_excerpt | jsonify }}}{% endcapture %}
                 {% assign cat_json_items = cat_json_items | append: item_json %}
                 {% assign cur_idx = cur_idx | plus: 1 %}
               {% endunless %}
@@ -126,7 +123,7 @@
                 <h2 class="spotlight-card__title" data-spotlight-title>{{ init_title | escape }}</h2>
                 <p class="spotlight-card__excerpt" data-spotlight-excerpt{% if init_excerpt == "" %} hidden{% endif %}>{{ init_excerpt | escape }}</p>
                 <div class="spotlight-card__footer">
-                  <span class="spotlight-card__count" data-spotlight-count>{{ init_clips }} {% if init_clips == 1 %}Clip{% else %}Clips{% endif %}</span>
+                  <span class="spotlight-card__count" data-spotlight-count>{{ init_clips }} {% if init_clips == 1 %}Clip{% else %}Clips{% endif %}{% if init_segments > 0 %} &middot; {{ init_segments }} {% if init_segments == 1 %}Segment{% else %}Segments{% endif %}{% endif %}</span>
                   <span class="spotlight-card__cta">
                     <span>Explore</span>
                     <span class="spotlight-card__arrow" aria-hidden="true">&rarr;</span>
@@ -244,7 +241,11 @@
 
     var countEl = card.querySelector("[data-spotlight-count]");
     if (countEl) {
-      countEl.textContent = chosen.clips + (chosen.clips === 1 ? " Clip" : " Clips");
+      var countText = chosen.clips + (chosen.clips === 1 ? " Clip" : " Clips");
+      if (chosen.segments > 0) {
+        countText += " \u00b7 " + chosen.segments + (chosen.segments === 1 ? " Segment" : " Segments");
+      }
+      countEl.textContent = countText;
     }
 
     var imgEl = card.querySelector("[data-spotlight-img]");
@@ -285,22 +286,19 @@
 
     {% assign topic_count = 0 %}
     {% assign category_clip_count = 0 %}
+    {% assign category_segment_count = 0 %}
     {% assign tags_html = "" %}
 
     {% for doc in cat_docs %}
       {% unless doc.layout == "redirect" %}
         {% assign topic_count = topic_count | plus: 1 %}
         {% include person_clips_resolve.html person_doc=doc clips_with_people=clips_with_people clips_with_segments=clips_with_segments %}
-        {% assign doc_clips_direct = resolved_person_clips | size %}
-        {% if doc.crossref and doc.crossref_id %}
-          {% assign doc_clips_crossref = site.clips | where: doc.crossref, doc.crossref_id | size %}
-        {% else %}
-          {% assign doc_clips_crossref = 0 %}
-        {% endif %}
-        {% assign doc_total_clips = doc_clips_direct | plus: doc_clips_crossref %}
+        {% assign doc_total_clips = resolved_person_clips | size %}
+        {% assign doc_total_segments = resolved_segment_count %}
         {% assign category_clip_count = category_clip_count | plus: doc_total_clips %}
+        {% assign category_segment_count = category_segment_count | plus: doc_total_segments %}
 
-        {% capture chip_html %}<a class="showcase-tag" href="{{ doc.url | relative_url }}"><span class="showcase-tag__label">{{ doc.title | strip_html | escape }}</span>{% if doc_total_clips > 0 %}<span class="showcase-tag__count" title="{{ doc_total_clips }} {% if doc_total_clips == 1 %}clip{% else %}clips{% endif %}">{{ doc_total_clips }}</span>{% endif %}</a>{% endcapture %}
+        {% capture chip_html %}<a class="showcase-tag" href="{{ doc.url | relative_url }}"><span class="showcase-tag__label">{{ doc.title | strip_html | escape }}</span>{% if doc_total_clips > 0 %}<span class="showcase-tag__count" title="{{ doc_total_clips }} {% if doc_total_clips == 1 %}clip{% else %}clips{% endif %}">{{ doc_total_clips }}</span>{% endif %}{% if doc_total_segments > 0 %}<span class="showcase-tag__seg-count" title="{{ doc_total_segments }} {% if doc_total_segments == 1 %}segment{% else %}segments{% endif %}">{{ doc_total_segments }} seg</span>{% endif %}</a>{% endcapture %}
         {% assign tags_html = tags_html | append: chip_html %}
       {% endunless %}
     {% endfor %}
@@ -317,7 +315,7 @@
             </a>
           </h2>
           <a class="showcase-section__more" href="{{ cat_url | relative_url }}">
-            <span>{{ topic_count }} {% if topic_count == 1 %}topic{% else %}topics{% endif %} &middot; {{ category_clip_count }} {% if category_clip_count == 1 %}clip{% else %}clips{% endif %}</span>
+            <span>{{ topic_count }} {% if topic_count == 1 %}topic{% else %}topics{% endif %} &middot; {{ category_clip_count }} {% if category_clip_count == 1 %}clip{% else %}clips{% endif %}{% if category_segment_count > 0 %} &middot; {{ category_segment_count }} {% if category_segment_count == 1 %}segment{% else %}segments{% endif %}{% endif %}</span>
             <span class="showcase-section__arrow" aria-hidden="true">&rarr;</span>
           </a>
         </div>
