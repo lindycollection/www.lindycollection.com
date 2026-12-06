@@ -134,8 +134,20 @@ def hash_non_html_assets(site_dir: Path) -> Dict[str, str]:
 
 
 def map_source_file_to_candidate_urls(rel_source: str, repo_root: Path) -> List[str]:
-    """Map a repository-relative Markdown/HTML source path to candidate built URLs."""
+    """Map a repository-relative Markdown/HTML/Data source path to candidate built URLs."""
     rel_posix = rel_source.replace(os.sep, "/").lstrip("/")
+    if rel_posix.startswith("_data/routines/") and rel_posix.endswith((".yml", ".yaml")):
+        stem = rel_posix.split("/")[-1].rsplit(".", 1)[0]
+        urls = [f"/routines/{stem}/"]
+        routines_dir = repo_root / "_routines"
+        if routines_dir.is_dir():
+            for r_md in sorted(routines_dir.glob("*.md")):
+                r_text = r_md.read_text(encoding="utf-8", errors="replace")
+                if frontmatter.checks(r_text):
+                    r_meta = frontmatter.loads(r_text).metadata
+                    if str(r_meta.get("routine_data") or "").strip() == stem:
+                        urls.append(f"/routines/{r_md.stem}/")
+        return list(dict.fromkeys(urls))
     if not rel_posix.endswith((".md", ".markdown", ".html")):
         return []
     if rel_posix.startswith(("_layouts/", "_includes/", "_sass/", "_js/", "scripts/", ".github/", "docs/")):

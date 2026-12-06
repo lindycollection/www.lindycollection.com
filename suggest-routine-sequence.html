@@ -1,0 +1,142 @@
+---
+layout: page
+title: Propose or Edit Routine Sequence
+permalink: /suggest-routine-sequence/
+---
+
+{% include submission_styles.html %}
+<link rel="stylesheet" href="{{ '/assets/css/routine-editor.css' | relative_url }}?v={{ site.time | date: '%s' }}">
+
+{% capture re_catalog_json %}{
+  "routines": [
+    {% assign first_r = true %}
+    {% for rdoc in site.routines %}
+      {% assign rstem = rdoc.path | split: "/" | last | replace: ".md", "" %}
+      {% assign rdkey = rdoc.routine_data | default: rdoc.slug | default: rstem %}
+      {% unless first_r %},{% endunless %}{% assign first_r = false %}
+      {"id": {{ rdkey | jsonify }}, "stem": {{ rstem | jsonify }}, "title": {{ rdoc.title | default: rstem | jsonify }}, "url": {{ rdoc.url | relative_url | jsonify }}}
+    {% endfor %}
+  ],
+  "routineData": {{ site.data.routines | default: empty | jsonify | replace: '</', '<\/' }},
+  "moves": [
+    {% assign first_m = true %}
+    {% for jdoc in site.jazz %}
+      {% assign jstem = jdoc.path | split: "/" | last | replace: ".md", "" %}
+      {% unless first_m %},{% endunless %}{% assign first_m = false %}
+      {"col": "jazz", "id": {{ jstem | jsonify }}, "title": {{ jdoc.title | default: jstem | jsonify }}, "url": {{ jdoc.url | relative_url | jsonify }}}
+    {% endfor %}
+    {% for adoc in site.aerials %}
+      {% assign astem = adoc.path | split: "/" | last | replace: ".md", "" %}
+      {% unless first_m %},{% endunless %}{% assign first_m = false %}
+      {"col": "aerials", "id": {{ astem | jsonify }}, "title": {{ adoc.title | default: astem | jsonify }}, "url": {{ adoc.url | relative_url | jsonify }}}
+    {% endfor %}
+  ]
+}{% endcapture %}
+<script id="routineEditorCatalog" type="application/json">{{ re_catalog_json | replace: '</', '<\/' }}</script>
+
+<div class="submission-container">
+  <p class="submission-intro">
+    Capture or update the 8-count choreography sequence for a jazz or Lindy Hop routine. Build sections and bars visually (with move links to Solo Jazz &amp; Aerial pages and bottom footnote notes) or edit raw YAML directly, preview the phrase-wrapped chart live, and submit via GitHub or Email under <strong>CC-BY-NC-SA 4.0</strong>.
+  </p>
+
+  <div class="sub-nav-banner sub-nav-banner--blue">
+    <span>🎵</span>
+    <span>Ready to calibrate Karaoke video timing for an existing YouTube clip? Open the <a id="linkToCalibrator" href="{{ '/calibrate-routine-sync/' | relative_url }}">Clip Routine Sync Calibrator</a>.</span>
+  </div>
+
+  <form id="routineSequenceForm" data-site-email="{{ site.email }}" data-github-repo="{{ site.github.repository }}" novalidate>
+    <div class="submission-grid-2">
+      <div class="submission-form-group">
+        <label for="contributorName">Contributor Name or Handle <span class="required-star">*</span></label>
+        <input type="text" id="contributorName" class="submission-input" required placeholder="e.g., Jane Doe or SavoyDancer" autocomplete="name">
+        <span class="field-hint">Used for attribution on GitHub and in commit metadata.</span>
+        <span class="field-error-msg" id="err-contributorName">Please provide your name or handle.</span>
+      </div>
+
+      <div class="submission-form-group">
+        <label for="routineSelect">Target Routine <span class="required-star">*</span></label>
+        <select id="routineSelect" class="submission-select">
+          <option value="">-- Select a Routine --</option>
+        </select>
+        <span class="field-hint" id="routineSelectHint">Select an existing routine to add or edit its sequence, or propose a new routine.</span>
+        <span class="field-error-msg" id="err-routineSelect">Please select a routine or enter a valid new routine title &amp; ID.</span>
+      </div>
+    </div>
+
+    <div id="newRoutineFields" class="submission-grid-2" style="display: none;">
+      <div class="submission-form-group">
+        <label for="newRoutineTitle">New Routine Title <span class="required-star">*</span></label>
+        <input type="text" id="newRoutineTitle" class="submission-input" placeholder="e.g., Savoy Switches Routine">
+        <span class="field-error-msg" id="err-newRoutineTitle">Please enter a routine title.</span>
+      </div>
+      <div class="submission-form-group">
+        <label for="newRoutineId">New Routine Identifier <span class="required-star">*</span></label>
+        <input type="text" id="newRoutineId" class="submission-input" placeholder="e.g., savoy_switches">
+        <span class="field-hint">Lowercase letters, numbers, and underscores (used for <code>_data/routines/&lt;id&gt;.yml</code>).</span>
+        <span class="field-error-msg" id="err-newRoutineId">Use lowercase letters, numbers, and underscores only.</span>
+      </div>
+    </div>
+
+    <div class="submission-grid-2" style="grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));">
+      <div class="submission-form-group">
+        <label for="beatsPerBar">Beats per Bar</label>
+        <input type="number" id="beatsPerBar" class="submission-input" min="2" max="16" step="1" value="8">
+        <span class="field-hint">Default 8 (standard jazz 8-count).</span>
+      </div>
+      <div class="submission-form-group">
+        <label for="barsPerPhrase">Bars per Phrase Row</label>
+        <input type="number" id="barsPerPhrase" class="submission-input" min="1" max="12" step="1" value="4">
+        <span class="field-hint">Default 4 (32-beat musical phrase).</span>
+      </div>
+      <div class="submission-form-group">
+        <label for="defaultBpm">Reference Tempo (BPM, optional)</label>
+        <input type="number" id="defaultBpm" class="submission-input" min="40" max="350" step="1" placeholder="e.g., 165">
+        <span class="field-hint">Typical swing quarter-note BPM.</span>
+      </div>
+    </div>
+
+    <div class="re-workspace">
+      <div class="re-toolbar">
+        <div class="re-tabs" role="tablist" aria-label="Editor Mode">
+          <button type="button" id="tabBuilderBtn" class="re-tab-btn is-active" role="tab" aria-selected="true">Visual Section / Bar Builder</button>
+          <button type="button" id="tabYamlBtn" class="re-tab-btn" role="tab" aria-selected="false">Raw YAML</button>
+        </div>
+        <div style="display: inline-flex; flex-wrap: wrap; gap: 8px;">
+          <button type="button" id="btnCopyRoutineYaml" class="re-btn">📋 Copy YAML</button>
+          <button type="button" id="btnResetRoutineDraft" class="re-btn re-btn--danger">↺ Reset</button>
+        </div>
+      </div>
+
+      <datalist id="reMovesDatalist"></datalist>
+
+      <div id="panelVisualBuilder">
+        <div id="reSectionsList"></div>
+        <button type="button" id="btnAddSection" class="re-btn re-btn--primary">+ Add Section</button>
+      </div>
+
+      <div id="panelRawYaml" hidden>
+        <textarea id="reRawYaml" class="re-yaml-editor" spellcheck="false" aria-label="Routine YAML Editor"></textarea>
+        <div id="reYamlError" class="re-warn-hint" style="display: none;"></div>
+        <span class="field-hint">Uses a flat <code>bars:</code> list (either top-level <code>bars:</code> or <code>sections:</code> with <code>bars:</code>). Switching back to Visual Builder validates and syncs your changes.</span>
+      </div>
+    </div>
+
+    <div class="re-preview-box">
+      <div class="re-preview-box__head">
+        <strong style="color: #1e293b; font-size: 0.95rem;">Live Phrase-Wrapped Chart Preview</strong>
+        <span id="reDraftBadge" style="font-size: 0.78rem; color: #64748b;">Auto-saved locally in browser</span>
+      </div>
+      <div id="reLivePreviewMount"></div>
+    </div>
+
+    <div class="submission-form-group">
+      <label for="submissionNotes">Summary / Source Attribution Notes (optional)</label>
+      <textarea id="submissionNotes" class="submission-textarea" rows="3" placeholder="Optional context for reviewers (e.g., choreography variant, reference video, or source notes)..."></textarea>
+    </div>
+
+    {% include submission_actions.html %}
+  </form>
+</div>
+
+<script src="{{ '/assets/js/routine-visualizer.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>
+<script src="{{ '/assets/js/routine-editor.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>

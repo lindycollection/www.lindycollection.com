@@ -69,13 +69,23 @@
     {% else %}
       {% assign ci_total_seg_count = 0 %}
     {% endif %}
-    {% if ci.clip_type or ci_total_seg_count > 0 %}
+    {% assign ci_has_sync = false %}
+    {% if ci.routine_sync and ci.routine_sync.routine %}
+      {% assign ci_sync_rid = ci.routine_sync.routine | append: "" | strip %}
+      {% if site.data.routines and site.data.routines[ci_sync_rid] %}
+        {% assign ci_has_sync = true %}
+      {% endif %}
+    {% endif %}
+    {% if ci.clip_type or ci_total_seg_count > 0 or ci_has_sync %}
     <div class="clip-card-badges" style="margin-bottom: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
       {% if ci.clip_type %}
       <span style="display: inline-block; padding: 2px 8px; background: #edf2f7; color: #4a5568; font-size: 0.75em; border-radius: 4px; text-transform: uppercase; font-weight: bold;">{{ ci.clip_type }}</span>
       {% endif %}
       {% if ci_total_seg_count > 0 %}
       <span class="clip-card-seg-count" style="display: inline-block; padding: 2px 8px; background: #ccfbf1; color: #115e59; font-size: 0.75em; border-radius: 4px; font-weight: bold;">{{ ci_total_seg_count }} {% if ci_total_seg_count == 1 %}Segment{% else %}Segments{% endif %}</span>
+      {% endif %}
+      {% if ci_has_sync %}
+      <span style="display: inline-block; padding: 2px 8px; background: #dbeafe; color: #1e40af; font-size: 0.75em; border-radius: 4px; font-weight: 700;">🎵 Synced Choreography</span>
       {% endif %}
     </div>
     {% endif %}
