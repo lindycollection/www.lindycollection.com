@@ -31,9 +31,12 @@ exclude:
   - README.md
   - AGENTS.md
   - .agents
+  - docs
   - node_modules
   - Gemfile
   - Gemfile.lock
+  - requirements-dev.txt
+  - rebuild_css_and_images.bash
   - vendor
   - npm-debug.log
   - scripts
