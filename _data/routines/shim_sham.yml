@@ -1,8 +1,8 @@
 beats_per_bar: 8
 bars_per_phrase: 4
 sections:
-- id: chorus_1
-  title: Chorus 1
+- id: first_time_through
+  title: First Time Through
   bars:
   - move: Shim Sham Step
     jazz: shim_sham_step
@@ -28,6 +28,9 @@ sections:
   - T.O.B.A Break
   - Shim Sham Half Break
   - T.O.B.A Break
+- id: second_time
+  title: Second Time
+  bars:
   - move: Shim Sham Step
     jazz: shim_sham_step
     note: RLRR
@@ -41,7 +44,9 @@ sections:
   - Shim Sham Pushes
   - Shim Sham Pushes
   - Shim Sham Pushes
-  - Freeze
+  - move: Shim Sham Pushes
+    jazz: shim_sham_pushes
+    note: Double Time
   - Tackie Annie
   - Tackie Annie
   - Tackie Annie
