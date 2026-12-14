@@ -1,0 +1,93 @@
+beats_per_bar: 8
+bars_per_phrase: 4
+sections:
+- id: intro
+  title: Intro
+  bars:
+  - Pivots
+  - Squat Break
+- id: section_1
+  title: Section 1
+  bars:
+  - Clap your Hands
+  - Swing out Wide R
+  - beats: 8
+    splits:
+    - move: Suzie Q
+      beats: 4
+      jazz: suzie-q
+    - move: Half Break
+      beats: 4
+      jazz: half_break
+  - Jive Stomp Off
+  - Stomp your Feet
+  - Swing Out Wide L
+  - beats: 8
+    splits:
+    - move: Mess Around
+      beats: 4
+      jazz: mess_around
+    - move: Hip Rolls
+      beats: 4
+  - Jive Stomp Off
+  - Heel Drag Stomps
+  - Jive Drags
+  - Siska-boom-ba
+  - Push Shimmy
+  - Do a Bump
+  - Swing Out Wide R
+  - Truck
+  - Jive Stomp Off
+- id: free_dance_bridge
+  title: Free Dance Bridge
+  bars:
+  - Free Dance
+  - Free Dance
+  - Free Dance
+  - Free Dance
+  - Free Dance
+  - Free Dance
+  - Free Dance
+  - Free Dance
+- id: intro_refrain
+  title: Intro Refrain
+  bars:
+  - Pivots
+  - Squat Break
+- id: chorus_2
+  title: Chorus 2
+  bars:
+  - Clap your Hands
+  - Swing out Wide R
+  - beats: 8
+    splits:
+    - move: Suzie Q
+      beats: 4
+      jazz: suzie-q
+    - move: Half Break
+      beats: 4
+      jazz: half_break
+  - Jive Stomp Off
+  - Stomp your Feet
+  - Swing Out Wide L
+  - beats: 8
+    splits:
+    - move: Mess Around
+      beats: 4
+      jazz: mess_around
+    - move: Hip Rolls
+      beats: 4
+  - Jive Stomp Off
+  - Heel Drag Stomps
+  - Jive Drags
+  - Siska-boom-ba
+  - Push Shimmy
+  - Do a Bump
+  - Swing Out Wide R
+  - Truck
+  - Jive Stomp Off
+- id: intro_refrain
+  title: Intro Refrain
+  bars:
+  - Pivots
+  - Squat Break
