@@ -1,23 +1,13 @@
 ---
 layout: page
-title: Suggest a New Clip
+title: Suggest or Tag a Clip
 permalink: /suggest-new-clip/
 ---
 
 {% include submission_styles.html %}
 <link rel="stylesheet" href="{{ '/assets/css/segment-editor.css' | relative_url }}?v={{ site.time | date: '%s' }}">
 
-{% assign snc_non_hist_people = site.people | where_exp: "d", "d.historical_figure != true" %}
 {% capture catalog_json %}{
-  "collections": [
-    {"id": "routines", "label": "👯 Routines"},
-    {"id": "jazz", "label": "🎷 Solo Jazz"},
-    {"id": "aerials", "label": "🤸 Aerials"},
-    {"id": "historical_figures", "label": "👤 Historical Figures"},{% if snc_non_hist_people.size > 0 %}
-    {"id": "people", "label": "👥 People"},{% endif %}
-    {"id": "historical_clips", "label": "📽️ Historical Clips"},
-    {"id": "events", "label": "📅 Events"}
-  ],
   "pages": [
     {% assign first_page = true %}
     {% assign assoc_cols = "routines,jazz,aerials,people,historical_clips,events" | split: "," %}
@@ -29,32 +19,23 @@ permalink: /suggest-new-clip/
           {% assign doc_cat = "historical_figures" %}
         {% endif %}
         {% unless first_page %},{% endunless %}{% assign first_page = false %}
-        {"c": {{ doc_cat | jsonify }}, "s": {{ doc_stem | jsonify }}, "t": {{ doc.title | default: doc_stem | jsonify }}, "u": {{ doc.url | relative_url | jsonify }}{% if doc.crossref_id %}, "eid": {{ doc.crossref_id | jsonify }}{% endif %}}
+        {"c": {{ doc_cat | jsonify }}, "s": {{ doc_stem | jsonify }}, "t": {{ doc.title | default: doc_stem | jsonify }}, "u": {{ doc.url | relative_url | jsonify }}{% if doc.crossref_id %}, "eid": {{ doc.crossref_id | jsonify }}{% endif %}{% if doc.clips and doc.clips.size > 0 %}, "clips": {{ doc.clips | jsonify }}{% endif %}}
       {% endfor %}
-    {% endfor %}
-  ],
-  "events": [
-    {% for ev in site.events %}
-      {% assign ev_stem = ev.path | split: "/" | last | replace: ".md", "" %}
-      {% assign ev_id = ev.crossref_id | default: ev_stem %}
-      {% unless forloop.first %},{% endunless %}
-      {"id": {{ ev_id | jsonify }}, "t": {{ ev.title | default: ev_id | jsonify }}, "u": {{ ev.url | relative_url | jsonify }}}
     {% endfor %}
   ],
   "clips": [
     {% for c in site.clips %}
       {% assign c_stem = c.path | split: "/" | last | replace: ".md", "" %}
       {% unless forloop.first %},{% endunless %}
-      {"id": {{ c_stem | jsonify }}, "t": {{ c.title | default: c_stem | jsonify }}, "u": {{ c.url | relative_url | jsonify }}{% if c.youtube_id and c.youtube_id != "" %}, "yt": {{ c.youtube_id | jsonify }}{% if c.people %}, "people": {{ c.people | jsonify }}{% endif %}{% if c.aerials %}, "aerials": {{ c.aerials | jsonify }}{% endif %}{% if c.jazz %}, "jazz": {{ c.jazz | jsonify }}{% endif %}{% if c.routines %}, "routines": {{ c.routines | jsonify }}{% endif %}{% if c.historical_clips %}, "historical_clips": {{ c.historical_clips | jsonify }}{% endif %}{% if c.segments %}, "segments": {{ c.segments | jsonify }}{% endif %}{% endif %}{% if c.instagram_id and c.instagram_id != "" %}, "ig": {{ c.instagram_id | jsonify }}{% endif %}{% if c.instagram_type and c.instagram_type != "" %}, "igt": {{ c.instagram_type | jsonify }}{% endif %}{% if c.start_time != nil and c.start_time != "" %}, "st": {{ c.start_time | jsonify }}{% endif %}{% if c.end_time != nil and c.end_time != "" %}, "et": {{ c.end_time | jsonify }}{% endif %}{% if c.event and c.event != "" %}, "ev": {{ c.event | jsonify }}{% endif %}{% if c.clip_type and c.clip_type != "" %}, "ct": {{ c.clip_type | jsonify }}{% endif %}{% if c.upload_date and c.upload_date != "" %}, "ud": {{ c.upload_date | jsonify }}{% endif %}}
+      {"id": {{ c_stem | jsonify }}, "t": {{ c.title | default: c_stem | jsonify }}, "u": {{ c.url | relative_url | jsonify }}{% if c.youtube_id and c.youtube_id != "" %}, "yt": {{ c.youtube_id | jsonify }}{% endif %}{% if c.instagram_id and c.instagram_id != "" %}, "ig": {{ c.instagram_id | jsonify }}{% endif %}{% if c.instagram_type and c.instagram_type != "" %}, "igt": {{ c.instagram_type | jsonify }}{% endif %}{% if c.people %}, "people": {{ c.people | jsonify }}{% endif %}{% if c.aerials %}, "aerials": {{ c.aerials | jsonify }}{% endif %}{% if c.jazz %}, "jazz": {{ c.jazz | jsonify }}{% endif %}{% if c.routines %}, "routines": {{ c.routines | jsonify }}{% endif %}{% if c.historical_clips %}, "historical_clips": {{ c.historical_clips | jsonify }}{% endif %}{% if c.segments %}, "segments": {{ c.segments | jsonify }}{% endif %}{% if c.start_time != nil and c.start_time != "" %}, "st": {{ c.start_time | jsonify }}{% endif %}{% if c.end_time != nil and c.end_time != "" %}, "et": {{ c.end_time | jsonify }}{% endif %}{% if c.event and c.event != "" %}, "ev": {{ c.event | jsonify }}{% endif %}{% if c.clip_type and c.clip_type != "" %}, "ct": {{ c.clip_type | jsonify }}{% endif %}{% if c.upload_date and c.upload_date != "" %}, "ud": {{ c.upload_date | jsonify }}{% endif %}}
     {% endfor %}
   ]
 }{% endcapture %}
 <script id="siteCatalogData" type="application/json">{{ catalog_json | replace: '</', '<\/' }}</script>
 
-<div class="submission-container">
+<div class="submission-container is-wide-segments">
   <p class="submission-intro">
-    Paste a YouTube or Instagram link below to preview the clip, fill metadata, tag competitor spotlights or move segments (with optional Gemini assistance), and associate it with site pages.
-    Both technical contributors (via GitHub) and community members (via Email) can submit suggestions with mandatory <strong>CC-BY-NC-SA 4.0</strong> legal sign-off.
+    Add a new YouTube or Instagram video URL or select an existing archive clip below to tag dancers, events, routines, and moves (including creating new person or event pages inline), and mark timestamped spotlights or move segments (manually or with optional Gemini assistance) under <strong>CC-BY-NC-SA 4.0</strong>.
   </p>
 
   <div class="sub-nav-banner sub-nav-banner--green">
@@ -65,24 +46,20 @@ permalink: /suggest-new-clip/
   <div id="refClipBanner" class="sub-nav-banner sub-nav-banner--blue" style="display: none;"></div>
 
   <form id="clipSuggestionForm" data-site-email="{{ site.email }}" data-github-repo="{{ site.github.repository }}" novalidate>
-    <!-- Mode Toggle: New Clip vs Edit Segments vs Link Existing -->
-    <div class="clip-mode-toggle" role="radiogroup" aria-label="Submission Mode">
+    <!-- Unified Source Toggle: New Video URL vs Existing Archive Clip -->
+    <div class="clip-mode-toggle" role="radiogroup" aria-label="Video Source">
       <label class="clip-mode-label" for="modeNewClip">
         <input type="radio" id="modeNewClip" name="clipMode" value="new" checked>
-        <span>Submit a New Clip</span>
+        <span>Add a New Video URL</span>
       </label>
       <label class="clip-mode-label" for="modeEditSegments">
         <input type="radio" id="modeEditSegments" name="clipMode" value="edit-segments">
-        <span>Add / Edit Segments on YouTube Clip</span>
-      </label>
-      <label class="clip-mode-label" for="modeLinkExisting">
-        <input type="radio" id="modeLinkExisting" name="clipMode" value="link-existing">
-        <span>Link an Existing Clip to a Page</span>
+        <span>Tag / Edit an Existing Clip</span>
       </label>
     </div>
 
-    <!-- Section A (Top): Video URL (YouTube or Instagram), Auto-Preview, Metadata & Timestamps -->
-    <div id="subSectionNewClip">
+    <!-- Source Option A: Paste New YouTube or Instagram URL -->
+    <div id="subSectionNewClip" class="seg-source-card">
       <div class="submission-form-group">
         <div class="field-label-row">
           <label for="clipYoutubeUrl">Video URL (YouTube or Instagram) <span class="required-star">*</span></label>
@@ -90,34 +67,9 @@ permalink: /suggest-new-clip/
         </div>
         <input type="url" id="clipYoutubeUrl" class="submission-input" placeholder="Paste YouTube or Instagram URL — e.g., https://www.youtube.com/watch?v=... or https://www.instagram.com/reel/..." autofocus>
         <div class="yt-status-row">
-          <span id="ytFetchStatus" class="yt-fetch-status">Paste a YouTube or Instagram link to preview the clip and fill metadata.</span>
+          <span id="ytFetchStatus" class="yt-fetch-status">Paste a YouTube or Instagram link to load the preview player and fill metadata.</span>
         </div>
         <span class="field-error-msg" id="err-clipYoutubeUrl">Please provide a valid YouTube URL/ID or public Instagram Post/Reel URL.</span>
-      </div>
-
-      <!-- Inline Video Preview & Timestamp Picker -->
-      <div id="ytPreviewCard" class="yt-preview-card" style="display: none;">
-        <div class="yt-preview-layout">
-          <div id="ytPreviewPlayerWrap" class="yt-preview-player-wrap">
-            <div id="ytPreviewPlayer"></div>
-          </div>
-          <div id="igPreviewWrap" class="ig-preview-player-wrap" style="display: none;"></div>
-          <div class="yt-preview-controls">
-            <div id="ytMetaInfo" class="yt-meta-info">Loading video preview…</div>
-            <div id="ytTimeBtns" class="yt-time-btns">
-              <button type="button" id="btnSetStartFromPlayer" class="yt-time-btn" disabled title="Copy current video playback position into Start Time">
-                ⏱ Set Start from Player
-              </button>
-              <button type="button" id="btnSetEndFromPlayer" class="yt-time-btn" disabled title="Copy current video playback position into End Time">
-                ⏱ Set End from Player
-              </button>
-              <button type="button" id="btnPreviewRange" class="yt-time-btn yt-time-btn--primary" disabled title="Play from Start Time and pause at End Time">
-                ▶ Preview Clip Range
-              </button>
-            </div>
-            <span id="ytTimeHint" class="field-hint" style="margin-top: 0;">Play or scrub the video above and click <strong>Set Start</strong> / <strong>Set End</strong> to capture exact timestamps without typing.</span>
-          </div>
-        </div>
 
         <div id="existingVideoClipsNotice" class="yt-existing-clips" style="display: none;">
           <span id="existingVideoClipsHeading" class="yt-existing-clips-title"></span>
@@ -126,14 +78,14 @@ permalink: /suggest-new-clip/
       </div>
 
       <div class="submission-grid-2">
-        <div class="submission-form-group">
+        <div class="submission-form-group" style="margin-bottom: 12px;">
           <label for="clipTitle">Clip Title <span class="required-star">*</span> <span id="tagAutoTitle" class="autofill-tag" style="display: none;">Auto-filled</span></label>
           <input type="text" id="clipTitle" class="submission-input" placeholder="Auto-filled when available, or enter descriptive title">
           <span class="field-hint">Fetched automatically from YouTube (or enter a descriptive title for Instagram clips).</span>
           <span class="field-error-msg" id="err-clipTitle">Please provide a descriptive title for this clip.</span>
         </div>
 
-        <div class="submission-form-group">
+        <div class="submission-form-group" style="margin-bottom: 12px;">
           <label for="clipId">Clip Identifier (Filename) <span class="required-star">*</span> <span id="tagAutoId" class="autofill-tag" style="display: none;">Auto-filled</span></label>
           <input type="text" id="clipId" class="submission-input" placeholder="Auto-generated lowercase_id">
           <span class="field-hint" id="clipIdHint">Lowercase alphanumeric and underscores only. Auto-generated from title.</span>
@@ -142,115 +94,51 @@ permalink: /suggest-new-clip/
       </div>
 
       <div id="ytTimestampFieldsRow" class="submission-grid-2">
-        <div class="submission-form-group">
+        <div class="submission-form-group" style="margin-bottom: 0;">
           <div class="field-label-row">
-            <label for="clipStartTime">Start Time (optional) <span id="tagAutoStart" class="autofill-tag" style="display: none;">From URL</span></label>
+            <label for="clipStartTime">Whole-Clip Start Time (optional) <span id="tagAutoStart" class="autofill-tag" style="display: none;">From URL</span></label>
             <button type="button" id="btnInlineSetStart" class="inline-action-btn" disabled>⏱ Current player time</button>
           </div>
           <input type="text" id="clipStartTime" class="submission-input" placeholder="Full video start, or e.g. 45 / 1:15">
-          <span class="field-hint">Auto-filled from <code>?t=</code> in URL, or click above while watching preview.</span>
+          <span class="field-hint">Optional trim start (auto-filled from <code>?t=</code>), or leave blank and tag individual segments below.</span>
           <span class="field-error-msg" id="err-clipStartTime">Invalid start time. Use seconds (e.g. 90) or mm:ss (e.g. 1:30).</span>
         </div>
 
-        <div class="submission-form-group">
+        <div class="submission-form-group" style="margin-bottom: 0;">
           <div class="field-label-row">
-            <label for="clipEndTime">End Time (optional) <span id="tagAutoEnd" class="autofill-tag" style="display: none;">From URL</span></label>
-            <button type="button" id="btnInlineSetEnd" class="inline-action-btn" disabled>⏱ Current player time</button>
+            <label for="clipEndTime">Whole-Clip End Time (optional) <span id="tagAutoEnd" class="autofill-tag" style="display: none;">From URL</span></label>
+            <div style="display: inline-flex; gap: 6px;">
+              <button type="button" id="btnInlineSetEnd" class="inline-action-btn" disabled>⏱ Current player time</button>
+              <button type="button" id="btnPreviewRange" class="inline-action-btn" disabled title="Play from Whole-Clip Start Time to End Time">▶ Preview range</button>
+            </div>
           </div>
           <input type="text" id="clipEndTime" class="submission-input" placeholder="Play to end, or e.g. 120 / 2:00">
-          <span class="field-hint">Seconds or timestamp where the move or routine ends.</span>
+          <span class="field-hint">Optional trim end when submitting a single bounded clip.</span>
           <span class="field-error-msg" id="err-clipEndTime">End time must be valid (seconds or mm:ss) and after Start Time.</span>
         </div>
       </div>
     </div>
 
-    <!-- Section B (Top): Select Existing Clip -->
-    <div id="subSectionLinkExisting" style="display: none;">
-      <div class="submission-form-group">
+    <!-- Source Option B: Select Existing Clip in Archive -->
+    <div id="subSectionLinkExisting" class="seg-source-card" style="display: none;">
+      <div class="submission-form-group" style="margin-bottom: 0;">
         <label for="existingClipSelect">Select Existing Clip <span class="required-star">*</span></label>
         <input type="search" id="existingClipFilter" class="submission-input existing-clip-filter" placeholder="🔍 Filter existing clips by title, clip ID, YouTube ID, or Instagram ID…">
         <select id="existingClipSelect" class="submission-select" aria-label="Existing Clip">
           <option value="">-- Select an Existing Clip --</option>
         </select>
-        <div id="existingClipCustomWrap" style="display: none; margin-top: 8px;">
-          <input type="text" id="existingClipName" class="submission-input" placeholder="Enter existing clip ID or /clips/... URL">
-        </div>
-        <span class="field-hint" id="existingClipHint">Choose a clip already in the Lindy Collection archive to link to a page below.</span>
-        <span class="field-error-msg" id="err-existingClipName">Please select or enter an existing clip to associate.</span>
+        <span class="field-hint" id="existingClipHint">Choose any clip in the Lindy Collection archive to edit whole-clip tags (including new people or events) or YouTube segments below.</span>
+        <span class="field-error-msg" id="err-existingClipName">Please select an existing clip from the dropdown.</span>
       </div>
     </div>
 
-    <!-- Shared Page Association Dropdowns -->
-    <div id="pageAssociationSection" class="submission-form-group assoc-section-box">
-      <label for="assocPagePrimary">Associate with Page(s) <span class="required-star" id="targetPageRequiredStar" style="display: none;">*</span></label>
-      <div id="assocRowsContainer" class="assoc-rows"></div>
-      <button type="button" id="btnAddAssocRow" class="assoc-add-btn">+ Associate with another page</button>
-      <input type="hidden" id="targetPage" value="">
-      <span class="field-hint" id="targetPageHint">Select a category and page to display this clip on (pre-selected when coming from a page), or leave blank for a standalone clip.</span>
-      <span class="field-error-msg" id="err-targetPage">Please select at least one target page to link this clip to.</span>
-    </div>
-
-    <!-- Section A (Bottom): Categorization Dropdowns & Optional Notes -->
-    <div id="subSectionNewClipMeta">
-      <div class="submission-grid-2">
-        <div class="submission-form-group">
-          <label for="clipType">Clip Type <span id="tagAutoType" class="autofill-tag" style="display: none;">Suggested</span></label>
-          <select id="clipType" class="submission-select">
-            <option value="">-- Optional / Select Type --</option>
-            <option value="tutorial">Tutorial / Instructional</option>
-            <option value="interview">Interview</option>
-            <option value="competition">Competition / Contest</option>
-            <option value="performance">Performance / Showcase</option>
-            <option value="routine">Routine</option>
-            <option value="social">Social Dancing</option>
-            <option value="recap">Class Recap</option>
-            <option value="historical">Historical Archive</option>
-          </select>
-          <span class="field-hint">Categorization badge for filtering and display.</span>
-        </div>
-
-        <div class="submission-form-group">
-          <label for="clipEventSelect">Event <span id="tagAutoEvent" class="autofill-tag" style="display: none;">Suggested</span></label>
-          <select id="clipEventSelect" class="submission-select">
-            <option value="">-- Optional / Select Event --</option>
-            {% for ev in site.events reversed %}
-              {% assign ev_stem = ev.path | split: "/" | last | replace: ".md", "" %}
-              {% assign ev_id = ev.crossref_id | default: ev_stem %}
-              <option value="{{ ev_id | escape }}">{{ ev.title | default: ev_id | escape }}</option>
-            {% endfor %}
-            <option value="__custom__">Other / Enter event ID…</option>
-          </select>
-          <div id="clipEventCustomWrap" style="display: none; margin-top: 8px;">
-            <input type="text" id="clipEvent" class="submission-input" placeholder="e.g., herrang_2005 or ilhc_2023">
-          </div>
-          <span class="field-hint">Links clip to an Event page if recorded at a listed event.</span>
-        </div>
-      </div>
-
-      <div class="submission-form-group">
-        <label for="clipNotes">Clip Description or Notes (optional)</label>
-        <textarea id="clipNotes" class="submission-textarea" rows="3" placeholder="Optional notes describing dancers, musicians, context, or choreography highlights…"></textarea>
-        <span class="field-hint">Additional context displayed in the clip page body.</span>
-      </div>
-
-      <!-- Optional Segment Tagging Launch Bar for New YouTube Clips -->
-      <div id="newClipSegmentsLaunchBar" class="seg-launch-bar" style="display: none;">
-        <span class="seg-launch-bar__text">
-          🎬 <strong>Multi-Spotlight or Multi-Move YouTube Video?</strong> Tag individual dancer spotlights and moves (or propose matches with Gemini).
-        </span>
-        <button type="button" id="btnToggleNewClipSegments" class="yt-time-btn yt-time-btn--primary">
-          Tag Spotlights &amp; Segments
-        </button>
-      </div>
-    </div>
-
-    <!-- Embedded YouTube Segment & Spotlight Review Workspace -->
-    <section id="ytSegmentsWorkspace" class="seg-ws" hidden aria-label="YouTube Segment Review Workspace">
+    <!-- Unified Clip & Segment Tagging Workspace (Always Visible for Both Modes) -->
+    <section id="ytSegmentsWorkspace" class="seg-ws" aria-label="Clip and Segment Tagging Workspace">
       <header class="seg-ws__topbar">
         <div class="seg-ws__title-group">
-          <strong style="font-size:13.5px;">Segment &amp; Spotlight Editor</strong>
-          <span id="segClipBadge" class="seg-ws__clip-badge">clip</span>
-          <a id="segYtExtLink" href="#" target="_blank" rel="noopener" style="color:#93c5fd;font-size:11.5px;">YouTube ↗</a>
+          <strong style="font-size:13.5px;">Clip &amp; Segment Tagging Editor</strong>
+          <span id="segClipBadge" class="seg-ws__clip-badge">new clip</span>
+          <a id="segYtExtLink" href="#" target="_blank" rel="noopener" hidden style="color:#93c5fd;font-size:11.5px;">YouTube ↗</a>
         </div>
         <div class="seg-ws__stats" id="segStatsBar"></div>
         <div class="seg-ws__actions">
@@ -269,23 +157,27 @@ permalink: /suggest-new-clip/
             <div class="seg-player-header">
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                 <span class="seg-timecode" id="segTimeReadout">0:00.0 (0s)</span>
-                <span class="seg-range-badge" id="segActiveRangeBadge">Select or add a segment</span>
+                <span class="seg-range-badge" id="segActiveRangeBadge">Load a video above</span>
               </div>
               <div style="display:flex;align-items:center;gap:3px;flex-wrap:wrap;">
                 <button type="button" class="seg-size-btn" data-player-h="160">Compact</button>
                 <button type="button" class="seg-size-btn is-active" data-player-h="215">Standard</button>
                 <button type="button" class="seg-size-btn" data-player-h="295">Large</button>
-                <button type="button" class="seg-size-btn" id="segBtnToggleInfo">Hide Info</button>
+                <button type="button" class="seg-size-btn" id="segBtnToggleInfo">Hide Tags</button>
               </div>
             </div>
 
             <div class="seg-video-stage">
-              <div class="seg-video-wrap">
+              <div class="seg-video-empty" id="segVideoEmptyState">
+                🎬 Paste a YouTube or Instagram URL above to preview the video
+              </div>
+              <div class="seg-video-wrap" id="segYtVideoWrap" hidden>
                 <div id="segYtPlayer"></div>
               </div>
+              <div class="seg-ig-wrap" id="segIgVideoWrap" hidden></div>
             </div>
 
-            <div class="seg-controls-row">
+            <div class="seg-controls-row" id="segYtControlsRow">
               <button type="button" class="seg-btn-primary" id="segBtnReplay" title="Shortcut: R">↺ Replay</button>
               <button type="button" id="segBtnPlayPause">Play/Pause</button>
               <button type="button" class="seg-speed-btn is-active" data-rate="1">1x</button>
@@ -311,43 +203,46 @@ permalink: /suggest-new-clip/
 
           <aside class="seg-context-box">
             <div class="seg-context-tabs">
-              <button type="button" class="seg-ctx-tab is-active" data-ctx-tab="info">📄 Clip Info &amp; Notes</button>
-              <button type="button" class="seg-ctx-tab" data-ctx-tab="global" id="segTabBtnGlobal">🌐 Whole-Clip Tags (0)</button>
+              <button type="button" class="seg-ctx-tab is-active" data-ctx-tab="global" id="segTabBtnGlobal">🌐 Whole-Clip Tags (0)</button>
+              <button type="button" class="seg-ctx-tab" data-ctx-tab="info">📄 Reference Notes &amp; Timestamps</button>
             </div>
             <div class="seg-context-body">
-              <div class="seg-ctx-pane" id="segCtxPaneInfo">
-                <div style="font-weight:700;font-size:13px;margin-bottom:2px;" id="segInfoTitle">Select a YouTube clip</div>
+              <div class="seg-ctx-pane" id="segCtxPaneGlobal" style="padding-bottom:150px;">
+                <div class="seg-global-meta-grid">
+                  <div>
+                    <label class="seg-field-label" for="segGlobalClipType">Clip Type <span id="tagAutoType" class="autofill-tag" style="display: none;">Suggested</span></label>
+                    <select id="segGlobalClipType">
+                      <option value="">-- Optional / Select Type --</option>
+                      <option value="competition">Competition / Contest</option>
+                      <option value="performance">Performance / Showcase</option>
+                      <option value="routine">Routine</option>
+                      <option value="social">Social Dancing</option>
+                      <option value="tutorial">Tutorial / Instructional</option>
+                      <option value="recap">Class Recap</option>
+                      <option value="interview">Interview</option>
+                      <option value="historical">Historical Archive</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="seg-field-label" for="segGlobalEventInput">Event <span id="tagAutoEvent" class="autofill-tag" style="display: none;">Suggested</span></label>
+                    <div id="segGlobalEventArea"></div>
+                  </div>
+                </div>
+                <div id="segGlobalExistingRefs" class="seg-existing-refs" hidden></div>
+                <div>
+                  <span class="seg-field-label">Whole-Clip People, Routines &amp; Moves (type any name to search or create a new stub)</span>
+                  <div class="seg-tags-area" id="segGlobalTagsArea"></div>
+                </div>
+              </div>
+
+              <div class="seg-ctx-pane" id="segCtxPaneInfo" hidden>
+                <div style="font-weight:700;font-size:13px;margin-bottom:2px;" id="segInfoTitle">Paste a URL or select an existing clip</div>
                 <div style="font-size:11.5px;color:#64748b;margin-bottom:7px;" id="segInfoSub"></div>
                 <label class="seg-field-label" for="segPastedDescInput">
                   Optional Reference Notes / Pasted YouTube Description (timestamps become clickable &amp; assist Gemini)
                 </label>
                 <textarea id="segPastedDescInput" rows="3" placeholder="Paste YouTube description, finalists list, or timestamps here for quick reference…"></textarea>
                 <div id="segParsedTimestamps" class="seg-quick-row" style="margin-top:6px;" hidden></div>
-              </div>
-
-              <div class="seg-ctx-pane" id="segCtxPaneGlobal" hidden style="padding-bottom:48px;">
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
-                  <div>
-                    <label class="seg-field-label" for="segGlobalClipType">clip_type</label>
-                    <select id="segGlobalClipType">
-                      <option value="">(none)</option>
-                      <option value="competition">competition</option>
-                      <option value="performance">performance</option>
-                      <option value="routine">routine</option>
-                      <option value="social">social</option>
-                      <option value="tutorial">tutorial</option>
-                      <option value="interview">interview</option>
-                      <option value="recap">recap</option>
-                      <option value="historical">historical</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label class="seg-field-label" for="segGlobalEvent">event</label>
-                    <input type="text" id="segGlobalEvent" list="segEventsDatalist" placeholder="e.g. camp_hollywood_2017">
-                    <datalist id="segEventsDatalist"></datalist>
-                  </div>
-                </div>
-                <div class="seg-tags-area" id="segGlobalTagsArea"></div>
               </div>
             </div>
           </aside>
@@ -357,7 +252,7 @@ permalink: /suggest-new-clip/
 
       <div class="seg-ws__scroll" id="segScrollPane">
         <div id="segStatusBanner" hidden></div>
-        <div class="seg-filter-bar">
+        <div class="seg-filter-bar" id="segFilterBar">
           <div class="seg-filter-tabs" id="segFilterTabs"></div>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <button type="button" id="segBtnUndo" hidden title="Undo last approve/reject action (Shortcut: U or Ctrl+Z)">↺ Undo</button>
@@ -369,12 +264,11 @@ permalink: /suggest-new-clip/
       </div>
     </section>
 
-    <!-- Section B (Bottom): Rationale for Linking Existing Clip -->
-    <div id="subSectionLinkNotes" style="display: none;">
-      <div class="submission-form-group">
-        <label for="linkNotes">Rationale or Context (optional)</label>
-        <textarea id="linkNotes" class="submission-textarea" rows="3" placeholder="Optional note explaining why this clip belongs on the target page…"></textarea>
-      </div>
+    <!-- Optional Clip Page Body Description (for New Clips) -->
+    <div id="newClipBodyNotesGroup" class="submission-form-group">
+      <label for="clipNotes">Clip Description or Notes (optional)</label>
+      <textarea id="clipNotes" class="submission-textarea" rows="3" placeholder="Optional notes describing context, musicians, competition results, or choreography highlights displayed on the clip page…"></textarea>
+      <span class="field-hint">Additional markdown context displayed in the clip page body.</span>
     </div>
 
     <!-- Contributor Name -->
@@ -481,7 +375,7 @@ permalink: /suggest-new-clip/
 <div class="seg-modal-backdrop" id="segYamlModal" hidden>
   <div class="seg-modal">
     <div class="seg-modal__head">
-      <strong>Proposed Segment YAML Preview</strong>
+      <strong>Proposed Clip &amp; Segment YAML Preview</strong>
       <button type="button" id="segBtnCloseYaml">Close ✕</button>
     </div>
     <div class="seg-modal__body">

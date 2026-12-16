@@ -50,28 +50,27 @@ flowchart TD
 
 ## 📋 The Two Dedicated Submission Pages
 
-### 1. 🎬 Clip Submission ([`/suggest-new-clip/`](https://www.lindycollection.com/suggest-new-clip/))
-Designed exclusively for submitting YouTube or public Instagram video clips, or linking existing clips to routines, aerials, solo jazz moves, historical figures, or events.
-- **New Clip Mode**:
-  - `clipYoutubeUrl` (`youtube_id` or `instagram_id` + `instagram_type`, Required): Full YouTube URL/ID or public Instagram Post/Reel URL (`instagram.com/reel/...` or `/p/...`).
-    - **YouTube URLs**: Automatically fetches the video title (via YouTube oEmbed / IFrame API), generates a unique `clip_id`, extracts `?t=`/`&start=`/`&end=` timestamps, checks for existing clips on the same video, and loads an interactive preview player with one-click **Set Start / Set End** buttons.
-    - **Instagram URLs**: Strips tracking query parameters (`?igsh=...`, `?lqvp=...`), renders an interactive official `embed.js` preview, hides YouTube-only timestamp fields, checks for duplicate clips by shortcode, and emits `Instagram-ID` + `Instagram-Type` metadata.
-  - `clipTitle` (Required, Auto-filled when available): Descriptive title fetched from YouTube (or entered/verified for Instagram clips).
-  - `clipId` (Required, Auto-filled): Short name, `lowercase_underscored` (disambiguated automatically against existing clips).
-  - `startTime` / `endTime` (Optional, YouTube only; Auto-filled from URL or player): Seconds or `MM:SS` format (e.g. `1:30` -> `90`).
-  - `targetPage` (Optional): Category + Page dropdowns populated from site collections (supports associating with one or multiple pages, pre-selected when arriving via `?page=`).
-  - `clipType` (Optional dropdown, Auto-suggested): `tutorial`, `interview`, `competition`, `performance`, `routine`, `social`, `recap`, `historical`.
-  - `event` (Optional dropdown, Auto-suggested): Event identifier populated from `_events/` (e.g. `camp_hollywood_2024`), with custom fallback.
-  - `clipNotes` (Optional): Dancer identities, combinations, or notes.
+### 1. 🎬 Unified Clip & Segment Tagging ([`/suggest-new-clip/`](https://www.lindycollection.com/suggest-new-clip/))
+Designed for adding new YouTube or public Instagram video URLs and tagging or editing segments on existing archive clips in a single, uncollapsed tagging workspace:
+- **Source Toggle**:
+  - **Add a New Video URL (`new`)**:
+    - `clipYoutubeUrl` (`youtube_id` or `instagram_id` + `instagram_type`, Required): Full YouTube URL/ID or public Instagram Post/Reel URL (`instagram.com/reel/...` or `/p/...`).
+      - **YouTube URLs**: Automatically fetches the video title (via YouTube oEmbed / IFrame API), generates a unique `clip_id`, extracts `?t=`/`&start=`/`&end=` whole-clip trim timestamps, checks for existing clips on the same video, and loads the unified workspace video player.
+      - **Instagram URLs**: Strips tracking query parameters (`?igsh=...`, `?lqvp=...`), renders the official `embed.js` preview inside the unified workspace, checks for duplicate clips by shortcode, and emits `Instagram-ID` + `Instagram-Type` metadata.
+    - `clipTitle` (Required, Auto-filled when available): Descriptive title fetched from YouTube (or entered/verified for Instagram clips).
+    - `clipId` (Required, Auto-filled): Short name, `lowercase_underscored` (disambiguated automatically against existing clips).
+    - `startTime` / `endTime` (Optional, YouTube only): Whole-clip trim bounds in seconds or `MM:SS` format, synced with the workspace player.
+    - `clipNotes` (Optional): Additional markdown context displayed in the clip page body.
+  - **Tag / Edit an Existing Clip (`edit-segments`)**:
+    - `existingClipSelect` (Required): Searchable dropdown of all clips in `_clips/` (both YouTube and Instagram) loaded directly into the unified tagging workspace.
+- **Unified Tagging & Segment Workspace (Always Open for Both Sources)**:
+  - **Whole-Clip Tags (`global`)**: `clip_type`, searchable `event` autocomplete (with inline `+ Create new Event stub`), and searchable `people`, `routines`, `jazz`, `aerials`, and `historical_clips` tags (with inline `+ Create new Person / Topic stub`, pre-selected when arriving via `?page=`).
+  - **YouTube Spotlights & Segments (`segments`)**: Interactive timestamped segment cards with loop playback, nudge controls, couple quick-assign, and optional browser-side Gemini video analysis.
   - `contributorName` (Required, remembered in `localStorage`).
-- **Link Existing Clip Mode**:
-  - `existingClip` (Required): Searchable dropdown of all clips already in `_clips/` (plus manual entry fallback).
-  - `targetPage` (Required): Category + Page dropdowns (supports one or multiple target pages).
-  - `linkNotes` (Optional): Rationale or placement details.
 
 **Automated PR Action**:
-- For **New Clip**: Automatically generates `_clips/<clip_id>.md` (including `upload_date` from metadata or YouTube watch page) ready to be merged, and appends `clip_id` to `clips:` in each associated target page's frontmatter.
-- For **Link Existing Clip**: Automatically appends the clip to `clips:` in each target page's frontmatter.
+- For **Add a New Video URL**: Generates `_clips/<clip_id>.md` (with whole-clip tags, optional YouTube `segments`, and `upload_date`) plus frontmatter-only stub pages (`_people/<id>.md`, `_events/<id>.md`, etc.) for any newly created tags.
+- For **Tag / Edit an Existing Clip**: Updates whole-clip tags and YouTube `segments` on `_clips/<existing_clip>.md` and creates frontmatter-only stub pages for any newly created people, events, or topics.
 
 ### 2. 📝 Page Content Suggestion ([`/suggest-changes/`](https://www.lindycollection.com/suggest-changes/))
 Designed exclusively for proposing new markdown text for the body of any site page.
