@@ -107,18 +107,33 @@
     <div class="routine-viz{% if rv_is_karaoke %} routine-viz--karaoke{% endif %}">
       {% if rv_is_karaoke %}
       <div class="routine-teleprompter" role="status" aria-live="polite">
+        <div class="routine-teleprompter__progress" aria-hidden="true">
+          <div class="routine-teleprompter__progress-fill" data-role="teleprompter-progress"></div>
+        </div>
         <div class="routine-teleprompter__main">
           <span class="routine-teleprompter__beat" data-role="beat-badge">Ready</span>
-          <div class="routine-teleprompter__slot">
-            <span class="routine-teleprompter__kicker" data-role="now-kicker">Now</span>
-            <span class="routine-teleprompter__now" data-role="now-move">Press Play to start synced choreography</span>
+          <div class="routine-teleprompter__slot routine-teleprompter__slot--now" data-role="now-slot">
+            <div class="routine-teleprompter__slot-head">
+              <span class="routine-teleprompter__kicker" data-role="now-kicker">Now</span>
+              <span class="routine-teleprompter__repeat" data-role="now-repeat" hidden></span>
+              <span class="routine-teleprompter__detail" data-role="now-detail" hidden></span>
+            </div>
+            <div class="routine-teleprompter__now-line">
+              <span class="routine-teleprompter__now" data-role="now-move">Press Play to start synced choreography</span>
+            </div>
           </div>
-          <div class="routine-teleprompter__slot">
-            <span class="routine-teleprompter__kicker">Up Next</span>
-            <span class="routine-teleprompter__next" data-role="next-move">—</span>
+          <div class="routine-teleprompter__slot routine-teleprompter__slot--next" data-role="next-slot">
+            <div class="routine-teleprompter__slot-head">
+              <span class="routine-teleprompter__kicker">Up Next</span>
+              <span class="routine-teleprompter__distance" data-role="next-distance" hidden></span>
+            </div>
+            <div class="routine-teleprompter__next-line">
+              <span class="routine-teleprompter__next" data-role="next-move">—</span>
+            </div>
           </div>
         </div>
         <div class="routine-teleprompter__controls">
+          <button type="button" class="routine-teleprompter__replay-btn" data-role="practice-replay-btn" hidden>↺ Replay Routine</button>
           <label class="routine-teleprompter__label">Cue
             <select class="routine-teleprompter__select" data-role="lookahead-select" aria-label="Proactive next move lookahead">
               <option value="0"{% if rv_lookahead == 0 %} selected{% endif %}>Off</option>
@@ -126,7 +141,11 @@
               <option value="4"{% if rv_lookahead == 4 %} selected{% endif %}>4 beats</option>
             </select>
           </label>
-          <label class="routine-teleprompter__label"><input type="checkbox" data-role="autoscroll-toggle" checked> Follow</label>
+          <label class="routine-teleprompter__label" data-role="inline-follow-wrap"><input type="checkbox" data-role="autoscroll-toggle" checked> Follow</label>
+          <button type="button" class="routine-teleprompter__practice-btn" data-role="enter-practice-btn" title="Open full-screen Synchronized Practice mode">
+            <span aria-hidden="true">⛶</span>
+            <span>Practice Mode</span>
+          </button>
         </div>
       </div>
       {% endif %}

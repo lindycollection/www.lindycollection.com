@@ -67,7 +67,7 @@
       {% assign ci_total_seg_count = 0 %}
     {% endif %}
     {% assign ci_has_sync = false %}
-    {% if ci.routine_sync and ci.routine_sync.routine %}
+    {% if ci.youtube_id and ci.youtube_id != "" and ci.routine_sync and ci.routine_sync.routine %}
       {% assign ci_sync_rid = ci.routine_sync.routine | append: "" | strip %}
       {% if site.data.routines and site.data.routines[ci_sync_rid] %}
         {% assign ci_has_sync = true %}
@@ -82,7 +82,7 @@
       <span class="clip-card-seg-count" style="display: inline-block; padding: 2px 8px; background: #ccfbf1; color: #115e59; font-size: 0.75em; border-radius: 4px; font-weight: bold;">{{ ci_total_seg_count }} {% if ci_total_seg_count == 1 %}Segment{% else %}Segments{% endif %}</span>
       {% endif %}
       {% if ci_has_sync %}
-      <span style="display: inline-block; padding: 2px 8px; background: #dbeafe; color: #1e40af; font-size: 0.75em; border-radius: 4px; font-weight: 700;">🎵 Synced Choreography</span>
+      <a class="lc-chip lc-chip--practice lc-chip--interactive" href="{{ ci.url | relative_url }}?practice=1" title="Launch full-screen Synchronized Practice mode"><span aria-hidden="true">⛶</span><span>Synchronized Practice</span></a>
       {% endif %}
     </div>
     {% endif %}

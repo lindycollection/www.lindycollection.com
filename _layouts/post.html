@@ -130,7 +130,18 @@ layout: compress
     {% endif %}
     {% assign effective_clip_segments = resolved_clip_segments %}
     {% assign effective_segment_count = resolved_segment_count %}
+    {% if page.collection == 'routines' %}
+      {% include routine_capabilities_resolve.html routine_doc=page ordered_clips=effective_page_clips %}
+    {% endif %}
   {% endunless %}
+
+  {% assign page_has_routine_sync = false %}
+  {% if page.collection == 'clips' and page.youtube_id and page.youtube_id != "" and page.routine_sync and page.routine_sync.routine %}
+    {% assign page_sync_rid = page.routine_sync.routine | append: "" | strip %}
+    {% if site.data.routines and site.data.routines[page_sync_rid] %}
+      {% assign page_has_routine_sync = true %}
+    {% endif %}
+  {% endif %}
 
   {% assign all_video_clips = nil %}
   {% if page.collection == 'clips' and page.youtube_id and page.youtube_id != "" %}
@@ -175,6 +186,13 @@ layout: compress
             {% for pcat_lbl in resolved_person_category_labels %}
               <span>{{ pcat_lbl | escape }}</span>
             {% endfor %}
+          {% elsif page.collection == 'routines' %}
+            {% if resolved_routine_has_choreography %}
+              <span>Choreography</span>
+            {% endif %}
+            {% if resolved_routine_has_sync %}
+              <span>Synchronized Practice</span>
+            {% endif %}
           {% endif %}
           {% if effective_page_clips %}
             {% assign clip_count = effective_page_clips | size %}
@@ -210,8 +228,18 @@ layout: compress
           {% if page.collection == 'clips' %}
           <div style="margin-top: 80px; margin-bottom: 24px;">
             <h1 style="margin-bottom: 8px; font-size: 2em; color: #313237;">{{ page.title }}</h1>
-            {% if page.clip_type %}
-            <span style="display: inline-block; padding: 2px 10px; background: #edf2f7; color: #4a5568; font-size: 0.85em; border-radius: 4px; text-transform: uppercase; font-weight: bold;">{{ page.clip_type }}</span>
+            {% if page.clip_type or page_has_routine_sync %}
+            <div class="clip-header-tags" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
+              {% if page.clip_type %}
+              <span style="display: inline-block; padding: 2px 10px; background: #edf2f7; color: #4a5568; font-size: 0.85em; border-radius: 4px; text-transform: uppercase; font-weight: bold;">{{ page.clip_type }}</span>
+              {% endif %}
+              {% if page_has_routine_sync %}
+              <button type="button" class="lc-chip lc-chip--practice lc-chip--interactive" data-action="enter-practice-mode" title="Launch full-screen Synchronized Practice mode">
+                <span aria-hidden="true">⛶</span>
+                <span>Synchronized Practice</span>
+              </button>
+              {% endif %}
+            </div>
             {% endif %}
           </div>
           {% endif %}
@@ -233,6 +261,7 @@ layout: compress
                 var player_vars = {
                   'playsinline': 1,
                   'rel': 0,
+                  'iv_load_policy': 3
                 };
                 if (players[p]['startSeconds']) {
                   player_vars['start'] = players[p]['startSeconds'];
@@ -249,12 +278,18 @@ layout: compress
             }
           </script>
 
+          {% if page_has_routine_sync %}<div class="clip-practice-stage" data-practice-stage>{% endif %}
           <div class="standalone-clip-player" style="width: 100%; aspect-ratio: 16/9; background: #000; border-radius: 8px; margin-bottom: 24px; clear: both;">
             {% if page.youtube_id %}
-            <h3 style="margin-bottom: 12px;"><a href="https://www.youtube.com/watch?v={{page.youtube_id}}" target="_blank" rel="noopener">{{ page.title }} - Watch on YouTube</a></h3>
+            <h3 class="standalone-clip-player__ext-link" style="margin-bottom: 12px;"><a href="https://www.youtube.com/watch?v={{page.youtube_id}}" target="_blank" rel="noopener">{{ page.title }} - Watch on YouTube</a></h3>
             {% include youtube_player.html id=1 clip_info=page %}
+            {% if page_has_routine_sync %}
+            <div class="clip-practice-video-overlay" data-practice-video-overlay title="Use toolbar controls below or click to Play / Pause">
+              <img class="clip-practice-video-poster" data-practice-video-poster src="https://img.youtube.com/vi/{{ page.youtube_id }}/maxresdefault.jpg" data-fallback-src="https://img.youtube.com/vi/{{ page.youtube_id }}/hqdefault.jpg" alt="" aria-hidden="true" decoding="async" />
+            </div>
+            {% endif %}
             {% elsif page.youtube_playlist %}
-            <h3 style="margin-bottom: 12px;"><a href="https://www.youtube.com/playlist?list={{page.youtube_playlist}}" target="_blank" rel="noopener">{{ page.title }} - Watch Playlist on YouTube</a></h3>
+            <h3 class="standalone-clip-player__ext-link" style="margin-bottom: 12px;"><a href="https://www.youtube.com/playlist?list={{page.youtube_playlist}}" target="_blank" rel="noopener">{{ page.title }} - Watch Playlist on YouTube</a></h3>
             {% capture yt_argument %}videoseries?list={{page.youtube_playlist}}{% endcapture %}
             {% include youtube_player.html id=1 clip_info=yt_argument %}
             {% endif %}
@@ -275,8 +310,9 @@ layout: compress
           <script async src="https://www.instagram.com/embed.js"></script>
           {% endif %}
 
-          {% if page.collection == 'clips' and page.youtube_id and page.routine_sync and page.routine_sync.routine %}
+          {% if page_has_routine_sync %}
             {% include routine_visualizer.html routine_id=page.routine_sync.routine routine_sync=page.routine_sync mode="karaoke" %}
+          </div>
           {% endif %}
 
           {{ content }}

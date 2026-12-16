@@ -61,8 +61,12 @@ layout: compress
 
               {% assign cat_filter_slugs_str = "" %}
               {% assign cat_filter_labels_str = "" %}
+              {% assign cat_filter_counts_str = "" %}
+              {% assign cat_filter_attr = "" %}
+              {% assign show_cat_filter_bar = false %}
               {% assign cat_filter_seen = "|" %}
               {% if page.collection == 'people' %}
+                {% assign cat_filter_attr = "data-person-categories" %}
                 {% for p_item in collection_posts %}
                   {% include person_categories_resolve.html person_doc=p_item %}
                   {% for pc_slug in resolved_person_categories %}
@@ -80,11 +84,50 @@ layout: compress
                     {% endunless %}
                   {% endfor %}
                 {% endfor %}
+                {% assign cat_filter_slugs = cat_filter_slugs_str | split: "," %}
+                {% assign cat_filter_labels = cat_filter_labels_str | split: "|||" %}
+                {% if cat_filter_slugs.size > 1 %}
+                  {% assign show_cat_filter_bar = true %}
+                {% endif %}
+              {% elsif page.collection == 'routines' %}
+                {% assign cat_filter_attr = "data-routine-features" %}
+                {% assign r_choreo_cnt = 0 %}
+                {% assign r_sync_cnt = 0 %}
+                {% for r_item in collection_posts %}
+                  {% include person_clips_resolve.html person_doc=r_item clips_with_people=clips_with_people clips_with_segments=clips_with_segments %}
+                  {% include routine_capabilities_resolve.html routine_doc=r_item ordered_clips=resolved_person_clips %}
+                  {% if resolved_routine_has_choreography %}
+                    {% assign r_choreo_cnt = r_choreo_cnt | plus: 1 %}
+                  {% endif %}
+                  {% if resolved_routine_has_sync %}
+                    {% assign r_sync_cnt = r_sync_cnt | plus: 1 %}
+                  {% endif %}
+                {% endfor %}
+                {% if r_choreo_cnt > 0 %}
+                  {% assign cat_filter_slugs_str = "choreography" %}
+                  {% assign cat_filter_labels_str = "Choreography" %}
+                  {% assign cat_filter_counts_str = r_choreo_cnt | append: "" %}
+                {% endif %}
+                {% if r_sync_cnt > 0 %}
+                  {% if cat_filter_slugs_str == "" %}
+                    {% assign cat_filter_slugs_str = "synchronized_practice" %}
+                    {% assign cat_filter_labels_str = "Synchronized Practice" %}
+                    {% assign cat_filter_counts_str = r_sync_cnt | append: "" %}
+                  {% else %}
+                    {% assign cat_filter_slugs_str = cat_filter_slugs_str | append: ",synchronized_practice" %}
+                    {% assign cat_filter_labels_str = cat_filter_labels_str | append: "|||Synchronized Practice" %}
+                    {% assign cat_filter_counts_str = cat_filter_counts_str | append: "," | append: r_sync_cnt %}
+                  {% endif %}
+                {% endif %}
+                {% assign cat_filter_slugs = cat_filter_slugs_str | split: "," %}
+                {% assign cat_filter_labels = cat_filter_labels_str | split: "|||" %}
+                {% assign cat_filter_counts = cat_filter_counts_str | split: "," %}
+                {% if cat_filter_slugs.size > 0 %}
+                  {% assign show_cat_filter_bar = true %}
+                {% endif %}
               {% endif %}
-              {% assign cat_filter_slugs = cat_filter_slugs_str | split: "," %}
-              {% assign cat_filter_labels = cat_filter_labels_str | split: "|||" %}
 
-              {% if cat_filter_slugs.size > 1 %}
+              {% if show_cat_filter_bar %}
               <style>
                 .people-subcat-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 20px 0; }
                 .people-subcat-bar__label { font-size: 0.85em; font-weight: 600; color: #475569; margin-right: 4px; }
@@ -95,7 +138,7 @@ layout: compress
                 .people-subcat-btn.is-active .people-subcat-btn__count { background: rgba(255, 255, 255, 0.22); color: #fff; }
                 .post-card[hidden] { display: none !important; }
               </style>
-              <div class="people-subcat-bar" role="group" aria-label="Filter by category">
+              <div class="people-subcat-bar" role="group" aria-label="Filter items">
                 <span class="people-subcat-bar__label">Filter:</span>
                 <button type="button" class="people-subcat-btn is-active" data-subcat-filter="all" aria-pressed="true">
                   <span>All</span>
@@ -103,13 +146,17 @@ layout: compress
                 </button>
                 {% for f_slug in cat_filter_slugs %}
                   {% assign f_lbl = cat_filter_labels[forloop.index0] %}
-                  {% assign f_cnt = 0 %}
-                  {% for p_item in collection_posts %}
-                    {% include person_categories_resolve.html person_doc=p_item %}
-                    {% if resolved_person_categories contains f_slug %}
-                      {% assign f_cnt = f_cnt | plus: 1 %}
-                    {% endif %}
-                  {% endfor %}
+                  {% if page.collection == 'routines' %}
+                    {% assign f_cnt = cat_filter_counts[forloop.index0] %}
+                  {% else %}
+                    {% assign f_cnt = 0 %}
+                    {% for p_item in collection_posts %}
+                      {% include person_categories_resolve.html person_doc=p_item %}
+                      {% if resolved_person_categories contains f_slug %}
+                        {% assign f_cnt = f_cnt | plus: 1 %}
+                      {% endif %}
+                    {% endfor %}
+                  {% endif %}
                   <button type="button" class="people-subcat-btn" data-subcat-filter="{{ f_slug | escape }}" aria-pressed="false">
                     <span>{{ f_lbl | escape }}</span>
                     <span class="people-subcat-btn__count">{{ f_cnt }}</span>
@@ -137,11 +184,12 @@ layout: compress
                 <!-- {% include pagination.html %} -->
               </div>
 
-              {% if cat_filter_slugs.size > 1 %}
+              {% if show_cat_filter_bar %}
               <script>
               (function() {
+                var filterAttr = {{ cat_filter_attr | jsonify }};
                 var btns = document.querySelectorAll(".people-subcat-btn[data-subcat-filter]");
-                var cards = document.querySelectorAll(".post-list .post-card[data-person-categories]");
+                var cards = filterAttr ? document.querySelectorAll(".post-list .post-card[" + filterAttr + "]") : [];
                 if (!btns.length || !cards.length) return;
                 for (var i = 0; i < btns.length; i++) {
                   btns[i].addEventListener("click", function() {
@@ -155,7 +203,7 @@ layout: compress
                       if (target === "all") {
                         cards[c].hidden = false;
                       } else {
-                        var cats = (" " + (cards[c].getAttribute("data-person-categories") || "") + " ");
+                        var cats = (" " + (cards[c].getAttribute(filterAttr) || "") + " ");
                         cards[c].hidden = cats.indexOf(" " + target + " ") === -1;
                       }
                     }
