@@ -377,6 +377,474 @@ class TestRoutineVisualizerJS(unittest.TestCase):
         self.assertEqual(res["firstOptVal"], "frankie_erin_shim_sham")
         self.assertIn("Existing-Clip: frankie_erin_shim_sham", res["payload"])
 
+    def test_practice_prompt_details_repetition_runs_notes_and_splits(self):
+        res = _run_js_harness(
+            """
+            const norm = V.normalizeRoutine({
+              beats_per_bar: 8,
+              sections: [
+                {
+                  id: 'main',
+                  title: 'Main',
+                  bars: [
+                    { move: 'Shim Sham Step', note: 'RLRR' },
+                    { move: 'Shim Sham Step', note: 'LRLL' },
+                    'Shim Sham Pushes',
+                    'Shim Sham Pushes',
+                    'Shim Sham Pushes',
+                    { move: 'Shim Sham Pushes', note: 'Double Time' },
+                    {
+                      beats: 8,
+                      splits: [
+                        { move: 'Suzie Q', beats: 4 },
+                        { move: 'Half Break', beats: 4, note: 'Freeze 8' }
+                      ]
+                    },
+                    'Free Dance',
+                    'Free Dance',
+                    'Free Dance',
+                    'Free Dance',
+                    'Pivots'
+                  ]
+                }
+              ]
+            });
+            // 120 BPM => 0.5s/beat, 4.0s/bar, start_time = 10.0s
+            const tm = V.buildTimeMap(norm, { start_time: 10.0, bpm: 120 });
+
+            const cued = V.formatPromptDisplay(norm, V.computeKaraokeState(norm, tm, 7.88, 2), tm, {
+              cuedReady: true,
+              isPracticeMode: true
+            });
+            // Bar 1 (beat 1 -> t=10.5s): Shim Sham Step RLRR -> next: Shim Sham Step · LRLL
+            const bar1 = V.formatPromptDisplay(norm, V.computeKaraokeState(norm, tm, 10.5, 2), tm, { lookaheadBeats: 2 });
+            // Bar 3 (beat 16 -> t=18.5s): Shim Sham Pushes (1 of 3) -> next: Shim Sham Pushes · Double Time (in 3 bars)
+            const push1 = V.formatPromptDisplay(norm, V.computeKaraokeState(norm, tm, 18.5, 2), tm, { lookaheadBeats: 2 });
+            // Bar 5 beat 7 (beat 38.4 -> t=29.2s): Shim Sham Pushes (3 of 3) -> next: Shim Sham Pushes · Double Time (imminent!)
+            const push3End = V.formatPromptDisplay(norm, V.computeKaraokeState(norm, tm, 29.2, 2), tm, { lookaheadBeats: 2 });
+            // Bar 7 split 1 (beat 49 -> t=34.5s): Suzie Q Counts 1–4 -> next: Half Break · Counts 5–8 · Freeze 8
+            const split1 = V.formatPromptDisplay(norm, V.computeKaraokeState(norm, tm, 34.5, 2), tm, { lookaheadBeats: 2 });
+            // Bar 9 (2nd Free Dance, beat 65 -> t=42.5s): Free Dance (2 of 4) -> next: Pivots (in 3 bars)
+            const free2 = V.formatPromptDisplay(norm, V.computeKaraokeState(norm, tm, 42.5, 2), tm, { lookaheadBeats: 2 });
+            // After end (beat 100 -> t=60.0s)
+            const doneNoLoop = V.formatPromptDisplay(norm, V.computeKaraokeState(norm, tm, 60.0, 2), tm, {
+              isPracticeMode: true,
+              loopRoutine: false
+            });
+            const doneWithLoop = V.formatPromptDisplay(norm, V.computeKaraokeState(norm, tm, 60.0, 2), tm, {
+              isPracticeMode: true,
+              loopRoutine: true
+            });
+
+            const practiceHtml = V.renderChartHTML(norm, { mode: 'karaoke', enablePracticeMode: true });
+            const calibHtml = V.renderChartHTML(norm, { mode: 'karaoke', enablePracticeMode: false });
+            const refHtml = V.renderChartHTML(norm, { mode: 'reference' });
+
+            return {
+              preRollSec: V.getPracticePreRollSec(tm),
+              cued,
+              bar1,
+              push1,
+              push3End,
+              split1,
+              free2,
+              doneNoLoopShowReplay: doneNoLoop.showReplay,
+              doneWithLoopShowReplay: doneWithLoop.showReplay,
+              hasPracticeControls: practiceHtml.includes('data-role="practice-controls"') && practiceHtml.includes('data-role="enter-practice-btn"'),
+              calibOmitsPracticeControls: !calibHtml.includes('data-role="practice-controls"') && !calibHtml.includes('data-role="enter-practice-btn"'),
+              refOmitsPracticeCta: !refHtml.includes('Practice Mode')
+            };
+            """
+        )
+        # 10.0 - 4.25 * 0.5 = 7.875 -> rounded 7.88
+        self.assertAlmostEqual(res["preRollSec"], 7.88, places=2)
+        self.assertEqual(res["cued"]["badge"], "Ready")
+        self.assertEqual(res["cued"]["nextMove"], "Shim Sham Step · RLRR")
+        self.assertEqual(res["bar1"]["nowMove"], "Shim Sham Step")
+        self.assertEqual(res["bar1"]["nowDetail"], "RLRR")
+        self.assertEqual(res["bar1"]["nowRepeat"], "")
+        self.assertEqual(res["bar1"]["nextMove"], "Shim Sham Step · LRLL")
+        self.assertEqual(res["bar1"]["nextDistance"], "")
+        self.assertEqual(res["push1"]["nowRepeat"], "(1 of 3)")
+        self.assertEqual(res["push1"]["nextMove"], "Shim Sham Pushes · Double Time")
+        self.assertEqual(res["push1"]["nextDistance"], "in 3 bars")
+        self.assertFalse(res["push1"]["nextImminent"])
+        self.assertEqual(res["push3End"]["nowRepeat"], "(3 of 3)")
+        self.assertEqual(res["push3End"]["nextDistance"], "")
+        self.assertTrue(res["push3End"]["nextImminent"])
+        self.assertEqual(res["split1"]["nowDetail"], "Counts 1–4")
+        self.assertEqual(res["split1"]["nextMove"], "Half Break · Counts 5–8 · Freeze 8")
+        self.assertEqual(res["free2"]["nowRepeat"], "(2 of 4)")
+        self.assertEqual(res["free2"]["nextMove"], "Pivots")
+        self.assertEqual(res["free2"]["nextDistance"], "in 3 bars")
+        self.assertTrue(res["doneNoLoopShowReplay"])
+        self.assertFalse(res["doneWithLoopShowReplay"])
+        self.assertTrue(res["hasPracticeControls"])
+        self.assertTrue(res["calibOmitsPracticeControls"])
+        self.assertTrue(res["refOmitsPracticeCta"])
+
+    def test_practice_mode_controller_paused_cue_end_pause_loop_and_exit(self):
+        res = _run_js_harness(
+            """
+            globalThis.setInterval = () => 1;
+            globalThis.clearInterval = () => {};
+            globalThis.requestAnimationFrame = () => 1;
+            globalThis.cancelAnimationFrame = () => {};
+
+            function makeSimpleNode(role) {
+              const classes = new Set();
+              const attrs = {};
+              const listeners = {};
+              return {
+                role: role || '',
+                textContent: '',
+                hidden: false,
+                value: '1',
+                checked: true,
+                style: { width: '', setProperty() {}, removeProperty() {} },
+                classList: {
+                  add(...cs) { cs.forEach(c => classes.add(c)); },
+                  remove(...cs) { cs.forEach(c => classes.delete(c)); },
+                  toggle(c, force) {
+                    if (force === undefined) {
+                      if (classes.has(c)) { classes.delete(c); return false; }
+                      classes.add(c); return true;
+                    }
+                    if (force) classes.add(c); else classes.delete(c);
+                    return Boolean(force);
+                  },
+                  contains(c) { return classes.has(c); }
+                },
+                setAttribute(k, v) { attrs[k] = String(v); },
+                getAttribute(k) { return attrs[k] || null; },
+                addEventListener(ev, fn) { listeners[ev] = fn; },
+                trigger(ev, payload) { if (listeners[ev]) listeners[ev](payload || { preventDefault() {}, stopPropagation() {} }); }
+              };
+            }
+
+            const roles = {};
+            [
+              'beat-badge', 'now-kicker', 'now-move', 'now-repeat', 'now-detail',
+              'next-move', 'next-distance', 'teleprompter-progress', 'lookahead-select',
+              'autoscroll-toggle', 'karaoke-scroll', 'enter-practice-btn', 'practice-play-btn',
+              'practice-restart-btn', 'practice-replay-btn', 'practice-speed-select',
+              'practice-loop-routine-btn', 'practice-drawer-btn', 'practice-exit-btn',
+              'active-subloop-chip'
+            ].forEach(r => { roles[r] = makeSimpleNode(r); });
+            roles['lookahead-select'].value = '2';
+
+            const stageEl = makeSimpleNode('stage');
+            const bodyEl = makeSimpleNode('body');
+            let replacedUrl = null;
+            globalThis.location = { pathname: '/clips/demo/', search: '?practice=1', hash: '' };
+            globalThis.history = { replaceState(_s, _t, url) { replacedUrl = url; } };
+            globalThis.document = {
+              body: bodyEl,
+              fullscreenElement: null,
+              addEventListener() {},
+              removeEventListener() {}
+            };
+            globalThis.players = { videoid_1: { video_id: 'yt123' } };
+
+            const containerEl = {
+              querySelector(sel) {
+                const m = sel.match(/data-role="([^"]+)"/);
+                return m ? (roles[m[1]] || null) : null;
+              },
+              querySelectorAll() { return []; },
+              addEventListener() {},
+              closest(sel) { return sel === '[data-practice-stage]' ? stageEl : null; }
+            };
+
+            let playerState = 5; // CUED
+            let currentTime = 0;
+            let cuedArgs = null;
+            let playbackRate = 1;
+            let pauseCount = 0;
+            let playCount = 0;
+            const fakePlayer = {
+              getPlayerState() { return playerState; },
+              getCurrentTime() { return currentTime; },
+              cueVideoById(args) { cuedArgs = args; currentTime = args.startSeconds; playerState = 5; },
+              seekTo(sec) { currentTime = sec; },
+              playVideo() { playerState = 1; playCount += 1; },
+              pauseVideo() { playerState = 2; pauseCount += 1; },
+              setPlaybackRate(r) { playbackRate = r; }
+            };
+
+            const norm = V.normalizeRoutine({ beats_per_bar: 8, bars: ['Shim Sham Step', 'Half Break'] });
+            // 120 BPM => 16 beats = 8.0s duration; start_time = 10.0s => ends at 18.0s; preRoll = 7.88s
+            const ctrl = V.mountKaraokeController(containerEl, norm, { start_time: 10.0, bpm: 120 }, {
+              getPlayer: () => fakePlayer,
+              practiceStageEl: stageEl,
+              autoEnterPractice: true
+            });
+
+            const afterAutoEnter = {
+              isPractice: ctrl.isPracticeMode(),
+              stageActive: stageEl.classList.contains('clip-practice-stage--active'),
+              playerStateAfterCue: playerState,
+              cuedStart: cuedArgs ? cuedArgs.startSeconds : null,
+              nowMove: roles['now-move'].textContent
+            };
+
+            // Change speed to 0.75x and press Play
+            roles['practice-speed-select'].value = '0.75';
+            roles['practice-speed-select'].trigger('change');
+            roles['practice-play-btn'].trigger('click');
+            const afterPlay = {
+              playerState,
+              currentTime,
+              playbackRate,
+              playBtnLabel: roles['practice-play-btn'].textContent
+            };
+
+            // Advance past end of routine (t = 18.2s -> beat 16.4 >= 16.15) with Loop Routine OFF -> should auto-pause & show Replay
+            currentTime = 18.2;
+            ctrl.updateSync({ start_time: 10.0, bpm: 120 });
+            const afterEndNoLoop = {
+              playerState,
+              replayHidden: roles['practice-replay-btn'].hidden,
+              playBtnLabel: roles['practice-play-btn'].textContent
+            };
+
+            // Enable Loop Routine (auto-restarts from count-in), then advance past end again -> should loop back to 7.88s & keep playing!
+            roles['practice-loop-routine-btn'].trigger('click');
+            currentTime = 18.2;
+            ctrl.updateSync({ start_time: 10.0, bpm: 120 });
+            const afterEndWithLoop = {
+              playerState,
+              currentTime
+            };
+
+            // Toggle drawer open and then exit Practice Mode
+            roles['practice-drawer-btn'].trigger('click');
+            const drawerWasOpen = stageEl.classList.contains('clip-practice-stage--drawer-open');
+            roles['practice-exit-btn'].trigger('click');
+
+            return {
+              afterAutoEnter,
+              afterPlay,
+              afterEndNoLoop,
+              afterEndWithLoop,
+              drawerWasOpen,
+              afterExitActive: stageEl.classList.contains('clip-practice-stage--active'),
+              replacedUrl
+            };
+            """
+        )
+        self.assertTrue(res["afterAutoEnter"]["isPractice"])
+        self.assertTrue(res["afterAutoEnter"]["stageActive"])
+        self.assertEqual(res["afterAutoEnter"]["playerStateAfterCue"], 5)  # Stays paused/cued!
+        self.assertAlmostEqual(res["afterAutoEnter"]["cuedStart"], 7.88, places=2)
+        self.assertEqual(res["afterAutoEnter"]["nowMove"], "Press Play when ready")
+
+        self.assertEqual(res["afterPlay"]["playerState"], 1)
+        self.assertAlmostEqual(res["afterPlay"]["currentTime"], 7.88, places=2)
+        self.assertAlmostEqual(res["afterPlay"]["playbackRate"], 0.75, places=2)
+        self.assertIn("Pause", res["afterPlay"]["playBtnLabel"])
+
+        self.assertEqual(res["afterEndNoLoop"]["playerState"], 2)  # Auto-paused cleanly after final bar!
+        self.assertFalse(res["afterEndNoLoop"]["replayHidden"])
+        self.assertIn("Replay", res["afterEndNoLoop"]["playBtnLabel"])
+
+        self.assertEqual(res["afterEndWithLoop"]["playerState"], 1)  # Kept playing & looped back!
+        self.assertAlmostEqual(res["afterEndWithLoop"]["currentTime"], 7.88, places=2)
+
+        self.assertTrue(res["drawerWasOpen"])
+        self.assertFalse(res["afterExitActive"])
+        self.assertEqual(res["replacedUrl"], "/clips/demo/")
+
+    def test_fixed_hud_adaptive_font_sizing_poster_curtain_and_no_progress_slideback(self):
+        compiled_css = (REPO_ROOT / "_includes" / "main.css").read_text(encoding="utf-8")
+        # Progress fill must not have a width transition so bar-to-bar wrap is instantaneous
+        self.assertIn(".routine-teleprompter__progress-fill{height:100%;width:0;background-color:#38bdf8}", compiled_css)
+        # Practice Mode HUD must enforce fixed height
+        self.assertIn(".clip-practice-stage--active .routine-teleprompter{", compiled_css)
+        self.assertIn("height:122px", compiled_css)
+        self.assertIn("height:132px", compiled_css)
+        # [hidden] attribute must override flex/inline-flex on chips, spotlight chip rows, and HUD badges
+        self.assertIn(".lc-chip[hidden]{display:none !important}", compiled_css.replace("none!important", "none !important"))
+        self.assertIn(".spotlight-card__chips[hidden]{display:none !important}", compiled_css.replace("none!important", "none !important"))
+
+        res = _run_js_harness(
+            """
+            globalThis.setInterval = () => 1;
+            globalThis.clearInterval = () => {};
+            globalThis.requestAnimationFrame = () => 1;
+            globalThis.cancelAnimationFrame = () => {};
+
+            const norm = V.normalizeRoutine({
+              beats_per_bar: 8,
+              bars: [
+                'Freeze',
+                { move: 'Extraordinarily Long Choreography Move Variation Name', note: 'Double Time With Big Stomp Off' }
+              ]
+            });
+            const metrics = V.computeRoutinePromptMetrics(norm);
+            const shortNowRem = V.computeAdaptivePromptFontRem('Freeze', 'now');
+            const longNowRem = V.computeAdaptivePromptFontRem('Extraordinarily Long Choreography Move Variation Name', 'now');
+            const shortNextRem = V.computeAdaptivePromptFontRem('Freeze', 'next');
+            const longNextRem = V.computeAdaptivePromptFontRem(
+              'Extraordinarily Long Choreography Move Variation Name · Double Time With Big Stomp Off',
+              'next'
+            );
+
+            function makeNode(role) {
+              const classes = new Set();
+              const attrs = {};
+              const listeners = {};
+              return {
+                role: role || '',
+                textContent: '',
+                hidden: false,
+                value: '1',
+                checked: true,
+                clientWidth: 0,
+                scrollWidth: 0,
+                naturalWidth: 1280,
+                complete: true,
+                style: { fontSize: '', width: '', setProperty() {}, removeProperty() {} },
+                classList: {
+                  add(...cs) { cs.forEach(c => classes.add(c)); },
+                  remove(...cs) { cs.forEach(c => classes.delete(c)); },
+                  toggle(c, force) {
+                    if (force === undefined) {
+                      if (classes.has(c)) { classes.delete(c); return false; }
+                      classes.add(c); return true;
+                    }
+                    if (force) classes.add(c); else classes.delete(c);
+                    return Boolean(force);
+                  },
+                  contains(c) { return classes.has(c); }
+                },
+                setAttribute(k, v) { attrs[k] = String(v); },
+                getAttribute(k) { return attrs[k] || null; },
+                addEventListener(ev, fn) { listeners[ev] = fn; },
+                trigger(ev, payload) { if (listeners[ev]) listeners[ev](payload || { preventDefault() {}, stopPropagation() {} }); }
+              };
+            }
+
+            const roles = {};
+            [
+              'beat-badge', 'now-kicker', 'now-line', 'now-move', 'now-repeat', 'now-detail',
+              'next-line', 'next-move', 'next-distance', 'teleprompter-progress', 'lookahead-select',
+              'autoscroll-toggle', 'karaoke-scroll', 'enter-practice-btn', 'practice-play-btn',
+              'practice-restart-btn', 'practice-replay-btn', 'practice-speed-select',
+              'practice-loop-routine-btn', 'practice-drawer-btn', 'practice-exit-btn',
+              'active-subloop-chip'
+            ].forEach(r => { roles[r] = makeNode(r); });
+            roles['lookahead-select'].value = '2';
+
+            const overlayEl = makeNode('overlay');
+            const posterEl = makeNode('poster');
+            posterEl.setAttribute('src', 'https://img.youtube.com/vi/yt123/maxresdefault.jpg');
+            posterEl.setAttribute('data-fallback-src', 'https://img.youtube.com/vi/yt123/hqdefault.jpg');
+
+            const stageEl = makeNode('stage');
+            stageEl.querySelector = (sel) => {
+              if (sel === '[data-practice-video-overlay]') return overlayEl;
+              if (sel === '[data-practice-video-poster]') return posterEl;
+              return null;
+            };
+
+            globalThis.location = { pathname: '/clips/demo/', search: '?practice=1', hash: '' };
+            globalThis.history = { replaceState() {} };
+            globalThis.document = { body: makeNode('body'), fullscreenElement: null, addEventListener() {}, removeEventListener() {} };
+            globalThis.players = { videoid_1: { video_id: 'yt123' } };
+
+            const teleprompterNode = makeNode('teleprompter');
+            const containerEl = {
+              querySelector(sel) {
+                if (sel === '.routine-teleprompter') return teleprompterNode;
+                const m = sel.match(/data-role="([^"]+)"/);
+                return m ? (roles[m[1]] || null) : null;
+              },
+              querySelectorAll() { return []; },
+              addEventListener() {},
+              closest(sel) { return sel === '[data-practice-stage]' ? stageEl : null; }
+            };
+
+            let playerState = 5;
+            let currentTime = 0;
+            let playbackRate = 1;
+            const fakePlayer = {
+              getPlayerState() { return playerState; },
+              getCurrentTime() { return currentTime; },
+              cueVideoById(args) { currentTime = args.startSeconds; playerState = 5; },
+              seekTo(sec) { currentTime = sec; },
+              playVideo() { playerState = 1; },
+              pauseVideo() { playerState = 2; },
+              setPlaybackRate(r) { playbackRate = r; }
+            };
+
+            const ctrl = V.mountKaraokeController(containerEl, norm, { start_time: 30.0, bpm: 120 }, {
+              getPlayer: () => fakePlayer,
+              practiceStageEl: stageEl,
+              autoEnterPractice: true
+            });
+
+            // Simulate missing maxresdefault (120px placeholder) -> falls back to hqdefault.jpg
+            posterEl.naturalWidth = 120;
+            posterEl.trigger('load');
+            const posterSrcAfterFallback = posterEl.getAttribute('src');
+
+            const beforePlayVideoActive = stageEl.classList.contains('clip-practice-stage--video-active');
+            const playBtnAttentionBefore = roles['practice-play-btn'].classList.contains('routine-practice-btn--attention');
+
+            // Clicking video overlay routes through synchronized togglePracticePlay() -> seeks to 27.88s & hides poster
+            currentTime = 0; // even if iframe reset currentTime to 0!
+            roles['practice-speed-select'].value = '0.5';
+            roles['practice-speed-select'].trigger('change');
+            overlayEl.trigger('click');
+
+            const afterOverlayClick = {
+              playerState,
+              currentTime,
+              playbackRate,
+              videoActive: stageEl.classList.contains('clip-practice-stage--video-active'),
+              playBtnAttention: roles['practice-play-btn'].classList.contains('routine-practice-btn--attention')
+            };
+
+            // Advance into Bar 2 (long move name) -> font size scales down
+            currentTime = 34.5;
+            ctrl.updateSync({ start_time: 30.0, bpm: 120 });
+            const bar2FontSize = roles['now-move'].style.fontSize;
+
+            // Exit resets inline fontSize override
+            ctrl.exitPracticeMode();
+            const exitedFontSize = roles['now-move'].style.fontSize;
+
+            return {
+              metrics,
+              shortNowRem,
+              longNowRem,
+              shortNextRem,
+              longNextRem,
+              posterSrcAfterFallback,
+              beforePlayVideoActive,
+              playBtnAttentionBefore,
+              afterOverlayClick,
+              bar2FontSize,
+              exitedFontSize
+            };
+            """
+        )
+        self.assertGreater(res["metrics"]["maxNowChars"], 45)
+        self.assertGreater(res["shortNowRem"], res["longNowRem"])
+        self.assertGreater(res["shortNextRem"], res["longNextRem"])
+        self.assertEqual(res["posterSrcAfterFallback"], "https://img.youtube.com/vi/yt123/hqdefault.jpg")
+        self.assertFalse(res["beforePlayVideoActive"])
+        self.assertTrue(res["playBtnAttentionBefore"])
+        self.assertEqual(res["afterOverlayClick"]["playerState"], 1)
+        self.assertAlmostEqual(res["afterOverlayClick"]["currentTime"], 27.88, places=2)
+        self.assertAlmostEqual(res["afterOverlayClick"]["playbackRate"], 0.5, places=2)
+        self.assertTrue(res["afterOverlayClick"]["videoActive"])
+        self.assertFalse(res["afterOverlayClick"]["playBtnAttention"])
+        self.assertTrue(res["bar2FontSize"].endswith("rem"))
+        self.assertLess(float(res["bar2FontSize"].replace("rem", "")), res["shortNowRem"])
+        self.assertEqual(res["exitedFontSize"], "")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -346,6 +346,31 @@
       }
     }
 
+    var runStart = 0;
+    while (runStart < allItems.length) {
+      var startIt = allItems[runStart];
+      var runEnd = runStart;
+      if (!startIt.isSplit) {
+        var baseSig = String(startIt.move || "").trim().toLowerCase() + "||" + String(startIt.note || "").trim().toLowerCase();
+        while (runEnd + 1 < allItems.length && !allItems[runEnd + 1].isSplit) {
+          var candIt = allItems[runEnd + 1];
+          var candSig = String(candIt.move || "").trim().toLowerCase() + "||" + String(candIt.note || "").trim().toLowerCase();
+          if (candSig !== baseSig) {
+            break;
+          }
+          runEnd += 1;
+        }
+      }
+      var runLength = (runEnd - runStart) + 1;
+      var nextChangeIdx = (runEnd + 1 < allItems.length) ? (runEnd + 1) : -1;
+      for (var ri = runStart; ri <= runEnd; ri++) {
+        allItems[ri].runPos = (ri - runStart) + 1;
+        allItems[ri].runLen = runLength;
+        allItems[ri].nextChangeItemIdx = nextChangeIdx;
+      }
+      runStart = runEnd + 1;
+    }
+
     return {
       title: String(raw.title || "").trim(),
       beatsPerBar: beatsPerBar,
@@ -678,9 +703,213 @@
     };
   }
 
+  function formatItemDetailText(item) {
+    if (!item) {
+      return "";
+    }
+    var parts = [];
+    if (item.isSplit && item.countRange) {
+      parts.push("Counts " + item.countRange);
+    }
+    if (item.note) {
+      parts.push(String(item.note).trim());
+    }
+    return parts.join(" \u00b7 ");
+  }
+
+  function formatNextItemSummary(item) {
+    if (!item) {
+      return "\u2014";
+    }
+    var detail = formatItemDetailText(item);
+    return detail ? (item.move + " \u00b7 " + detail) : item.move;
+  }
+
+  function getPracticePreRollSec(timeMap) {
+    if (!timeMap || typeof timeMap.timeAtBeat !== "function") {
+      return 0;
+    }
+    return Math.max(0, Math.round(timeMap.timeAtBeat(-4.25) * 100) / 100);
+  }
+
+  function computeRoutinePromptMetrics(normalized) {
+    var items = (normalized && normalized.items) || [];
+    var maxNowChars = "Press Play when ready".length;
+    var maxNextChars = "End of routine".length;
+    var maxHeadChars = "Count-In (5-6-7-8)".length;
+
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      var mvLen = String(it.move || "").length;
+      if (mvLen > maxNowChars) {
+        maxNowChars = mvLen;
+      }
+      var nextSumLen = formatNextItemSummary(it).length;
+      if (nextSumLen > maxNextChars) {
+        maxNextChars = nextSumLen;
+      }
+      var kickerStr = (it.sectionTitle ? it.sectionTitle + " \u00b7 " : "") + "Bar " + it.barNum;
+      var repStr = (it.runLen && it.runLen > 1) ? (" (" + it.runLen + " of " + it.runLen + ")") : "";
+      var detStr = formatItemDetailText(it);
+      var headLen = kickerStr.length + repStr.length + (detStr ? detStr.length + 3 : 0);
+      if (headLen > maxHeadChars) {
+        maxHeadChars = headLen;
+      }
+    }
+
+    return {
+      maxNowChars: maxNowChars,
+      maxNextChars: maxNextChars,
+      maxHeadChars: maxHeadChars
+    };
+  }
+
+  function computeAdaptivePromptFontRem(text, kind) {
+    var len = String(text || "").trim().length;
+    var isNext = kind === "next";
+    var baseRem = isNext ? 1.42 : 1.82;
+    var minRem = isNext ? 0.94 : 1.05;
+    var threshold = isNext ? 22 : 18;
+    if (len <= threshold) {
+      return baseRem;
+    }
+    var scaled = baseRem * Math.pow(threshold / len, 0.72);
+    return Math.max(minRem, Math.round(scaled * 100) / 100);
+  }
+
+  function formatPromptDisplay(normalized, state, timeMap, opts) {
+    var options = opts || {};
+    var items = (normalized && normalized.items) || [];
+    var bars = (normalized && normalized.bars) || [];
+    var lookahead = options.lookaheadBeats !== undefined ? Math.max(0, Number(options.lookaheadBeats) || 0) : 2;
+    var firstNext = items[0] ? formatNextItemSummary(items[0]) : "\u2014";
+
+    if (options.cuedReady) {
+      return {
+        badge: "Ready",
+        badgeKind: "ready",
+        kicker: "Count-In Ready",
+        nowMove: "Press Play when ready",
+        nowRepeat: "",
+        nowDetail: "Cued to 5\u20136\u20137\u20138 count-in",
+        nextMove: firstNext,
+        nextDistance: "",
+        nextImminent: false,
+        progressPct: 0,
+        showReplay: false
+      };
+    }
+
+    if (!state || state.phase === "empty") {
+      return {
+        badge: "Ready",
+        badgeKind: "ready",
+        kicker: "Now",
+        nowMove: "Press Play to start synced choreography",
+        nowRepeat: "",
+        nowDetail: "",
+        nextMove: firstNext,
+        nextDistance: "",
+        nextImminent: false,
+        progressPct: 0,
+        showReplay: false
+      };
+    }
+
+    if (state.phase === "before") {
+      var startLabel = formatTimeSec(timeMap ? timeMap.startTime : 0);
+      return {
+        badge: "Start " + startLabel,
+        badgeKind: "ready",
+        kicker: "Waiting",
+        nowMove: "Routine starts at " + startLabel,
+        nowRepeat: "",
+        nowDetail: "",
+        nextMove: firstNext,
+        nextDistance: "",
+        nextImminent: false,
+        progressPct: 0,
+        showReplay: false
+      };
+    }
+
+    if (state.phase === "countin") {
+      var countPct = Math.max(0, Math.min(100, ((state.beat + 4) / 4) * 100));
+      return {
+        badge: "Count " + state.countInNumber,
+        badgeKind: "countin",
+        kicker: "Count-In (5-6-7-8)",
+        nowMove: "5 \u2013 6 \u2013 7 \u2013 8\u2026 (" + state.countInNumber + ")",
+        nowRepeat: "",
+        nowDetail: "",
+        nextMove: firstNext,
+        nextDistance: "",
+        nextImminent: state.upcomingItemIdx === 0,
+        progressPct: countPct,
+        showReplay: false
+      };
+    }
+
+    if (state.phase === "playing") {
+      var curIt = items[state.activeItemIdx];
+      var nowDetail = formatItemDetailText(curIt);
+      var nowRepeat = (curIt.runLen && curIt.runLen > 1) ? ("(" + curIt.runPos + " of " + curIt.runLen + ")") : "";
+      var nextChangeIdx = curIt.nextChangeItemIdx !== undefined ? curIt.nextChangeItemIdx : (state.activeItemIdx + 1 < items.length ? state.activeItemIdx + 1 : -1);
+      var nextMoveText = "End of routine";
+      var nextDistText = "";
+      var nextImminent = false;
+
+      if (nextChangeIdx >= 0 && items[nextChangeIdx]) {
+        var nextChangeIt = items[nextChangeIdx];
+        nextMoveText = formatNextItemSummary(nextChangeIt);
+        var barDiff = nextChangeIt.barIdx - curIt.barIdx;
+        if (barDiff > 1) {
+          nextDistText = "in " + barDiff + " bars";
+        }
+        if (lookahead > 0 && (state.beat + lookahead) >= nextChangeIt.startBeat) {
+          nextImminent = true;
+        }
+      } else {
+        var barsToEnd = bars.length - curIt.barIdx;
+        if (barsToEnd > 1) {
+          nextDistText = "in " + barsToEnd + " bars";
+        }
+      }
+
+      return {
+        badge: "Beat " + state.beatInBar,
+        badgeKind: "playing",
+        kicker: (curIt.sectionTitle ? curIt.sectionTitle + " \u00b7 " : "") + "Bar " + curIt.barNum,
+        nowMove: curIt.move,
+        nowRepeat: nowRepeat,
+        nowDetail: nowDetail,
+        nextMove: nextMoveText,
+        nextDistance: nextDistText,
+        nextImminent: nextImminent,
+        progressPct: state.itemProgressPct,
+        showReplay: false
+      };
+    }
+
+    return {
+      badge: "Done",
+      badgeKind: "done",
+      kicker: "Finished",
+      nowMove: "Routine complete",
+      nowRepeat: "",
+      nowDetail: "",
+      nextMove: "\u2014",
+      nextDistance: "",
+      nextImminent: false,
+      progressPct: 100,
+      showReplay: Boolean(options.isPracticeMode && !options.loopRoutine)
+    };
+  }
+
   function renderChartHTML(normalized, opts) {
     var options = opts || {};
     var isKaraoke = options.mode === "karaoke";
+    var enablePracticeMode = Boolean(isKaraoke && options.enablePracticeMode);
     var lookaheadDefault = options.lookaheadBeats !== undefined ? Number(options.lookaheadBeats) : 2;
     var heading = options.heading !== undefined ? options.heading : "Choreography Sequence";
 
@@ -692,19 +921,46 @@
     html.push('<div class="routine-viz' + (isKaraoke ? " routine-viz--karaoke" : "") + '">');
 
     if (isKaraoke) {
+      var firstSummary = normalized.items[0] ? formatNextItemSummary(normalized.items[0]) : "\u2014";
       html.push('<div class="routine-teleprompter" role="status" aria-live="polite">');
+      html.push('<div class="routine-teleprompter__progress" aria-hidden="true"><div class="routine-teleprompter__progress-fill" data-role="teleprompter-progress"></div></div>');
       html.push('<div class="routine-teleprompter__main">');
       html.push('<span class="routine-teleprompter__beat" data-role="beat-badge">Ready</span>');
-      html.push('<div class="routine-teleprompter__slot">');
+      html.push('<div class="routine-teleprompter__slot routine-teleprompter__slot--now" data-role="now-slot">');
+      html.push('<div class="routine-teleprompter__slot-head">');
       html.push('<span class="routine-teleprompter__kicker" data-role="now-kicker">Now</span>');
+      html.push('<span class="routine-teleprompter__repeat" data-role="now-repeat" hidden></span>');
+      html.push('<span class="routine-teleprompter__detail" data-role="now-detail" hidden></span>');
+      html.push('</div>');
+      html.push('<div class="routine-teleprompter__now-line" data-role="now-line">');
       html.push('<span class="routine-teleprompter__now" data-role="now-move">Press Play to start synced choreography</span>');
       html.push('</div>');
-      html.push('<div class="routine-teleprompter__slot">');
+      html.push('</div>');
+      html.push('<div class="routine-teleprompter__slot routine-teleprompter__slot--next" data-role="next-slot">');
+      html.push('<div class="routine-teleprompter__slot-head">');
       html.push('<span class="routine-teleprompter__kicker">Up Next</span>');
-      html.push('<span class="routine-teleprompter__next" data-role="next-move">' + escapeHtml(normalized.items[0] ? normalized.items[0].move : "\u2014") + '</span>');
+      html.push('<span class="routine-teleprompter__distance" data-role="next-distance" hidden></span>');
+      html.push('</div>');
+      html.push('<div class="routine-teleprompter__next-line" data-role="next-line">');
+      html.push('<span class="routine-teleprompter__next" data-role="next-move">' + escapeHtml(firstSummary) + '</span>');
+      html.push('</div>');
       html.push('</div>');
       html.push('</div>');
       html.push('<div class="routine-teleprompter__controls">');
+      if (enablePracticeMode) {
+        html.push('<button type="button" class="routine-practice-pill routine-practice-pill--loop-active" data-role="active-subloop-chip" title="Click to clear active bar or phrase loop" hidden></button>');
+        html.push('<div class="routine-practice-controls" data-role="practice-controls">');
+        html.push('<button type="button" class="routine-practice-btn routine-practice-btn--primary" data-role="practice-play-btn">\u25b6 Play</button>');
+        html.push('<button type="button" class="routine-teleprompter__replay-btn" data-role="practice-replay-btn" hidden>\u21ba Replay Routine</button>');
+        html.push('<button type="button" class="routine-practice-btn" data-role="practice-restart-btn" title="Restart from 5-6-7-8 count-in">\u21ba Count-In</button>');
+        html.push('<label class="routine-teleprompter__label">Speed ');
+        html.push('<select class="routine-teleprompter__select" data-role="practice-speed-select" aria-label="Playback speed">');
+        html.push('<option value="1" selected>1x</option>');
+        html.push('<option value="0.75">0.75x</option>');
+        html.push('<option value="0.5">0.5x</option>');
+        html.push('</select></label>');
+        html.push('</div>');
+      }
       html.push('<label class="routine-teleprompter__label">Cue ');
       html.push('<select class="routine-teleprompter__select" data-role="lookahead-select" aria-label="Proactive next move lookahead">');
       var cueOpts = [
@@ -717,7 +973,15 @@
         html.push('<option value="' + cueOpts[ci].v + '"' + selAttr + '>' + cueOpts[ci].l + '</option>');
       }
       html.push('</select></label>');
-      html.push('<label class="routine-teleprompter__label"><input type="checkbox" data-role="autoscroll-toggle" checked> Follow</label>');
+      html.push('<label class="routine-teleprompter__label" data-role="inline-follow-wrap"><input type="checkbox" data-role="autoscroll-toggle" checked> Follow</label>');
+      if (enablePracticeMode) {
+        html.push('<button type="button" class="routine-teleprompter__practice-btn" data-role="enter-practice-btn" title="Open full-screen Synchronized Practice mode"><span aria-hidden="true">\u26f6</span><span>Practice Mode</span></button>');
+        html.push('<div class="routine-practice-controls routine-practice-controls--end" data-role="practice-controls-end">');
+        html.push('<button type="button" class="routine-practice-btn" data-role="practice-loop-routine-btn" aria-pressed="false" title="Automatically loop entire routine from count-in">\ud83d\udd01 Loop Routine</button>');
+        html.push('<button type="button" class="routine-practice-btn" data-role="practice-drawer-btn" aria-expanded="false" title="Show or hide phrase &amp; bar chart for jumping or looping">\u25a6 Bars</button>');
+        html.push('<button type="button" class="routine-practice-btn routine-practice-btn--exit" data-role="practice-exit-btn" title="Exit Practice Mode (Esc)">\u2715 Exit</button>');
+        html.push('</div>');
+      }
       html.push('</div>');
       html.push('</div>');
     }
@@ -882,11 +1146,55 @@
 
     var beatBadgeEl = containerEl.querySelector('[data-role="beat-badge"]');
     var nowKickerEl = containerEl.querySelector('[data-role="now-kicker"]');
+    var nowLineEl = containerEl.querySelector('[data-role="now-line"]');
     var nowMoveEl = containerEl.querySelector('[data-role="now-move"]');
+    var nowRepeatEl = containerEl.querySelector('[data-role="now-repeat"]');
+    var nowDetailEl = containerEl.querySelector('[data-role="now-detail"]');
+    var nextLineEl = containerEl.querySelector('[data-role="next-line"]');
     var nextMoveEl = containerEl.querySelector('[data-role="next-move"]');
+    var nextDistanceEl = containerEl.querySelector('[data-role="next-distance"]');
+    var progressFillEl = containerEl.querySelector('[data-role="teleprompter-progress"]');
+    var teleprompterEl = containerEl.querySelector(".routine-teleprompter");
     var lookaheadSelect = containerEl.querySelector('[data-role="lookahead-select"]');
     var autoScrollToggle = containerEl.querySelector('[data-role="autoscroll-toggle"]');
     var scrollAreaEl = opts.scrollContainer || containerEl.querySelector('[data-role="karaoke-scroll"]');
+
+    var stageEl = opts.practiceStageEl || (containerEl.closest ? containerEl.closest("[data-practice-stage]") : null);
+    var videoOverlayEl = (stageEl && stageEl.querySelector) ? stageEl.querySelector("[data-practice-video-overlay]") : null;
+    var videoPosterEl = (stageEl && stageEl.querySelector) ? stageEl.querySelector("[data-practice-video-poster]") : null;
+    var enterPracticeBtn = containerEl.querySelector('[data-role="enter-practice-btn"]');
+    var practicePlayBtn = containerEl.querySelector('[data-role="practice-play-btn"]');
+    var practiceRestartBtn = containerEl.querySelector('[data-role="practice-restart-btn"]');
+    var practiceReplayBtn = containerEl.querySelector('[data-role="practice-replay-btn"]');
+    var practiceSpeedSelect = containerEl.querySelector('[data-role="practice-speed-select"]');
+    var practiceLoopRoutineBtn = containerEl.querySelector('[data-role="practice-loop-routine-btn"]');
+    var practiceDrawerBtn = containerEl.querySelector('[data-role="practice-drawer-btn"]');
+    var practiceExitBtn = containerEl.querySelector('[data-role="practice-exit-btn"]');
+    var activeSubloopChipEl = containerEl.querySelector('[data-role="active-subloop-chip"]');
+
+    var promptMetrics = computeRoutinePromptMetrics(normalized);
+    if (teleprompterEl && teleprompterEl.style && teleprompterEl.style.setProperty) {
+      teleprompterEl.style.setProperty("--routine-max-now-chars", String(promptMetrics.maxNowChars));
+      teleprompterEl.style.setProperty("--routine-max-next-chars", String(promptMetrics.maxNextChars));
+    }
+
+    if (videoPosterEl && videoPosterEl.addEventListener) {
+      var applyPosterFallback = function() {
+        var fb = videoPosterEl.getAttribute("data-fallback-src");
+        if (fb && videoPosterEl.getAttribute("src") !== fb) {
+          videoPosterEl.setAttribute("src", fb);
+        }
+      };
+      videoPosterEl.addEventListener("error", applyPosterFallback);
+      videoPosterEl.addEventListener("load", function() {
+        if (videoPosterEl.naturalWidth > 0 && videoPosterEl.naturalWidth <= 120) {
+          applyPosterFallback();
+        }
+      });
+      if (videoPosterEl.complete && videoPosterEl.naturalWidth > 0 && videoPosterEl.naturalWidth <= 120) {
+        applyPosterFallback();
+      }
+    }
 
     var barEls = Array.prototype.slice.call(containerEl.querySelectorAll(".routine-viz__bar"));
     var itemEls = Array.prototype.slice.call(containerEl.querySelectorAll(".routine-viz__item"));
@@ -909,12 +1217,201 @@
     var prevActiveBarIdx = -1;
     var prevUpcomingItemIdx = -1;
     var activeLoopBtn = null;
+    var activeSubLoopRange = null;
     var destroyed = false;
     var rafId = null;
     var pollTimer = null;
 
+    var isPracticeMode = false;
+    var drawerOpen = false;
+    var loopRoutine = false;
+    var currentSpeed = 1;
+    var isCuedAtPreRoll = false;
+    var hasPlayedInSession = false;
+    var pendingInitialCue = false;
+    var pendingAutoPlayOnceReady = false;
+    var endHandledForRun = false;
+    var wasNativeFullscreen = false;
+    var lastRawMediaTime = -999;
+    var clockAnchorMedia = 0;
+    var clockAnchorWallMs = 0;
+
+    function nowWallMs() {
+      if (typeof performance !== "undefined" && typeof performance.now === "function") {
+        return performance.now();
+      }
+      return Date.now();
+    }
+
+    function resetClockAnchor(sec) {
+      var s = Number(sec) || 0;
+      lastRawMediaTime = s;
+      clockAnchorMedia = s;
+      clockAnchorWallMs = nowWallMs();
+    }
+
+    function fitPromptElementToLine(textEl, lineEl, targetRem, minPx) {
+      if (!textEl || !textEl.style) {
+        return;
+      }
+      if (!isPracticeMode) {
+        textEl.style.fontSize = "";
+        return;
+      }
+      textEl.style.fontSize = targetRem + "rem";
+      if (lineEl && lineEl.clientWidth > 0 && textEl.scrollWidth > lineEl.clientWidth + 1) {
+        var computedPx = targetRem * 16;
+        if (typeof root.getComputedStyle === "function") {
+          var parsed = parseFloat(root.getComputedStyle(textEl).fontSize);
+          if (isFinite(parsed) && parsed > 0) {
+            computedPx = parsed;
+          }
+        }
+        var ratio = lineEl.clientWidth / textEl.scrollWidth;
+        var nextPx = Math.max(minPx, Math.floor(computedPx * ratio * 10) / 10);
+        textEl.style.fontSize = nextPx + "px";
+      }
+    }
+
+    function refitActivePromptSizes() {
+      if (!nowMoveEl || !nextMoveEl) {
+        return;
+      }
+      var nowRem = computeAdaptivePromptFontRem(nowMoveEl.textContent, "now");
+      var nextRem = computeAdaptivePromptFontRem(nextMoveEl.textContent, "next");
+      fitPromptElementToLine(nowMoveEl, nowLineEl, nowRem, 14);
+      fitPromptElementToLine(nextMoveEl, nextLineEl, nextRem, 13);
+    }
+
+    function getFullscreenElement() {
+      if (typeof document === "undefined") {
+        return null;
+      }
+      return document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement || null;
+    }
+
+    function requestStageFullscreen(el) {
+      if (!el || getFullscreenElement()) {
+        return;
+      }
+      var req = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
+      if (typeof req === "function") {
+        try {
+          var p = req.call(el);
+          if (p && typeof p.catch === "function") {
+            p.catch(function() {});
+          }
+        } catch (_err) {}
+      }
+    }
+
+    function exitBrowserFullscreen() {
+      if (typeof document === "undefined" || !getFullscreenElement()) {
+        return;
+      }
+      var ex = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
+      if (typeof ex === "function") {
+        try {
+          var p = ex.call(document);
+          if (p && typeof p.catch === "function") {
+            p.catch(function() {});
+          }
+        } catch (_err) {}
+      }
+    }
+
+    function cleanPracticeUrlParam() {
+      if (!root.location || !root.history || typeof root.history.replaceState !== "function") {
+        return;
+      }
+      var search = String(root.location.search || "");
+      var hash = String(root.location.hash || "");
+      var nextSearch = search
+        .replace(/([?&])practice=(?:1|true)&?/gi, "$1")
+        .replace(/[?&]$/, "");
+      var nextHash = hash === "#practice" ? "" : hash;
+      if (nextSearch !== search || nextHash !== hash) {
+        root.history.replaceState(null, "", root.location.pathname + nextSearch + nextHash);
+      }
+    }
+
+    function updateSubLoopChip() {
+      if (!activeSubloopChipEl) {
+        return;
+      }
+      if (activeSubLoopRange && activeSubLoopRange.label) {
+        activeSubloopChipEl.textContent = "\ud83d\udd01 " + activeSubLoopRange.label + " \u2715";
+        activeSubloopChipEl.hidden = false;
+      } else {
+        activeSubloopChipEl.textContent = "";
+        activeSubloopChipEl.hidden = true;
+      }
+    }
+
+    function syncPracticeButtonsUI() {
+      var pl = getPlayer();
+      var pState = (pl && typeof pl.getPlayerState === "function") ? pl.getPlayerState() : -1;
+      if (practicePlayBtn) {
+        if (pState === 1) {
+          practicePlayBtn.textContent = "\u23f8 Pause";
+        } else if (endHandledForRun && !isCuedAtPreRoll) {
+          practicePlayBtn.textContent = "\u21ba Replay";
+        } else {
+          practicePlayBtn.textContent = "\u25b6 Play";
+        }
+        practicePlayBtn.classList.toggle("routine-practice-btn--attention", Boolean(isPracticeMode && isCuedAtPreRoll && pState !== 1));
+      }
+      if (stageEl && stageEl.classList) {
+        stageEl.classList.toggle("clip-practice-stage--video-active", Boolean(isPracticeMode && (hasPlayedInSession || pState === 1)));
+      }
+      if (practiceLoopRoutineBtn) {
+        practiceLoopRoutineBtn.classList.toggle("routine-practice-btn--active", loopRoutine);
+        practiceLoopRoutineBtn.setAttribute("aria-pressed", loopRoutine ? "true" : "false");
+      }
+      if (practiceDrawerBtn) {
+        practiceDrawerBtn.classList.toggle("routine-practice-btn--active", drawerOpen);
+        practiceDrawerBtn.setAttribute("aria-expanded", drawerOpen ? "true" : "false");
+      }
+      updateSubLoopChip();
+    }
+
+    function cuePlayerToPreRollPaused() {
+      var preSec = getPracticePreRollSec(timeMap);
+      var pl = getPlayer();
+      var cfgEntry = root.players && root.players[playerKey];
+      if (cfgEntry) {
+        cfgEntry.startSeconds = Math.max(0, Math.floor(preSec));
+      }
+      if (pl && typeof pl.getPlayerState === "function") {
+        var pState = pl.getPlayerState();
+        if (pState === 1 || pState === 2 || pState === 3 || pState === 0) {
+          if (typeof pl.pauseVideo === "function") {
+            pl.pauseVideo();
+          }
+          if (typeof pl.seekTo === "function") {
+            pl.seekTo(preSec, true);
+          }
+          if (typeof pl.pauseVideo === "function") {
+            pl.pauseVideo();
+          }
+          pendingInitialCue = false;
+          return;
+        }
+        if ((pState === -1 || pState === 5) && typeof pl.cueVideoById === "function" && cfgEntry && cfgEntry.video_id) {
+          pl.cueVideoById({
+            videoId: cfgEntry.video_id,
+            startSeconds: preSec
+          });
+          pendingInitialCue = false;
+          return;
+        }
+      }
+      pendingInitialCue = true;
+    }
+
     function clearLoopHighlights() {
       activeLoopBtn = null;
+      activeSubLoopRange = null;
       for (var i = 0; i < loopBtns.length; i++) {
         loopBtns[i].classList.remove("routine-viz__loop-btn--active");
       }
@@ -926,10 +1423,285 @@
       for (var k = 0; k < loopedPhrases.length; k++) {
         loopedPhrases[k].classList.remove("routine-viz__phrase--looped");
       }
+      updateSubLoopChip();
+    }
+
+    function enterPracticeMode(enterOpts) {
+      if (!stageEl) {
+        return;
+      }
+      var eOpts = enterOpts || {};
+      isPracticeMode = true;
+      drawerOpen = false;
+      isCuedAtPreRoll = true;
+      hasPlayedInSession = false;
+      pendingAutoPlayOnceReady = false;
+      endHandledForRun = false;
+      resetClockAnchor(getPracticePreRollSec(timeMap));
+
+      stageEl.classList.add("clip-practice-stage--active");
+      stageEl.classList.remove("clip-practice-stage--drawer-open");
+      stageEl.classList.remove("clip-practice-stage--video-active");
+      if (typeof document !== "undefined" && document.body && document.body.classList) {
+        document.body.classList.add("practice-mode-open");
+      }
+
+      clearLoopHighlights();
+      clearLoopWindow();
+      cuePlayerToPreRollPaused();
+
+      if (eOpts.fromUserGesture) {
+        requestStageFullscreen(stageEl);
+      }
+
+      syncPracticeButtonsUI();
+      tick(true);
+    }
+
+    function exitPracticeMode() {
+      if (!isPracticeMode) {
+        return;
+      }
+      isPracticeMode = false;
+      drawerOpen = false;
+      isCuedAtPreRoll = false;
+      hasPlayedInSession = false;
+      pendingInitialCue = false;
+      pendingAutoPlayOnceReady = false;
+      wasNativeFullscreen = false;
+
+      if (stageEl) {
+        stageEl.classList.remove("clip-practice-stage--active");
+        stageEl.classList.remove("clip-practice-stage--drawer-open");
+        stageEl.classList.remove("clip-practice-stage--video-active");
+      }
+      refitActivePromptSizes();
+      if (typeof document !== "undefined" && document.body && document.body.classList) {
+        document.body.classList.remove("practice-mode-open");
+      }
+      exitBrowserFullscreen();
+      cleanPracticeUrlParam();
+      syncPracticeButtonsUI();
+      tick(true);
+    }
+
+    function togglePracticePlay() {
+      var pl = getPlayer();
+      if (!pl || typeof pl.playVideo !== "function") {
+        pendingAutoPlayOnceReady = true;
+        isCuedAtPreRoll = false;
+        if (isPracticeMode && stageEl && !getFullscreenElement()) {
+          requestStageFullscreen(stageEl);
+        }
+        syncPracticeButtonsUI();
+        return;
+      }
+      var pState = typeof pl.getPlayerState === "function" ? pl.getPlayerState() : -1;
+      if (pState === 1) {
+        if (typeof pl.pauseVideo === "function") {
+          pl.pauseVideo();
+        }
+      } else {
+        var preSec = getPracticePreRollSec(timeMap);
+        var curT = typeof pl.getCurrentTime === "function" ? pl.getCurrentTime() : 0;
+        var curBeat = timeMap.beatAtTime(curT);
+        if (isCuedAtPreRoll || endHandledForRun || curBeat >= normalized.totalBeats) {
+          isCuedAtPreRoll = false;
+          pendingInitialCue = false;
+          endHandledForRun = false;
+          resetClockAnchor(preSec);
+          if (typeof pl.seekTo === "function") {
+            pl.seekTo(preSec, true);
+          }
+        }
+        if (typeof pl.setPlaybackRate === "function") {
+          pl.setPlaybackRate(currentSpeed);
+        }
+        hasPlayedInSession = true;
+        pl.playVideo();
+      }
+      if (isPracticeMode && stageEl && !getFullscreenElement()) {
+        requestStageFullscreen(stageEl);
+      }
+      syncPracticeButtonsUI();
+      tick(true);
+    }
+
+    function restartPracticeFromCountIn() {
+      isCuedAtPreRoll = false;
+      pendingInitialCue = false;
+      endHandledForRun = false;
+      var targetSec = activeSubLoopRange ? activeSubLoopRange.startSec : getPracticePreRollSec(timeMap);
+      resetClockAnchor(targetSec);
+      var pl = getPlayer();
+      if (pl && typeof pl.seekTo === "function") {
+        if (typeof pl.setPlaybackRate === "function") {
+          pl.setPlaybackRate(currentSpeed);
+        }
+        pl.seekTo(targetSec, true);
+        if (typeof pl.playVideo === "function") {
+          hasPlayedInSession = true;
+          pl.playVideo();
+        }
+      } else {
+        pendingAutoPlayOnceReady = true;
+      }
+      if (isPracticeMode && stageEl && !getFullscreenElement()) {
+        requestStageFullscreen(stageEl);
+      }
+      syncPracticeButtonsUI();
+      tick(true);
+    }
+
+    function togglePracticeDrawer() {
+      if (!stageEl || !isPracticeMode) {
+        return;
+      }
+      drawerOpen = !drawerOpen;
+      stageEl.classList.toggle("clip-practice-stage--drawer-open", drawerOpen);
+      syncPracticeButtonsUI();
+      if (drawerOpen && prevActiveBarIdx >= 0 && barEls[prevActiveBarIdx]) {
+        scrollBarIntoContainer(scrollAreaEl, barEls[prevActiveBarIdx]);
+      }
+    }
+
+    if (enterPracticeBtn) {
+      enterPracticeBtn.addEventListener("click", function(ev) {
+        ev.preventDefault();
+        enterPracticeMode({ fromUserGesture: true });
+      });
+    }
+    if (practicePlayBtn) {
+      practicePlayBtn.addEventListener("click", function(ev) {
+        ev.preventDefault();
+        togglePracticePlay();
+      });
+    }
+    if (practiceRestartBtn) {
+      practiceRestartBtn.addEventListener("click", function(ev) {
+        ev.preventDefault();
+        restartPracticeFromCountIn();
+      });
+    }
+    if (practiceReplayBtn) {
+      practiceReplayBtn.addEventListener("click", function(ev) {
+        ev.preventDefault();
+        clearLoopHighlights();
+        clearLoopWindow();
+        restartPracticeFromCountIn();
+      });
+    }
+    if (practiceSpeedSelect) {
+      practiceSpeedSelect.addEventListener("change", function() {
+        currentSpeed = parseFloat(practiceSpeedSelect.value) || 1;
+        var pl = getPlayer();
+        if (pl && typeof pl.setPlaybackRate === "function") {
+          pl.setPlaybackRate(currentSpeed);
+        }
+      });
+    }
+    if (practiceLoopRoutineBtn) {
+      practiceLoopRoutineBtn.addEventListener("click", function(ev) {
+        ev.preventDefault();
+        loopRoutine = !loopRoutine;
+        if (loopRoutine && endHandledForRun) {
+          restartPracticeFromCountIn();
+          return;
+        }
+        syncPracticeButtonsUI();
+        tick(true);
+      });
+    }
+    if (practiceDrawerBtn) {
+      practiceDrawerBtn.addEventListener("click", function(ev) {
+        ev.preventDefault();
+        togglePracticeDrawer();
+      });
+    }
+    if (practiceExitBtn) {
+      practiceExitBtn.addEventListener("click", function(ev) {
+        ev.preventDefault();
+        exitPracticeMode();
+      });
+    }
+    if (activeSubloopChipEl) {
+      activeSubloopChipEl.addEventListener("click", function(ev) {
+        ev.preventDefault();
+        clearLoopHighlights();
+        clearLoopWindow();
+        syncPracticeButtonsUI();
+      });
+    }
+
+    if (videoOverlayEl && videoOverlayEl.addEventListener) {
+      videoOverlayEl.addEventListener("click", function(ev) {
+        if (!isPracticeMode) {
+          return;
+        }
+        ev.preventDefault();
+        ev.stopPropagation();
+        togglePracticePlay();
+      });
+    }
+
+    function onWindowResize() {
+      if (isPracticeMode) {
+        refitActivePromptSizes();
+      }
+    }
+
+    function onDocumentClick(ev) {
+      if (!stageEl || !ev.target || !ev.target.closest) {
+        return;
+      }
+      var trigger = ev.target.closest('[data-action="enter-practice-mode"]');
+      if (trigger) {
+        ev.preventDefault();
+        enterPracticeMode({ fromUserGesture: true });
+      }
+    }
+
+    function onDocumentKeyDown(ev) {
+      if (!isPracticeMode) {
+        return;
+      }
+      var key = ev.key || "";
+      if (key === "Escape" || key === "Esc") {
+        ev.preventDefault();
+        exitPracticeMode();
+        return;
+      }
+      if (key === " " || key === "Spacebar") {
+        var tag = (ev.target && ev.target.tagName) ? String(ev.target.tagName).toUpperCase() : "";
+        if (tag === "BUTTON" || tag === "SELECT" || tag === "INPUT" || tag === "TEXTAREA" || tag === "A") {
+          return;
+        }
+        ev.preventDefault();
+        togglePracticePlay();
+      }
+    }
+
+    function onFullscreenChange() {
+      var fsEl = getFullscreenElement();
+      if (fsEl && stageEl && fsEl === stageEl) {
+        wasNativeFullscreen = true;
+      } else if (!fsEl && wasNativeFullscreen && isPracticeMode) {
+        wasNativeFullscreen = false;
+        exitPracticeMode();
+      }
     }
 
     if (typeof document !== "undefined") {
       document.addEventListener("lindy:segment-cleared", clearLoopHighlights);
+      if (stageEl) {
+        document.addEventListener("click", onDocumentClick);
+        document.addEventListener("keydown", onDocumentKeyDown);
+        document.addEventListener("fullscreenchange", onFullscreenChange);
+        document.addEventListener("webkitfullscreenchange", onFullscreenChange);
+        if (typeof root.addEventListener === "function") {
+          root.addEventListener("resize", onWindowResize);
+        }
+      }
     }
 
     containerEl.addEventListener("click", function(ev) {
@@ -982,9 +1754,20 @@
             barEls[bi].classList.add("routine-viz__bar--looped");
           }
         }
+        var loopStartSec = Math.max(0, Math.round(timeMap.timeAtBeat(stBeat) * 100) / 100);
+        var loopEndSec = Math.max(0, Math.round(timeMap.timeAtBeat(etBeat) * 100) / 100);
+        activeSubLoopRange = {
+          startSec: loopStartSec,
+          endSec: loopEndSec,
+          label: loopLabel
+        };
+        isCuedAtPreRoll = false;
+        pendingInitialCue = false;
+        endHandledForRun = false;
+        updateSubLoopChip();
         setLoopWindow(
-          Math.max(0, Math.round(timeMap.timeAtBeat(stBeat) * 100) / 100),
-          Math.max(0, Math.round(timeMap.timeAtBeat(etBeat) * 100) / 100),
+          loopStartSec,
+          loopEndSec,
           loopLabel,
           true
         );
@@ -995,6 +1778,9 @@
       var barEl = target.closest(".routine-viz__bar");
       var seekBeatAttr = itemEl ? itemEl.getAttribute("data-start-beat") : (barEl ? barEl.getAttribute("data-start-beat") : null);
       if (seekBeatAttr !== null) {
+        isCuedAtPreRoll = false;
+        pendingInitialCue = false;
+        endHandledForRun = false;
         var seekBeat = parseFloat(seekBeatAttr) || 0;
         var seekSec = Math.max(0, timeMap.timeAtBeat(seekBeat));
         var pl = getPlayer();
@@ -1067,57 +1853,155 @@
         return;
       }
 
+      var prompt = formatPromptDisplay(normalized, st, timeMap, {
+        lookaheadBeats: lookaheadBeats,
+        cuedReady: isPracticeMode && isCuedAtPreRoll,
+        isPracticeMode: isPracticeMode,
+        loopRoutine: loopRoutine
+      });
+
       beatBadgeEl.classList.remove("routine-teleprompter__beat--countin", "routine-teleprompter__beat--playing");
       nextMoveEl.classList.remove("routine-teleprompter__next--imminent");
 
-      if (st.phase === "before") {
-        beatBadgeEl.textContent = "Start " + formatTimeSec(timeMap.startTime);
-        if (nowKickerEl) { nowKickerEl.textContent = "Waiting"; }
-        nowMoveEl.textContent = "Routine starts at " + formatTimeSec(timeMap.startTime);
-        nextMoveEl.textContent = normalized.items[0] ? normalized.items[0].move : "\u2014";
-      } else if (st.phase === "countin") {
+      if (prompt.badgeKind === "countin") {
         beatBadgeEl.classList.add("routine-teleprompter__beat--countin");
-        beatBadgeEl.textContent = "Count " + st.countInNumber;
-        if (nowKickerEl) { nowKickerEl.textContent = "Count-In (5-6-7-8)"; }
-        nowMoveEl.textContent = "5 \u2013 6 \u2013 7 \u2013 8\u2026 (" + st.countInNumber + ")";
-        nextMoveEl.textContent = normalized.items[0] ? normalized.items[0].move : "\u2014";
-        if (st.upcomingItemIdx === 0) {
-          nextMoveEl.classList.add("routine-teleprompter__next--imminent");
-        }
-      } else if (st.phase === "playing") {
-        var curIt = normalized.items[st.activeItemIdx];
-        var nextIt = normalized.items[st.activeItemIdx + 1] || null;
+      } else if (prompt.badgeKind === "playing") {
         beatBadgeEl.classList.add("routine-teleprompter__beat--playing");
-        beatBadgeEl.textContent = "Beat " + st.beatInBar;
-        if (nowKickerEl) {
-          nowKickerEl.textContent = (curIt.sectionTitle ? curIt.sectionTitle + " \u00b7 " : "") + "Bar " + curIt.barNum;
-        }
-        nowMoveEl.textContent = curIt.move;
-        nextMoveEl.textContent = nextIt ? nextIt.move : "End of routine";
-        if (st.upcomingItemIdx >= 0) {
-          nextMoveEl.classList.add("routine-teleprompter__next--imminent");
-        }
-      } else if (st.phase === "after") {
-        beatBadgeEl.textContent = "Done";
-        if (nowKickerEl) { nowKickerEl.textContent = "Finished"; }
-        nowMoveEl.textContent = "Routine complete";
-        nextMoveEl.textContent = "\u2014";
       }
+
+      beatBadgeEl.textContent = prompt.badge;
+      if (nowKickerEl) {
+        nowKickerEl.textContent = prompt.kicker;
+      }
+      nowMoveEl.textContent = prompt.nowMove;
+
+      if (nowRepeatEl) {
+        nowRepeatEl.textContent = prompt.nowRepeat;
+        nowRepeatEl.hidden = !prompt.nowRepeat;
+      }
+      if (nowDetailEl) {
+        nowDetailEl.textContent = prompt.nowDetail;
+        nowDetailEl.hidden = !prompt.nowDetail;
+      }
+
+      nextMoveEl.textContent = prompt.nextMove;
+      if (prompt.nextImminent) {
+        nextMoveEl.classList.add("routine-teleprompter__next--imminent");
+      }
+      if (nextDistanceEl) {
+        nextDistanceEl.textContent = prompt.nextDistance;
+        nextDistanceEl.hidden = !prompt.nextDistance;
+      }
+      if (progressFillEl) {
+        progressFillEl.style.width = prompt.progressPct.toFixed(1) + "%";
+      }
+      if (practiceReplayBtn) {
+        practiceReplayBtn.hidden = !prompt.showReplay;
+      }
+      refitActivePromptSizes();
     }
 
     var lastTime = -999;
+    var lastPlayerState = -999;
     function tick(force) {
       if (destroyed) {
         return;
       }
       var pl = getPlayer();
+      var pState = (pl && typeof pl.getPlayerState === "function") ? pl.getPlayerState() : -1;
+
+      if (pl && pendingAutoPlayOnceReady && typeof pl.playVideo === "function") {
+        pendingAutoPlayOnceReady = false;
+        pendingInitialCue = false;
+        isCuedAtPreRoll = false;
+        hasPlayedInSession = true;
+        var autoPreSec = getPracticePreRollSec(timeMap);
+        resetClockAnchor(autoPreSec);
+        if (typeof pl.setPlaybackRate === "function") {
+          pl.setPlaybackRate(currentSpeed);
+        }
+        if (typeof pl.seekTo === "function") {
+          pl.seekTo(autoPreSec, true);
+        }
+        pl.playVideo();
+      } else if (pl && pendingInitialCue && typeof pl.getPlayerState === "function") {
+        cuePlayerToPreRollPaused();
+      }
+
+      if (pState === 1) {
+        hasPlayedInSession = true;
+        if (isCuedAtPreRoll) {
+          isCuedAtPreRoll = false;
+          var syncPreSec = getPracticePreRollSec(timeMap);
+          if (typeof pl.setPlaybackRate === "function") {
+            pl.setPlaybackRate(currentSpeed);
+          }
+          if (typeof pl.getCurrentTime === "function" && typeof pl.seekTo === "function") {
+            var extStartT = pl.getCurrentTime();
+            if (Math.abs(extStartT - syncPreSec) > 0.5) {
+              pl.seekTo(syncPreSec, true);
+              resetClockAnchor(syncPreSec);
+            }
+          }
+        }
+      }
+      if (pState !== lastPlayerState) {
+        lastPlayerState = pState;
+        syncPracticeButtonsUI();
+      }
+
       if (pl && typeof pl.getCurrentTime === "function") {
-        var t = pl.getCurrentTime();
-        if (force || Math.abs(t - lastTime) >= 0.008) {
+        var rawT = pl.getCurrentTime();
+        var t = rawT;
+        if (pState === 1 && !force) {
+          if (Math.abs(rawT - lastRawMediaTime) >= 0.001) {
+            resetClockAnchor(rawT);
+          } else {
+            var dtSec = Math.max(0, (nowWallMs() - clockAnchorWallMs) / 1000) * currentSpeed;
+            t = clockAnchorMedia + Math.min(dtSec, 0.32 * currentSpeed);
+          }
+        } else {
+          resetClockAnchor(rawT);
+        }
+
+        if (pState === 1 && activeSubLoopRange && t >= activeSubLoopRange.endSec - 0.08 && typeof pl.seekTo === "function") {
+          pl.seekTo(activeSubLoopRange.startSec, true);
+          resetClockAnchor(activeSubLoopRange.startSec);
+          if (typeof pl.playVideo === "function") {
+            pl.playVideo();
+          }
+          t = activeSubLoopRange.startSec;
+        } else if (isPracticeMode && !activeSubLoopRange && normalized.totalBeats > 0) {
+          var curBeatCheck = timeMap.beatAtTime(t);
+          if (curBeatCheck < normalized.totalBeats - 0.5) {
+            endHandledForRun = false;
+          } else if (pState === 1 && curBeatCheck >= normalized.totalBeats + 0.15) {
+            if (loopRoutine && typeof pl.seekTo === "function") {
+              var loopPreSec = getPracticePreRollSec(timeMap);
+              pl.seekTo(loopPreSec, true);
+              resetClockAnchor(loopPreSec);
+              if (typeof pl.playVideo === "function") {
+                pl.playVideo();
+              }
+              t = loopPreSec;
+            } else if (!endHandledForRun) {
+              endHandledForRun = true;
+              if (typeof pl.pauseVideo === "function") {
+                pl.pauseVideo();
+              }
+              syncPracticeButtonsUI();
+              force = true;
+            }
+          }
+        }
+
+        if (force || Math.abs(t - lastTime) >= 0.004) {
           lastTime = t;
           var st = computeKaraokeState(normalized, timeMap, t, lookaheadBeats);
           applyStateToDOM(st);
         }
+      } else if (force && isPracticeMode && isCuedAtPreRoll) {
+        applyStateToDOM(computeKaraokeState(normalized, timeMap, getPracticePreRollSec(timeMap), lookaheadBeats));
       }
     }
 
@@ -1148,9 +2032,16 @@
       }
     }, 200);
 
-    tick(true);
+    if (opts.autoEnterPractice) {
+      enterPracticeMode({ fromUserGesture: false });
+    } else {
+      tick(true);
+    }
 
     return {
+      enterPracticeMode: enterPracticeMode,
+      exitPracticeMode: exitPracticeMode,
+      isPracticeMode: function() { return isPracticeMode; },
       updateSync: function(newSync) {
         timeMap = buildTimeMap(normalized, newSync);
         if (newSync && newSync.lookahead_beats !== undefined && newSync.lookahead_beats !== null) {
@@ -1163,6 +2054,9 @@
       },
       destroy: function() {
         destroyed = true;
+        if (isPracticeMode) {
+          exitPracticeMode();
+        }
         if (rafId && typeof root.cancelAnimationFrame === "function") {
           root.cancelAnimationFrame(rafId);
         }
@@ -1171,6 +2065,15 @@
         }
         if (typeof document !== "undefined") {
           document.removeEventListener("lindy:segment-cleared", clearLoopHighlights);
+          if (stageEl) {
+            document.removeEventListener("click", onDocumentClick);
+            document.removeEventListener("keydown", onDocumentKeyDown);
+            document.removeEventListener("fullscreenchange", onFullscreenChange);
+            document.removeEventListener("webkitfullscreenchange", onFullscreenChange);
+            if (typeof root.removeEventListener === "function") {
+              root.removeEventListener("resize", onWindowResize);
+            }
+          }
         }
       }
     };
@@ -1199,11 +2102,21 @@
     });
   }
 
+  function hasPracticeUrlFlag() {
+    if (!root.location) {
+      return false;
+    }
+    var search = String(root.location.search || "");
+    var hash = String(root.location.hash || "");
+    return /[?&]practice=(?:1|true)\b/i.test(search) || hash === "#practice";
+  }
+
   function autoHydratePageCharts() {
     if (typeof document === "undefined") {
       return;
     }
     var containers = document.querySelectorAll("[data-routine-viz-mount]");
+    var autoPracticeRequested = hasPracticeUrlFlag();
     for (var i = 0; i < containers.length; i++) {
       var mountEl = containers[i];
       if (mountEl.getAttribute("data-hydrated") === "1") {
@@ -1219,15 +2132,20 @@
         var norm = normalizeRoutine(cfg.routine, cfg.catalog, cfg.sync);
         var mode = cfg.mode === "karaoke" ? "karaoke" : "reference";
         var lookaheadInit = (cfg.sync && cfg.sync.lookahead_beats !== undefined) ? Number(cfg.sync.lookahead_beats) : 2;
+        var stageEl = mountEl.closest ? mountEl.closest("[data-practice-stage]") : null;
+        var enablePractice = Boolean(mode === "karaoke" && stageEl);
         var innerTarget = mountEl.querySelector("[data-routine-viz-ssr]") || mountEl;
         innerTarget.innerHTML = renderChartHTML(norm, {
           mode: mode,
+          enablePracticeMode: enablePractice,
           lookaheadBeats: lookaheadInit,
           heading: cfg.heading !== undefined ? cfg.heading : "Choreography Sequence"
         });
         if (mode === "karaoke") {
           mountKaraokeController(innerTarget, norm, cfg.sync || {}, {
-            playerKey: cfg.playerKey || "videoid_1"
+            playerKey: cfg.playerKey || "videoid_1",
+            practiceStageEl: stageEl,
+            autoEnterPractice: Boolean(enablePractice && autoPracticeRequested)
           });
         } else {
           mountReferenceInteractions(innerTarget);
@@ -1255,6 +2173,12 @@
     normalizeRoutine: normalizeRoutine,
     buildTimeMap: buildTimeMap,
     computeKaraokeState: computeKaraokeState,
+    formatItemDetailText: formatItemDetailText,
+    formatNextItemSummary: formatNextItemSummary,
+    getPracticePreRollSec: getPracticePreRollSec,
+    computeRoutinePromptMetrics: computeRoutinePromptMetrics,
+    computeAdaptivePromptFontRem: computeAdaptivePromptFontRem,
+    formatPromptDisplay: formatPromptDisplay,
     fitLinearBpmFromBarTaps: fitLinearBpmFromBarTaps,
     renderChartHTML: renderChartHTML,
     mountKaraokeController: mountKaraokeController,
