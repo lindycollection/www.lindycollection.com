@@ -228,8 +228,11 @@ def apply_segments_and_stubs_payload(
 
     orig_text = clip_path.read_text(encoding="utf-8")
     orig_fm, orig_body = load_yaml_frontmatter_and_body(clip_path)
-    if not orig_fm.get("youtube_id"):
-        raise ValueError("Segment tagging is currently supported for YouTube clips only (`youtube_id` required).")
+    has_youtube = bool(orig_fm.get("youtube_id"))
+    has_instagram = bool(orig_fm.get("instagram_id"))
+    if not has_youtube:
+        if (payload.get("segments") or []) or not has_instagram:
+            raise ValueError("Segment tagging is currently supported for YouTube clips only (`youtube_id` required).")
 
     catalog_ids = build_repo_catalog(root)
 
@@ -297,7 +300,12 @@ def apply_segments_and_stubs_payload(
     new_fm: dict[str, Any] = {}
     new_fm["layout"] = orig_fm.get("layout", "post")
     new_fm["title"] = orig_fm.get("title", clip_path.stem)
-    new_fm["youtube_id"] = orig_fm["youtube_id"]
+    if has_youtube:
+        new_fm["youtube_id"] = orig_fm["youtube_id"]
+    elif has_instagram:
+        new_fm["instagram_id"] = orig_fm["instagram_id"]
+        if orig_fm.get("instagram_type"):
+            new_fm["instagram_type"] = orig_fm["instagram_type"]
 
     g_prop = payload.get("global") or {}
     if not isinstance(g_prop, dict):
@@ -503,7 +511,10 @@ def apply_segments_and_stubs_payload(
     if clip_modified:
         clip_path.write_text(updated_md, encoding="utf-8")
 
-    summary_md = f"- **Clip Segments Updated:** `{os.path.relpath(clip_path, root)}` ({len(ordered_segs)} total segment(s))\n"
+    if ordered_segs:
+        summary_md = f"- **Clip Segments Updated:** `{os.path.relpath(clip_path, root)}` ({len(ordered_segs)} total segment(s))\n"
+    else:
+        summary_md = f"- **Clip Tags Updated:** `{os.path.relpath(clip_path, root)}`\n"
     if created_stubs:
         summary_md += f"- **New Stub Pages Created:** {', '.join(f'`{s}`' for s in created_stubs)}\n"
     return created_stubs, clip_modified, summary_md
@@ -1053,23 +1064,6 @@ def slugify(text: str, max_length: int = 40) -> str:
     return (text or "content-suggestion")[:max_length].rstrip('-')
 
 
-def parse_time_to_seconds(time_str: str):
-    """Parse time string ('90', '1:30', '01:30') into seconds string."""
-    s = (time_str or "").strip()
-    if not s:
-        return None
-    if ':' in s:
-        parts = s.split(':')
-        try:
-            if len(parts) == 2:
-                return str(int(parts[0]) * 60 + int(parts[1]))
-            elif len(parts) == 3:
-                return str(int(parts[0]) * 3600 + int(parts[1]) * 60 + int(parts[2]))
-        except ValueError:
-            return s
-    return s if s.isdigit() else s
-
-
 def fetch_youtube_upload_date(youtube_id: str) -> str | None:
     """Best-effort fetch of uploadDate from YouTube watch page (matching scripts/add_clip.py)."""
     if not youtube_id or not re.match(r'^[A-Za-z0-9_-]{11}$', youtube_id):
@@ -1128,24 +1122,6 @@ def parse_instagram_input(raw_id_or_url: str, raw_type: str = "") -> tuple[str, 
         return s, (norm_type or "p")
 
     return "", norm_type
-
-
-def write_frontmatter_file(path: str, fm_dict: dict, body: str = ""):
-    """Write a markdown file with YAML frontmatter."""
-    lines = ["---"]
-    for k, v in fm_dict.items():
-        if v is not None and v != "":
-            if isinstance(v, (int, float)):
-                lines.append(f"{k}: {v}")
-            elif isinstance(v, str) and (v.startswith("'") or v.startswith('"')):
-                lines.append(f"{k}: {v}")
-            else:
-                escaped = str(v).replace('\\', '\\\\').replace('"', '\\"').replace('\n', ' ')
-                lines.append(f'{k}: "{escaped}"')
-    lines.append("---")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n\n" + (body.strip() if body else "") + "\n")
 
 
 def normalize_target_page(target_page: str) -> str:
@@ -1568,15 +1544,34 @@ def main():
                 clip_fm["instagram_type"] = instagram_type or "p"
 
             if meta.get("clip-type"):
-                clip_fm["clip_type"] = f"'{meta['clip-type']}'"
+                clip_fm["clip_type"] = meta["clip-type"].strip().lower()
             if youtube_id:
-                start_sec = parse_time_to_seconds(meta.get("start-time"))
-                if start_sec:
-                    clip_fm["start_time"] = int(start_sec) if start_sec.isdigit() else f"'{start_sec}'"
-                end_sec = parse_time_to_seconds(meta.get("end-time"))
-                if end_sec:
-                    clip_fm["end_time"] = int(end_sec) if end_sec.isdigit() else f"'{end_sec}'"
-            if event_val:
+                for meta_k, fm_k in (("start-time", "start_time"), ("end-time", "end_time")):
+                    raw_t = (meta.get(meta_k) or "").strip()
+                    if raw_t:
+                        try:
+                            clip_fm[fm_k] = parse_timestamp_seconds(raw_t)
+                        except ValueError:
+                            clip_fm[fm_k] = raw_t
+            segments_json_raw = sections.get("segments_json", "").strip()
+            if event_val and not segments_json_raw:
+                ev_slug = slugify_collection_id(event_val, sep="_")
+                repo_events = build_repo_catalog(".")["events"]
+                if event_val in repo_events or ev_slug in repo_events:
+                    clip_fm["event"] = event_val if event_val in repo_events else ev_slug
+                elif ev_slug:
+                    ev_title = sanitize_no_email(event_val.strip())
+                    if not any(ch.isupper() for ch in ev_title):
+                        acronyms = {"ilhc", "alhc", "ulhs", "wnh", "dcss", "nyc", "uk", "us"}
+                        ev_title = " ".join(
+                            w.upper() if w.lower() in acronyms else w.capitalize()
+                            for w in re.split(r"[\s_-]+", ev_title) if w
+                        ) or ev_slug
+                    segments_json_raw = json.dumps({
+                        "global": {"event": ev_slug},
+                        "new_stubs": [{"collection": "events", "id": ev_slug, "title": ev_title}],
+                    })
+            elif event_val:
                 clip_fm["event"] = event_val
             upload_date = meta.get("upload-date", "").strip()
             if not upload_date and youtube_id:
@@ -1585,11 +1580,11 @@ def main():
                 clip_fm["upload_date"] = upload_date
 
             clip_body = suggested_content if "No additional clip description" not in suggested_content else ""
-            write_frontmatter_file(clip_file, clip_fm, clip_body)
+            Path(clip_file).parent.mkdir(parents=True, exist_ok=True)
+            Path(clip_file).write_text(dump_yaml_frontmatter_and_body(clip_fm, body=clip_body), encoding="utf-8")
             created_files.append(clip_file)
 
-            # Apply optional verified segments & stubs when provided for a new YouTube clip
-            segments_json_raw = sections.get("segments_json", "").strip()
+            # Apply optional verified whole-clip tags, segments & stubs when provided for a new clip
             if segments_json_raw:
                 try:
                     new_stubs_created, _clip_mod, seg_summary_md = apply_segments_and_stubs_payload(

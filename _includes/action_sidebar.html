@@ -59,14 +59,16 @@
       {% if site.data.routines and site.data.routines[sb_r_key] %}Edit Routine Sequence{% else %}Propose Routine Sequence{% endif %}
     </a>
     {% endif %}
-    {% if page.collection == 'clips' and page.youtube_id and page.youtube_id != "" %}
+    {% if page.collection == 'clips' %}
     {% assign sb_clip_stem = page.path | split: "/" | last | replace: ".md", "" %}
     <a class="btn sidebar-box__btn sidebar-box__btn--segments" href="{{ '/suggest-new-clip/' | relative_url }}?mode=edit-segments&clip={{ sb_clip_stem | url_encode }}">
-      Tag Segments
+      {% if page.youtube_id and page.youtube_id != "" %}Tag Segments{% else %}Edit Clip Tags{% endif %}
     </a>
+    {% if page.youtube_id and page.youtube_id != "" %}
     <a class="btn sidebar-box__btn sidebar-box__btn--routine" href="{{ '/calibrate-routine-sync/' | relative_url }}?clip={{ sb_clip_stem | url_encode }}">
       Calibrate Routine Sync
     </a>
+    {% endif %}
     {% endif %}
     <a class="btn sidebar-box__btn sidebar-box__btn--github" href="{{site.github.url_base}}/{{site.github.repository}}/blob/gh-pages/{{page.path}}">
       <span>Contribute on GitHub</span>
