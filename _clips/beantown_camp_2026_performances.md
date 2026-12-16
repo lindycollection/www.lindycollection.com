@@ -1,0 +1,12 @@
+---
+layout: post
+title: Beantown Camp 2026 Performances - Ramona Staffeld
+youtube_id: --TsIV34W3c
+clip_type: performance
+event: beantown_2026
+people:
+- ramona_staffeld
+- eyal_vilner
+---
+
+Ramona doing a Tap dance with Eyal Vilner on Sax
