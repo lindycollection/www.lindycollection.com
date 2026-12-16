@@ -48,6 +48,8 @@
             {% assign init_clips = 0 %}
             {% assign init_segments = 0 %}
             {% assign init_excerpt = "" %}
+            {% assign init_has_choreo = false %}
+            {% assign init_has_sync = false %}
             {% capture cat_json_items %}{% endcapture %}
 
             {% for doc in sp_docs %}
@@ -57,6 +59,13 @@
                 {% include person_clips_resolve.html person_doc=doc clips_with_people=clips_with_people clips_with_segments=clips_with_segments %}
                 {% assign d_eff_clips = resolved_person_clips %}
                 {% assign d_total_segments = resolved_segment_count %}
+                {% assign d_has_choreo = false %}
+                {% assign d_has_sync = false %}
+                {% if sp_key == "routines" %}
+                  {% include routine_capabilities_resolve.html routine_doc=doc ordered_clips=d_eff_clips %}
+                  {% assign d_has_choreo = resolved_routine_has_choreography %}
+                  {% assign d_has_sync = resolved_routine_has_sync %}
+                {% endif %}
                 {% if d_eff_clips %}
                   {% assign d_total_clips = d_eff_clips | size %}
                 {% else %}
@@ -99,9 +108,11 @@
                   {% assign init_clips = d_total_clips %}
                   {% assign init_segments = d_total_segments %}
                   {% assign init_excerpt = d_excerpt %}
+                  {% assign init_has_choreo = d_has_choreo %}
+                  {% assign init_has_sync = d_has_sync %}
                 {% endif %}
 
-                {% capture item_json %}{% if cur_idx > 0 %},{% endif %}{"title":{{ d_title | jsonify }},"url":{{ d_url | jsonify }},"thumb":{{ d_thumb | jsonify }},"clips":{{ d_total_clips }},"segments":{{ d_total_segments }},"excerpt":{{ d_excerpt | jsonify }}}{% endcapture %}
+                {% capture item_json %}{% if cur_idx > 0 %},{% endif %}{"title":{{ d_title | jsonify }},"url":{{ d_url | jsonify }},"thumb":{{ d_thumb | jsonify }},"clips":{{ d_total_clips }},"segments":{{ d_total_segments }},"excerpt":{{ d_excerpt | jsonify }},"choreography":{{ d_has_choreo | jsonify }},"syncPractice":{{ d_has_sync | jsonify }}}{% endcapture %}
                 {% assign cat_json_items = cat_json_items | append: item_json %}
                 {% assign cur_idx = cur_idx | plus: 1 %}
               {% endunless %}
@@ -121,6 +132,14 @@
               </div>
               <div class="spotlight-card__body">
                 <h2 class="spotlight-card__title" data-spotlight-title>{{ init_title | escape }}</h2>
+                {% if sp_key == "routines" %}
+                {% assign init_show_chips = false %}
+                {% if init_has_choreo or init_has_sync %}{% assign init_show_chips = true %}{% endif %}
+                <div class="spotlight-card__chips" data-spotlight-chips{% unless init_show_chips %} hidden{% endunless %}>
+                  <span class="lc-chip lc-chip--choreography" data-spotlight-chip-choreo{% unless init_has_choreo %} hidden{% endunless %}>Choreography</span>
+                  <span class="lc-chip lc-chip--practice" data-spotlight-chip-sync{% unless init_has_sync %} hidden{% endunless %}>Synchronized Practice</span>
+                </div>
+                {% endif %}
                 <p class="spotlight-card__excerpt" data-spotlight-excerpt{% if init_excerpt == "" %} hidden{% endif %}>{{ init_excerpt | escape }}</p>
                 <div class="spotlight-card__footer">
                   <span class="spotlight-card__count" data-spotlight-count>{{ init_clips }} {% if init_clips == 1 %}Clip{% else %}Clips{% endif %}{% if init_segments > 0 %} &middot; {{ init_segments }} {% if init_segments == 1 %}Segment{% else %}Segments{% endif %}{% endif %}</span>
@@ -237,6 +256,21 @@
         excerptEl.textContent = "";
         excerptEl.hidden = true;
       }
+    }
+
+    var chipsWrapEl = card.querySelector("[data-spotlight-chips]");
+    if (chipsWrapEl) {
+      var chipChoreoEl = card.querySelector("[data-spotlight-chip-choreo]");
+      var chipSyncEl = card.querySelector("[data-spotlight-chip-sync]");
+      var hasChoreo = Boolean(chosen.choreography);
+      var hasSync = Boolean(chosen.syncPractice);
+      if (chipChoreoEl) {
+        chipChoreoEl.hidden = !hasChoreo;
+      }
+      if (chipSyncEl) {
+        chipSyncEl.hidden = !hasSync;
+      }
+      chipsWrapEl.hidden = !(hasChoreo || hasSync);
     }
 
     var countEl = card.querySelector("[data-spotlight-count]");
