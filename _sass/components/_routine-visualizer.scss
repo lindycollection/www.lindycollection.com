@@ -1,3 +1,65 @@
+.lc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-family: inherit;
+  font-size: 0.78em;
+  font-weight: 700;
+  line-height: 1.35;
+  vertical-align: middle;
+  text-decoration: none;
+
+  &[hidden] {
+    display: none !important;
+  }
+}
+
+.lc-chip--card {
+  margin-right: 6px;
+  margin-bottom: 4px;
+}
+
+.lc-chip--choreography {
+  background-color: #e0e7ff;
+  color: #3730a3;
+  border-color: #c7d2fe;
+}
+
+.lc-chip--practice {
+  background-color: #dbeafe;
+  color: #1e40af;
+  border-color: #93c5fd;
+}
+
+.lc-chip--interactive {
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+
+  &:hover,
+  &:focus {
+    background-color: #2563eb;
+    color: #ffffff;
+    border-color: #2563eb;
+    text-decoration: none;
+    outline: 0;
+  }
+}
+
+.spotlight-card__chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 0.55rem;
+
+  &[hidden] {
+    display: none !important;
+  }
+}
+
 .routine-viz {
   margin: 24px 0 32px;
   clear: both;
@@ -41,17 +103,35 @@
 }
 
 .routine-teleprompter {
+  position: relative;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px 16px;
-  padding: 12px 16px;
+  padding: 14px 16px 12px;
   margin: 0 0 16px;
   background-color: #1e293b;
   color: #f8fafc;
   border-radius: 8px;
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.14);
+}
+
+.routine-teleprompter__progress {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background-color: rgba(255, 255, 255, 0.08);
+  pointer-events: none;
+}
+
+.routine-teleprompter__progress-fill {
+  height: 100%;
+  width: 0;
+  background-color: #38bdf8;
 }
 
 .routine-teleprompter__main {
@@ -96,6 +176,15 @@
   min-width: 0;
 }
 
+.routine-teleprompter__slot-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
 .routine-teleprompter__kicker {
   font-size: 0.7rem;
   font-weight: 700;
@@ -108,14 +197,48 @@
   text-overflow: ellipsis;
 }
 
+.routine-teleprompter__now-line,
+.routine-teleprompter__next-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
 .routine-teleprompter__now {
   font-size: 1.05rem;
   font-weight: 700;
   color: #ffffff;
   line-height: 1.3;
+}
+
+.routine-teleprompter__repeat {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: #38bdf8;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+
+  &[hidden] {
+    display: none !important;
+  }
+}
+
+.routine-teleprompter__detail {
+  display: inline-block;
+  padding: 1px 7px;
+  background-color: rgba(56, 189, 248, 0.16);
+  color: #bae6fd;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  line-height: 1.35;
+
+  &[hidden] {
+    display: none !important;
+  }
 }
 
 .routine-teleprompter__next {
@@ -123,9 +246,6 @@
   font-weight: 600;
   color: #cbd5e1;
   line-height: 1.3;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   transition: color 0.15s ease;
 }
 
@@ -133,11 +253,53 @@
   color: #fbbf24;
 }
 
+.routine-teleprompter__distance {
+  display: inline-block;
+  padding: 1px 7px;
+  background-color: rgba(148, 163, 184, 0.18);
+  color: #cbd5e1;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+
+  &[hidden] {
+    display: none !important;
+  }
+}
+
+.routine-teleprompter__replay-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  background-color: #2563eb;
+  color: #ffffff;
+  border: 1px solid #3b82f6;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+
+  &:hover,
+  &:focus {
+    background-color: #1d4ed8;
+    outline: 0;
+  }
+
+  &[hidden] {
+    display: none !important;
+  }
+}
+
 .routine-teleprompter__controls {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px 10px;
   font-size: 0.8rem;
   color: #cbd5e1;
 }
@@ -152,13 +314,140 @@
 }
 
 .routine-teleprompter__select {
-  padding: 3px 8px;
+  padding: 4px 8px;
   background-color: #0f172a;
   color: #f8fafc;
   border: 1px solid #475569;
   border-radius: 4px;
   font-size: 0.8rem;
   font-weight: 600;
+}
+
+.routine-teleprompter__practice-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  background-color: #2563eb;
+  color: #ffffff;
+  border: 1px solid #3b82f6;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+
+  &:hover,
+  &:focus {
+    background-color: #1d4ed8;
+    border-color: #60a5fa;
+    outline: 0;
+  }
+}
+
+.routine-practice-controls {
+  display: none;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.routine-practice-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 12px;
+  background-color: #1e293b;
+  color: #e2e8f0;
+  border: 1px solid #475569;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 700;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+
+  &:hover,
+  &:focus {
+    background-color: #334155;
+    border-color: #94a3b8;
+    color: #ffffff;
+    outline: 0;
+  }
+}
+
+.routine-practice-btn--primary {
+  background-color: #2563eb;
+  border-color: #3b82f6;
+  color: #ffffff;
+
+  &:hover,
+  &:focus {
+    background-color: #1d4ed8;
+    border-color: #60a5fa;
+  }
+}
+
+.routine-practice-btn--attention {
+  padding: 6px 15px;
+  box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.45);
+}
+
+.routine-practice-btn--active {
+  background-color: #0d9488;
+  border-color: #14b8a6;
+  color: #ffffff;
+
+  &:hover,
+  &:focus {
+    background-color: #0f766e;
+    border-color: #2dd4bf;
+  }
+}
+
+.routine-practice-btn--exit {
+  background-color: rgba(239, 68, 68, 0.14);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+
+  &:hover,
+  &:focus {
+    background-color: #dc2626;
+    border-color: #ef4444;
+    color: #ffffff;
+  }
+}
+
+.routine-practice-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+
+  &[hidden] {
+    display: none !important;
+  }
+}
+
+.routine-practice-pill--loop-active {
+  background-color: #0d9488;
+  border: 1px solid #14b8a6;
+  color: #ffffff;
+
+  &:hover,
+  &:focus {
+    background-color: #0f766e;
+    outline: 0;
+  }
 }
 
 .routine-viz--karaoke .routine-viz__scroll-area {
@@ -471,4 +760,303 @@
 .routine-viz__note-ref:hover,
 .routine-viz__note-ref:focus {
   text-decoration: underline;
+}
+
+.practice-mode-open {
+  overflow: hidden;
+}
+
+.clip-practice-video-overlay {
+  display: none;
+}
+
+.clip-practice-stage--active {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 99999;
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  background-color: #090d16;
+  color: #f8fafc;
+  overflow: hidden;
+
+  .standalone-clip-player {
+    flex: 1 1 0%;
+    min-height: 0;
+    width: 100% !important;
+    aspect-ratio: auto !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    background-color: #000000 !important;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .standalone-clip-player__ext-link,
+  .video-controls {
+    display: none !important;
+  }
+
+  .video-container {
+    width: 100%;
+    height: 100%;
+    padding: 0 !important;
+    position: relative;
+  }
+
+  .clip-practice-video-overlay {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 4;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: transparent;
+    cursor: pointer;
+  }
+
+  .clip-practice-video-poster {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background-color: #000000;
+    pointer-events: none;
+    transition: opacity 0.14s ease;
+  }
+
+  .routine-viz-mount,
+  .routine-viz {
+    flex: 0 0 auto;
+    width: 100%;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .routine-viz__header,
+  .routine-viz__notes,
+  .routine-teleprompter__practice-btn,
+  [data-role="inline-follow-wrap"] {
+    display: none !important;
+  }
+
+  .routine-practice-controls {
+    display: inline-flex;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+  }
+
+  .routine-practice-controls--end {
+    margin-left: auto;
+  }
+
+  .routine-viz__scroll-area {
+    display: none;
+    order: 1;
+    max-height: 36vh;
+    max-height: 36dvh;
+    overflow-y: auto;
+    padding: 14px 20px;
+    background-color: #f8fafc;
+    color: #1e293b;
+    border-top: 2px solid #334155;
+  }
+
+  .routine-teleprompter {
+    order: 2;
+    flex: 0 0 122px;
+    height: 122px;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: space-between;
+    flex-wrap: nowrap;
+    margin: 0;
+    padding: 11px 14px 8px;
+    gap: 6px;
+    border-radius: 0;
+    background-color: #0f172a;
+    border-top: 1px solid #1e293b;
+    box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.35);
+
+    @media (min-width: 768px) {
+      flex: 0 0 132px;
+      height: 132px;
+      padding: 13px 24px 10px;
+      gap: 8px;
+    }
+  }
+
+  .routine-teleprompter__progress {
+    height: 4px;
+  }
+
+  .routine-teleprompter__main {
+    flex: 0 0 56px;
+    height: 56px;
+    width: 100%;
+    display: grid;
+    grid-template-columns: 88px minmax(0, 1.12fr) minmax(0, 1fr);
+    align-items: center;
+    gap: 10px;
+    overflow: hidden;
+
+    @media (min-width: 768px) {
+      flex: 0 0 62px;
+      height: 62px;
+      grid-template-columns: 118px minmax(0, 1.15fr) minmax(0, 1fr);
+      gap: 20px;
+    }
+  }
+
+  .routine-teleprompter__beat {
+    width: 100%;
+    min-width: 0;
+    height: 42px;
+    padding: 0 8px;
+    border-radius: 8px;
+    font-size: 0.94rem;
+    white-space: nowrap;
+    overflow: hidden;
+
+    @media (min-width: 768px) {
+      height: 50px;
+      padding: 0 10px;
+      font-size: 1.16rem;
+    }
+  }
+
+  .routine-teleprompter__slot {
+    height: 100%;
+    justify-content: center;
+    gap: 2px;
+    overflow: hidden;
+  }
+
+  .routine-teleprompter__slot-head {
+    flex: 0 0 20px;
+    height: 20px;
+  }
+
+  .routine-teleprompter__kicker {
+    font-size: 0.72rem;
+    letter-spacing: 0.07em;
+  }
+
+  .routine-teleprompter__now-line,
+  .routine-teleprompter__next-line {
+    flex: 0 0 34px;
+    height: 34px;
+    display: flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    overflow: hidden;
+
+    @media (min-width: 768px) {
+      flex: 0 0 38px;
+      height: 38px;
+    }
+  }
+
+  .routine-teleprompter__now {
+    font-size: 1.35rem;
+    line-height: 1.15;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+
+    @media (min-width: 768px) {
+      font-size: 1.82rem;
+    }
+  }
+
+  .routine-teleprompter__repeat {
+    font-size: 0.8rem;
+    flex-shrink: 0;
+
+    @media (min-width: 768px) {
+      font-size: 0.88rem;
+    }
+  }
+
+  .routine-teleprompter__detail {
+    padding: 1px 8px;
+    font-size: 0.74rem;
+    flex-shrink: 0;
+
+    @media (min-width: 768px) {
+      font-size: 0.8rem;
+    }
+  }
+
+  .routine-teleprompter__next {
+    font-size: 1.1rem;
+    line-height: 1.15;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+
+    @media (min-width: 768px) {
+      font-size: 1.42rem;
+    }
+  }
+
+  .routine-teleprompter__distance {
+    padding: 1px 8px;
+    font-size: 0.74rem;
+    flex-shrink: 0;
+  }
+
+  .routine-teleprompter__controls {
+    flex: 0 0 41px;
+    height: 41px;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 8px;
+    padding-top: 6px;
+    border-top: 1px solid rgba(148, 163, 184, 0.16);
+    overflow-x: auto;
+    overflow-y: hidden;
+
+    @media (min-width: 768px) {
+      flex: 0 0 39px;
+      height: 39px;
+    }
+  }
+
+  .routine-teleprompter__replay-btn {
+    padding: 5px 12px;
+    font-size: 0.82rem;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+}
+
+.clip-practice-stage--video-active {
+  .clip-practice-video-poster {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
+.clip-practice-stage--drawer-open {
+  .routine-viz__scroll-area {
+    display: block;
+  }
 }

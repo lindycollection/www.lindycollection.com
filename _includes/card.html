@@ -8,8 +8,10 @@
 {% endunless %}
 {% if post.collection == 'people' %}
   {% include person_categories_resolve.html person_doc=post %}
+{% elsif post.collection == 'routines' %}
+  {% include routine_capabilities_resolve.html routine_doc=post ordered_clips=card_clips %}
 {% endif %}
-<a class="post-card"{% if post.collection == 'people' %} data-person-categories="{{ resolved_person_categories | join: ' ' }}"{% endif %} href="{{ post.url | relative_url }}" itemprop="blogPosts" itemscope="" itemtype="https://schema.org/BlogPosting">
+<a class="post-card"{% if post.collection == 'people' %} data-person-categories="{{ resolved_person_categories | join: ' ' }}"{% elsif post.collection == 'routines' %} data-routine-features="{{ resolved_routine_filter_tokens }}"{% endif %} href="{{ post.url | relative_url }}" itemprop="blogPosts" itemscope="" itemtype="https://schema.org/BlogPosting">
   {% if post.featured-img %}
   <figure class="post-card__thumb">
     <img
@@ -96,6 +98,13 @@
             {% assign pcat_slug = resolved_person_categories[forloop.index0] %}
             <span style="display: inline-block; margin-right: 6px; margin-bottom: 4px; padding: 1px 7px; background: {% if pcat_slug == 'musician' %}#fef3c7{% else %}#e0f2fe{% endif %}; color: {% if pcat_slug == 'musician' %}#92400e{% else %}#075985{% endif %}; border-radius: 999px; font-size: 0.78em; font-weight: 600;">{{ pcat_lbl | escape }}</span>
           {% endfor %}
+        {% elsif post.collection == 'routines' %}
+          {% if resolved_routine_has_choreography %}
+            <span class="lc-chip lc-chip--choreography lc-chip--card">Choreography</span>
+          {% endif %}
+          {% if resolved_routine_has_sync %}
+            <span class="lc-chip lc-chip--practice lc-chip--card">Synchronized Practice</span>
+          {% endif %}
         {% endif %}
         {% if card_clips %}
           {% assign clip_count = card_clips | size %}
