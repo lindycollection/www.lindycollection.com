@@ -145,6 +145,16 @@ Each segment automatically:
     --yes
   ```
 
+- **Back Up Clip Videos (`scripts/backup_clips.py`)**:
+  *(For full-resolution stream merging and YouTube JS challenge solving without system `ffmpeg`/`deno`, install `pip install "yt-dlp[default,deno]" imageio-ffmpeg` in your virtual environment.)*
+  ```bash
+  # Audit clip frontmatter and check pending vs already-backed-up videos without downloading:
+  python3 scripts/backup_clips.py --dry-run
+
+  # Download/resume backups of all published YouTube, playlist, and Instagram clips into ./backup/:
+  python3 scripts/backup_clips.py
+  ```
+
 ### Routine Choreography Sequences & Karaoke Video Sync
 
 Choreographed routine move sequences can be stored in `_data/routines/<routine_id>.yml` (matching `_routines/<routine_id>.md` or an explicit `routine_data:` frontmatter key) and proposed interactively at `/suggest-routine-sequence/`:

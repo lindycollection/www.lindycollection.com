@@ -31,6 +31,7 @@ exclude:
   - README.md
   - AGENTS.md
   - .agents
+  - backup
   - docs
   - node_modules
   - Gemfile
