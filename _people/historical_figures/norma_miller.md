@@ -4,7 +4,6 @@ title: "Norma Miller"
 clips: [
     norma_harvest_moon,
     norma_100_celebration,
-    frankie_norma_1980s,
     frankie_norma_peabody,
     norma_nadc,
     a_night_at_the_savoy,
@@ -14,7 +13,6 @@ clips: [
     norma_beantown_2016,
     norma_beantown_2013,
     norma_rtsf_2018,
-    frankie_norma_chazz_2006,
     norma_swanee_2012,
     norma_ehctv,
     norma_louise_bill,
