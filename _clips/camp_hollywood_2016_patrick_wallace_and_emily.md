@@ -1,0 +1,8 @@
+---
+layout: post
+title: Patrick Wallace and Emily Boehmer
+youtube_id: 1s7xpxPRlyA
+clip_type: competition
+event: camp_hollywood_2016
+upload_date: '2017-02-27T03:13:26+00:00'
+---
