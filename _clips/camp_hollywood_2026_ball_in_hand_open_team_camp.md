@@ -1,0 +1,8 @@
+---
+layout: post
+title: Ball In Hand - Open Team - Camp Hollywood 2026
+youtube_id: NwPdxymxouU
+clip_type: competition
+event: camp_hollywood_2026
+upload_date: '2026-09-10T03:49:06+00:00'
+---
