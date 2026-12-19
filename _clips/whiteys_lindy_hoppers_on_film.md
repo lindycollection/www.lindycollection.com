@@ -3,7 +3,6 @@ layout: post
 title: Whitey's Lindy Hoppers on film
 youtube_id: Bro10OZ_0Yc
 clip_type: performance
-event: 'null'
 upload_date: '2019-08-26T13:25:06-07:00'
 people:
 - big_bea
