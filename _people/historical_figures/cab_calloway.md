@@ -8,7 +8,6 @@ clips:
   - cab_calloway_stormy_weather_colorized
   - cab_calloway_minnie_the_moocher
   - cab_calloway_2009_it_aint_necessarily_so
-  - hi_de_ho
   - cab_calloway_hi_di_ho_colorized
   - cab_calloway_hi_de_hi
   - cab_calloway_minnie_the_moocher_1988
