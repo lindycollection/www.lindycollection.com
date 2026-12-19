@@ -167,6 +167,7 @@ class TestAddClipAndPlaylist(unittest.TestCase):
                         {"id": "vid00000001", "title": "Existing"},
                         {"id": "vid00000002", "title": "[Private video]"},
                         {"id": "vid00000003", "title": "Open Lindy Prelims"},
+                        {"id": "jj7kMw97ksA", "title": ""},
                     ],
                 }
             if url == "https://www.youtube.com/playlist?list=PLevent2025finals":
@@ -177,6 +178,8 @@ class TestAddClipAndPlaylist(unittest.TestCase):
                         {"id": "vid00000004", "title": "Open Lindy Finals"},
                     ],
                 }
+            if "jj7kMw97ksA" in url:
+                raise DownloadError("ERROR: [youtube] jj7kMw97ksA: Private video. Sign in if granted access.")
             if "vid00000003" in url:
                 return {"title": "Open Lindy Prelims", "timestamp": 1720706400}
             return {"title": "Open Lindy Finals", "timestamp": 1720706400}
