@@ -84,6 +84,7 @@ def main(argv: list[str] | None = None) -> int:
     existing_ids, existing_youtube_ids = load_existing_clips(args.root_dir)
     created_ids: list[str] = []
     skipped = 0
+    unavailable_skipped = 0
 
     with create_video_ydl() as video_ydl:
         for playlist_idx, (playlist_title, videos) in enumerate(playlists_data, 1):
@@ -97,6 +98,10 @@ def main(argv: list[str] | None = None) -> int:
                     continue
 
                 details = fetch_clip_metadata(youtube_id, ydl=video_ydl)
+                if details.get("unavailable"):
+                    unavailable_skipped += 1
+                    print(f"[{idx}/{len(videos)}] Skipping unavailable video {youtube_id}: {details['unavailable']}")
+                    continue
                 title = details.get("title") or video["title"]
                 clip_id = generate_unique_clip_id(title, existing_ids, prefix=id_prefix)
                 clip_info = build_clip_frontmatter(
@@ -122,7 +127,11 @@ def main(argv: list[str] | None = None) -> int:
     if interactive and not args.dry_run and created_ids:
         associate_clips_with_pages(created_ids, root_dir=args.root_dir)
 
-    print(f"\nDone: {len(created_ids)} clip(s) added across {len(playlists_data)} playlist(s), {skipped} existing skipped.")
+    unavail_note = f", {unavailable_skipped} unavailable skipped" if unavailable_skipped else ""
+    print(
+        f"\nDone: {len(created_ids)} clip(s) added across {len(playlists_data)} playlist(s), "
+        f"{skipped} existing skipped{unavail_note}."
+    )
     return 0
 
 

@@ -169,6 +169,37 @@ def _format_upload_date(info: dict) -> str | None:
     return None
 
 
+def is_unavailable_video_error(message: str) -> bool:
+    """Return True if a yt-dlp error indicates a private, deleted, or permanently unavailable video."""
+    lowered = message.lower()
+    if any(
+        transient in lowered
+        for transient in (
+            "rate-limited by youtube",
+            "this content isn't available, try again later",
+            "http error 429",
+            "too many requests",
+            "http error 403",
+            "sign in to confirm you",
+        )
+    ):
+        return False
+    return any(
+        marker in lowered
+        for marker in (
+            "private video",
+            "this video is private",
+            "this video has been removed",
+            "video unavailable",
+            "this video is no longer available",
+            "this video is not available",
+            "account associated with this video has been terminated",
+            "members-only content",
+            "join this channel to get access",
+        )
+    )
+
+
 def fetch_clip_metadata(raw_source: str, ydl: yt_dlp.YoutubeDL | None = None) -> dict[str, str]:
     """Fetch platform IDs, title, and upload_date for a YouTube or Instagram clip."""
     media = parse_media_source(raw_source)
@@ -183,12 +214,19 @@ def fetch_clip_metadata(raw_source: str, ydl: yt_dlp.YoutubeDL | None = None) ->
         else:
             with create_video_ydl() as local_ydl:
                 info = local_ydl.extract_info(url, download=False) or {}
-        if info.get("title"):
-            media["title"] = str(info["title"]).strip()
+        raw_title = str(info.get("title") or "").strip()
+        availability = str(info.get("availability") or "").strip()
+        if raw_title.lower() in UNPLAYABLE_TITLES or availability in {"private", "needs_auth", "subscriber_only"}:
+            media["unavailable"] = availability or raw_title or "unavailable"
+        elif raw_title:
+            media["title"] = raw_title
         upload_date = _format_upload_date(info)
         if upload_date:
             media["upload_date"] = upload_date
     except Exception as exc:
+        err_msg = str(exc)
+        if is_unavailable_video_error(err_msg):
+            media["unavailable"] = err_msg
         print(f"Could not auto-fetch metadata from {media['platform']} ({exc}).")
     return media
 
