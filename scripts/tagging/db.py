@@ -1,0 +1,454 @@
+#!/usr/bin/env python3
+"""Re-entrant SQLite operational workspace (.tagging/workspace.sqlite3)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+from typing import Any
+
+from scripts.tagging import DEFAULT_SQLITE_PATH, REPO_ROOT, TOPICS
+from scripts.tagging.knowledge import is_valid_markdown_entry, load_frontmatter
+
+MEDIA_EXT_PRIORITY = (".mp4", ".webm", ".mkv", ".m4v", ".mov")
+
+TEAM_TITLE_RE = re.compile(
+    r"\b(open\s+team|student\s+team|solo\s+team|solo\s+jazz\s+team|jazz\s+team|lindy\s+hop\s+team|"
+    r"team\s+finals?|team\s+division|chorus\s+line|troupe)\b"
+    r"|(?:[-:]|\s{2,})\s*team\s*(?:[-:]|\s{2,})",
+    re.IGNORECASE,
+)
+MULTI_SPOTLIGHT_TITLE_RE = re.compile(
+    r"\b(all[- ]?skates?|full\s+contest|complete\s+contest|prelims?|preliminaries|semi[- ]?finals?|"
+    r"phrase\s+battle|spotlights?\b|jam\s+circle|awards)\b",
+    re.IGNORECASE,
+)
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS clips (
+    clip_id TEXT PRIMARY KEY,
+    clip_path TEXT NOT NULL,
+    frontmatter_sha256 TEXT NOT NULL,
+    youtube_id TEXT,
+    title TEXT NOT NULL,
+    event_id TEXT,
+    clip_type TEXT,
+    local_backup_relpath TEXT,
+    structural_scope TEXT NOT NULL,
+    p_has_aerials REAL,
+    synced_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS clip_topic_status (
+    clip_id TEXT NOT NULL REFERENCES clips(clip_id) ON DELETE CASCADE,
+    topic TEXT NOT NULL,
+    review_status TEXT NOT NULL,
+    whole_clip_tags_json TEXT NOT NULL,
+    segment_tag_count INTEGER NOT NULL,
+    PRIMARY KEY (clip_id, topic)
+);
+
+CREATE TABLE IF NOT EXISTS yt_metadata (
+    youtube_id TEXT PRIMARY KEY,
+    description TEXT NOT NULL,
+    duration_sec REAL,
+    channel TEXT,
+    chapters_json TEXT NOT NULL,
+    fetched_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS gemini_cache (
+    cache_key TEXT PRIMARY KEY,
+    clip_id TEXT NOT NULL,
+    topic TEXT NOT NULL,
+    rung INTEGER NOT NULL,
+    model TEXT NOT NULL,
+    response_json TEXT NOT NULL,
+    tokens_used INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS gemini_files (
+    local_abspath TEXT PRIMARY KEY,
+    file_uri TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    uploaded_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS proposals (
+    proposal_key TEXT PRIMARY KEY,
+    clip_id TEXT NOT NULL REFERENCES clips(clip_id) ON DELETE CASCADE,
+    topic TEXT NOT NULL,
+    scope_kind TEXT NOT NULL,
+    tier TEXT NOT NULL,
+    rung_used INTEGER NOT NULL,
+    confidence REAL NOT NULL,
+    window_start_sec REAL,
+    window_end_sec REAL,
+    proposed_payload_json TEXT NOT NULL,
+    signals_json TEXT NOT NULL,
+    decision TEXT NOT NULL DEFAULT 'pending',
+    proposed_review_status TEXT NOT NULL DEFAULT 'complete',
+    revised_payload_json TEXT,
+    reason_code TEXT,
+    updated_at TEXT NOT NULL,
+    applied_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_proposals_topic_decision ON proposals(topic, decision);
+CREATE INDEX IF NOT EXISTS idx_clips_event ON clips(event_id);
+
+CREATE TABLE IF NOT EXISTS feedback_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    clip_id TEXT NOT NULL,
+    topic TEXT NOT NULL,
+    action TEXT NOT NULL,
+    proposed_payload_json TEXT NOT NULL,
+    final_payload_json TEXT,
+    reason_code TEXT,
+    signals_json TEXT
+);
+"""
+
+
+def now_utc_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def open_workspace_db(db_path: Path = DEFAULT_SQLITE_PATH) -> sqlite3.Connection:
+    """Open (and initialize if needed) the SQLite operational workspace in WAL mode."""
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA foreign_keys=ON;")
+    conn.executescript(SCHEMA_SQL)
+    conn.execute("PRAGMA user_version=1;")
+    conn.commit()
+    return conn
+
+
+def scan_local_backups(backup_dir: Path) -> dict[str, str]:
+    """Index optional ./backup/<youtube_id>.* files for opportunistic Gemini Files API reuse."""
+    found: dict[str, tuple[int, str]] = {}
+    if not backup_dir.is_dir():
+        return {}
+    for entry in os.scandir(backup_dir):
+        if not entry.is_file() or entry.name.startswith("."):
+            continue
+        if any(entry.name.endswith(suf) for suf in (".part", ".ytdl", ".temp", ".tmp")):
+            continue
+        stem, ext = os.path.splitext(entry.name)
+        ext_l = ext.lower()
+        if ext_l not in MEDIA_EXT_PRIORITY:
+            continue
+        try:
+            if entry.stat().st_size <= 0:
+                continue
+        except OSError:
+            continue
+        prio = MEDIA_EXT_PRIORITY.index(ext_l)
+        prev = found.get(stem)
+        if prev is None or prio < prev[0]:
+            found[stem] = (prio, f"{backup_dir.name}/{entry.name}")
+    return {k: v[1] for k, v in found.items()}
+
+
+def infer_quick_structural_scope(title: str) -> str:
+    """Fast structural hint ('couple', 'solo', 'multi_spotlight', 'team', 'other') refined by PeopleProposer."""
+    from scripts.tagging.topics.people import parse_clip_title_structure
+
+    parsed = parse_clip_title_structure(title)
+    mapping = {
+        "two_dancer": "couple",
+        "solo_dancer": "solo",
+        "multi_couple": "multi_spotlight",
+        "team": "team",
+    }
+    return mapping.get(parsed["bucket"], "other")
+
+
+def sync_workspace(conn: sqlite3.Connection, repo_root: Path = REPO_ROOT) -> dict[str, int]:
+    """
+    Idempotently reconcile SQLite `clips` and `clip_topic_status` with `_clips/*.md`.
+    Uses SHA-256 content hashes so unchanged clips skip YAML parsing on subsequent runs.
+    """
+    clips_dir = repo_root / "_clips"
+    backups = scan_local_backups(repo_root / "backup")
+    existing_hashes = {
+        row["clip_id"]: (row["frontmatter_sha256"], row["local_backup_relpath"])
+        for row in conn.execute("SELECT clip_id, frontmatter_sha256, local_backup_relpath FROM clips")
+    }
+
+    seen_ids: set[str] = set()
+    updated = 0
+    unchanged = 0
+    now_iso = now_utc_iso()
+
+    with conn:
+        if clips_dir.is_dir():
+            for md_path in sorted(clips_dir.glob("*.md")):
+                if not is_valid_markdown_entry(md_path):
+                    continue
+                raw_bytes = md_path.read_bytes()
+                sha = hashlib.sha256(raw_bytes).hexdigest()
+                clip_id = md_path.stem
+
+                # Skip unpublished drafts
+                prev = existing_hashes.get(clip_id)
+                if prev is not None and prev[0] == sha:
+                    seen_ids.add(clip_id)
+                    unchanged += 1
+                    continue
+
+                fm, _ = load_frontmatter(md_path)
+                if fm.get("published") is False:
+                    continue
+
+                seen_ids.add(clip_id)
+                yt_id = str(fm.get("youtube_id") or "").strip() or None
+                title = str(fm.get("title") or clip_id).strip()
+                ev_id = str(fm.get("event") or "").strip() or None
+                c_type = str(fm.get("clip_type") or "").strip() or None
+                b_rel = backups.get(yt_id) if yt_id else None
+                scope = infer_quick_structural_scope(title)
+
+                conn.execute(
+                    """
+                    INSERT INTO clips (
+                        clip_id, clip_path, frontmatter_sha256, youtube_id, title,
+                        event_id, clip_type, local_backup_relpath, structural_scope, synced_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(clip_id) DO UPDATE SET
+                        clip_path=excluded.clip_path,
+                        frontmatter_sha256=excluded.frontmatter_sha256,
+                        youtube_id=excluded.youtube_id,
+                        title=excluded.title,
+                        event_id=excluded.event_id,
+                        clip_type=excluded.clip_type,
+                        local_backup_relpath=excluded.local_backup_relpath,
+                        structural_scope=excluded.structural_scope,
+                        synced_at=excluded.synced_at
+                    """,
+                    (
+                        clip_id,
+                        str(md_path.relative_to(repo_root)),
+                        sha,
+                        yt_id,
+                        title,
+                        ev_id,
+                        c_type,
+                        b_rel,
+                        scope,
+                        now_iso,
+                    ),
+                )
+
+                raw_rs = fm.get("review_status") if isinstance(fm.get("review_status"), dict) else {}
+                segs = [s for s in (fm.get("segments") or []) if isinstance(s, dict)]
+
+                for topic in TOPICS:
+                    t_status = str(raw_rs.get(topic) or "unreviewed").strip().lower()
+                    if t_status not in ("unreviewed", "partial", "complete"):
+                        t_status = "unreviewed"
+
+                    if topic == "events":
+                        whole_tags = [ev_id] if ev_id else []
+                        for extra_ev in fm.get("events") or []:
+                            s_ev = str(extra_ev).strip()
+                            if s_ev and s_ev not in whole_tags:
+                                whole_tags.append(s_ev)
+                    else:
+                        raw_list = fm.get(topic) or []
+                        if not isinstance(raw_list, list):
+                            raw_list = [raw_list]
+                        whole_tags = [str(x).strip() for x in raw_list if str(x).strip()]
+
+                    seg_cnt = sum(1 for s in segs if s.get(topic))
+                    conn.execute(
+                        """
+                        INSERT INTO clip_topic_status (
+                            clip_id, topic, review_status, whole_clip_tags_json, segment_tag_count
+                        ) VALUES (?, ?, ?, ?, ?)
+                        ON CONFLICT(clip_id, topic) DO UPDATE SET
+                            review_status=excluded.review_status,
+                            whole_clip_tags_json=excluded.whole_clip_tags_json,
+                            segment_tag_count=excluded.segment_tag_count
+                        """,
+                        (clip_id, topic, t_status, json.dumps(whole_tags), seg_cnt),
+                    )
+                updated += 1
+
+        # Remove rows for deleted/unpublished clips
+        stale_ids = set(existing_hashes.keys()) - seen_ids
+        removed = len(stale_ids)
+        for sid in stale_ids:
+            conn.execute("DELETE FROM clips WHERE clip_id = ?", (sid,))
+
+    return {"total": len(seen_ids), "updated": updated, "unchanged": unchanged, "removed": removed}
+
+
+def upsert_proposal(
+    conn: sqlite3.Connection,
+    *,
+    proposal_key: str,
+    clip_id: str,
+    topic: str,
+    scope_kind: str,
+    tier: str,
+    rung_used: int,
+    confidence: float,
+    proposed_payload: dict[str, Any],
+    signals: dict[str, Any],
+    window_start_sec: float | None = None,
+    window_end_sec: float | None = None,
+    proposed_review_status: str = "complete",
+    overwrite_reviewed: bool = False,
+) -> bool:
+    """
+    Insert or update a proposal without clobbering existing human decisions
+    ('accepted', 'revised', 'rejected', 'applied') unless overwrite_reviewed=True.
+    Returns True if inserted/updated, False if skipped to protect human review state.
+    """
+    existing = conn.execute(
+        "SELECT decision FROM proposals WHERE proposal_key = ?",
+        (proposal_key,),
+    ).fetchone()
+    if existing and existing["decision"] != "pending" and not overwrite_reviewed:
+        return False
+
+    now_iso = now_utc_iso()
+    conn.execute(
+        """
+        INSERT INTO proposals (
+            proposal_key, clip_id, topic, scope_kind, tier, rung_used, confidence,
+            window_start_sec, window_end_sec, proposed_payload_json, signals_json,
+            decision, proposed_review_status, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+        ON CONFLICT(proposal_key) DO UPDATE SET
+            scope_kind=excluded.scope_kind,
+            tier=excluded.tier,
+            rung_used=excluded.rung_used,
+            confidence=excluded.confidence,
+            window_start_sec=excluded.window_start_sec,
+            window_end_sec=excluded.window_end_sec,
+            proposed_payload_json=excluded.proposed_payload_json,
+            signals_json=excluded.signals_json,
+            proposed_review_status=excluded.proposed_review_status,
+            decision=CASE WHEN ? THEN 'pending' ELSE proposals.decision END,
+            updated_at=excluded.updated_at
+        """,
+        (
+            proposal_key,
+            clip_id,
+            topic,
+            scope_kind,
+            tier,
+            rung_used,
+            round(float(confidence), 4),
+            window_start_sec,
+            window_end_sec,
+            json.dumps(proposed_payload, ensure_ascii=False),
+            json.dumps(signals, ensure_ascii=False),
+            proposed_review_status,
+            now_iso,
+            1 if overwrite_reviewed else 0,
+        ),
+    )
+    return True
+
+
+def get_status_dashboard(
+    conn: sqlite3.Connection,
+    *,
+    event_id: str | None = None,
+    topic_filter: str | None = None,
+) -> dict[str, Any]:
+    """Aggregate multi-topic review_status and proposal progress across the workspace."""
+    where_ev = "WHERE c.event_id = ?" if event_id else ""
+    params_ev: tuple[Any, ...] = (event_id,) if event_id else ()
+
+    total_clips = conn.execute(f"SELECT COUNT(*) AS cnt FROM clips c {where_ev}", params_ev).fetchone()["cnt"]
+    yt_clips = conn.execute(
+        f"SELECT COUNT(*) AS cnt FROM clips c {where_ev + (' AND' if where_ev else 'WHERE')} c.youtube_id IS NOT NULL",
+        params_ev,
+    ).fetchone()["cnt"]
+
+    scopes: dict[str, int] = {}
+    for row in conn.execute(
+        f"SELECT structural_scope, COUNT(*) AS cnt FROM clips c {where_ev} GROUP BY structural_scope",
+        params_ev,
+    ):
+        scopes[row["structural_scope"]] = row["cnt"]
+
+    topics_to_show = [topic_filter] if (topic_filter and topic_filter in TOPICS) else list(TOPICS)
+    topic_rows: list[dict[str, Any]] = []
+
+    for topic in topics_to_show:
+        t_params = params_ev + (topic,)
+        join_where = f"{where_ev} {'AND' if where_ev else 'WHERE'} cts.topic = ?"
+        rs_counts = {"complete": 0, "partial": 0, "unreviewed": 0}
+        tagged_any = 0
+        for r in conn.execute(
+            f"""
+            SELECT cts.review_status,
+                   COUNT(*) AS cnt,
+                   SUM(CASE WHEN cts.whole_clip_tags_json != '[]' OR cts.segment_tag_count > 0 THEN 1 ELSE 0 END) AS with_tags
+            FROM clips c
+            JOIN clip_topic_status cts ON cts.clip_id = c.clip_id
+            {join_where}
+            GROUP BY cts.review_status
+            """,
+            t_params,
+        ):
+            rs_counts[r["review_status"]] = r["cnt"]
+            tagged_any += int(r["with_tags"] or 0)
+
+        p_where = f"{where_ev} {'AND' if where_ev else 'WHERE'} p.topic = ?"
+        prop_counts = {"pending": 0, "approved_unapplied": 0, "rejected": 0, "applied": 0}
+        for r in conn.execute(
+            f"""
+            SELECT p.decision, COUNT(*) AS cnt
+            FROM proposals p
+            JOIN clips c ON c.clip_id = p.clip_id
+            {p_where}
+            GROUP BY p.decision
+            """,
+            t_params,
+        ):
+            dec = r["decision"]
+            if dec == "pending":
+                prop_counts["pending"] = r["cnt"]
+            elif dec in ("accepted", "revised"):
+                prop_counts["approved_unapplied"] += r["cnt"]
+            elif dec == "rejected":
+                prop_counts["rejected"] = r["cnt"]
+            elif dec == "applied":
+                prop_counts["applied"] = r["cnt"]
+
+        topic_rows.append(
+            {
+                "topic": topic,
+                "complete": rs_counts["complete"],
+                "partial": rs_counts["partial"],
+                "unreviewed": rs_counts["unreviewed"],
+                "clips_with_tags": tagged_any,
+                "pending_proposals": prop_counts["pending"],
+                "approved_unapplied": prop_counts["approved_unapplied"],
+            }
+        )
+
+    return {
+        "event_id": event_id,
+        "total_clips": total_clips,
+        "youtube_clips": yt_clips,
+        "structural_scopes": scopes,
+        "topics": topic_rows,
+    }

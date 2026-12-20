@@ -72,3 +72,6 @@ venv/
 __pycache__/
 *.py[cod]
 _pr_screenshots/
+
+# Local re-entrant tagging SQLite workspace (unreviewed proposals & API caches)
+.tagging/

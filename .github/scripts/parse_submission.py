@@ -39,6 +39,7 @@ VALID_CLIP_TYPES = {
     "historical",
 }
 TOPIC_COLLECTIONS = ("people", "events", "routines", "aerials", "jazz", "historical_clips")
+VALID_REVIEW_STATUS_VALUES = ("unreviewed", "partial", "complete")
 GLOBAL_LIST_TAG_KEYS = ("people", "routines", "jazz", "aerials", "historical_clips", "events")
 SEGMENT_TAG_KEYS = ("people", "aerials", "jazz", "routines", "historical_clips", "events")
 COLLECTION_SLUG_SEPARATOR = {
@@ -56,6 +57,33 @@ JEKYLL_DATE_PREFIX_RE = re.compile(r"^\d{2,4}-\d{1,2}-\d{1,2}-")
 def is_compliant_clip_stem(stem: str) -> bool:
     """Return True if a `_clips/<stem>.md` filename stem is lowercase, safe, and matches Jekyll `doc.slug` 1:1."""
     return bool(stem) and bool(CLIP_STEM_RE.fullmatch(stem)) and not bool(JEKYLL_DATE_PREFIX_RE.match(stem))
+
+
+def normalize_review_status_map(raw_map: Any, ctx_label: str = "review_status") -> dict[str, str]:
+    """Validate a per-topic `review_status` mapping and omit `unreviewed` (canonical unset default)."""
+    if raw_map is None:
+        return {}
+    if not isinstance(raw_map, dict):
+        raise ValueError(f"`{ctx_label}` must be a mapping of topic -> status.")
+    parsed: dict[str, str] = {}
+    for raw_k, raw_v in raw_map.items():
+        topic = str(raw_k or "").strip()
+        if topic not in TOPIC_COLLECTIONS:
+            raise ValueError(
+                f"Unknown topic `{topic}` in `{ctx_label}` (expected one of {', '.join(TOPIC_COLLECTIONS)})."
+            )
+        if raw_v is None or str(raw_v).strip() == "":
+            status = "unreviewed"
+        else:
+            status = str(raw_v).strip().lower()
+        if status not in VALID_REVIEW_STATUS_VALUES:
+            raise ValueError(
+                f"Invalid status `{raw_v}` for `{ctx_label}.{topic}` "
+                f"(expected one of {', '.join(VALID_REVIEW_STATUS_VALUES)})."
+            )
+        if status != "unreviewed":
+            parsed[topic] = status
+    return {t: parsed[t] for t in TOPIC_COLLECTIONS if t in parsed}
 
 
 class _QuotedTimestamp(str):
@@ -230,8 +258,9 @@ def apply_segments_and_stubs_payload(
     orig_fm, orig_body = load_yaml_frontmatter_and_body(clip_path)
     has_youtube = bool(orig_fm.get("youtube_id"))
     has_instagram = bool(orig_fm.get("instagram_id"))
+    has_yt_playlist = bool(orig_fm.get("youtube_playlist"))
     if not has_youtube:
-        if (payload.get("segments") or []) or not has_instagram:
+        if (payload.get("segments") or []) or not (has_instagram or has_yt_playlist):
             raise ValueError("Segment tagging is currently supported for YouTube clips only (`youtube_id` required).")
 
     catalog_ids = build_repo_catalog(root)
@@ -480,6 +509,31 @@ def apply_segments_and_stubs_payload(
     if ordered_segs:
         new_fm["segments"] = ordered_segs
 
+    # Merge per-topic `review_status` (`unreviewed` omits the topic key; empty mapping is omitted)
+    merged_rs = normalize_review_status_map(orig_fm.get("review_status"), "orig.review_status")
+    if "review_status" in payload and payload["review_status"] is not None:
+        if not isinstance(payload["review_status"], dict):
+            raise ValueError("`review_status` must be a mapping of topic -> status.")
+        for raw_k, raw_v in payload["review_status"].items():
+            topic = str(raw_k or "").strip()
+            if topic not in TOPIC_COLLECTIONS:
+                raise ValueError(
+                    f"Unknown topic `{topic}` in `review_status` (expected one of {', '.join(TOPIC_COLLECTIONS)})."
+                )
+            status = "unreviewed" if (raw_v is None or str(raw_v).strip() == "") else str(raw_v).strip().lower()
+            if status not in VALID_REVIEW_STATUS_VALUES:
+                raise ValueError(
+                    f"Invalid status `{raw_v}` for `review_status.{topic}` "
+                    f"(expected one of {', '.join(VALID_REVIEW_STATUS_VALUES)})."
+                )
+            if status == "unreviewed":
+                merged_rs.pop(topic, None)
+            else:
+                merged_rs[topic] = status
+    ordered_rs = {t: merged_rs[t] for t in TOPIC_COLLECTIONS if t in merged_rs}
+    if ordered_rs:
+        new_fm["review_status"] = ordered_rs
+
     # Prune unreferenced stubs so rejected candidate tags never leave orphan pages
     referenced_by_col: dict[str, set[str]] = {c: set() for c in TOPIC_COLLECTIONS}
     if new_fm.get("event"):
@@ -503,7 +557,11 @@ def apply_segments_and_stubs_payload(
             created_stubs.append(stub_info["rel_path"])
 
     for tail_k, tail_v in orig_fm.items():
-        if tail_k not in new_fm and tail_k not in GLOBAL_LIST_TAG_KEYS and tail_k not in ("segments", "clip_id"):
+        if (
+            tail_k not in new_fm
+            and tail_k not in GLOBAL_LIST_TAG_KEYS
+            and tail_k not in ("segments", "clip_id", "review_status")
+        ):
             new_fm[tail_k] = tail_v
 
     updated_md = dump_yaml_frontmatter_and_body(new_fm, body=orig_body)
@@ -979,6 +1037,12 @@ def validate_all_clips(repo_dir: str | Path = ".") -> list[str]:
                     errors.append(f"{clip_path}: top-level `{gk}` contains interval object {item!r}.")
                 elif str(item) not in catalog_ids[gk]:
                     errors.append(f"{clip_path}: top-level `{gk}` slug {item!r} not found in _{gk}/.")
+
+        if "review_status" in meta and meta["review_status"] is not None:
+            try:
+                normalize_review_status_map(meta["review_status"], "review_status")
+            except ValueError as exc:
+                errors.append(f"{clip_path}: {exc}")
 
         seen_sids: set[str] = set()
         for idx, seg in enumerate(meta.get("segments") or [], 1):
