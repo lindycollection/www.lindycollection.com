@@ -155,6 +155,15 @@ Each segment automatically:
   python3 scripts/backup_clips.py
   ```
 
+- **Triage & Tag Clip Topics Locally (`scripts/tag_clips.py`)**:
+  Re-entrant multi-topic CLI and local YouTube Review Studio for triaging, validating (metadata → Gemini video), and reviewing `people`, `aerials`, `jazz`, `routines`, `historical_clips`, and `events` tags with per-topic `review_status` (`partial` / `complete`) tracking. See **[`docs/LOCAL_TAGGING.md`](docs/LOCAL_TAGGING.md)** for the full workflow:
+  ```bash
+  python3 scripts/tag_clips.py status
+  python3 scripts/tag_clips.py propose --topic people --event ilhc_2022
+  python3 scripts/tag_clips.py review --topic people --event ilhc_2022 --open
+  python3 scripts/tag_clips.py apply --event ilhc_2022
+  ```
+
 ### Routine Choreography Sequences & Karaoke Video Sync
 
 Choreographed routine move sequences can be stored in `_data/routines/<routine_id>.yml` (matching `_routines/<routine_id>.md` or an explicit `routine_data:` frontmatter key) and proposed interactively at `/suggest-routine-sequence/`:

@@ -1,0 +1,11 @@
+schema_version: 1
+topics:
+  aerials:
+    confusion_pairs: []
+    false_positive_exclusions: []
+  jazz:
+    confusion_pairs: []
+    false_positive_exclusions: []
+  routines:
+    confusion_pairs: []
+    false_positive_exclusions: []

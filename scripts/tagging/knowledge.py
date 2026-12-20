@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+"""Repository collection catalog and Git-tracked YAML knowledge store."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+import re
+from typing import Any
+import unicodedata
+
+import yaml
+
+from scripts.tagging import REPO_ROOT, SCHEMA_VERSION, TOPIC_META, TOPICS, TRACKED_DATA_DIR
+
+
+def normalize_ascii(text: str) -> str:
+    """Fold diacritics to lowercase ASCII words for deterministic matching."""
+    folded = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode("ascii")
+    folded = folded.lower().replace("'", "").replace("\u2019", "").replace(".", " ")
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]+", " ", folded)).strip()
+
+
+def slugify_id(raw: str, sep: str = "_") -> str:
+    """Match .github/scripts/parse_submission.py slugify_collection_id exactly."""
+    norm = unicodedata.normalize("NFKD", str(raw or "")).encode("ascii", "ignore").decode("ascii")
+    norm = norm.lower().replace("'", "").replace("\u2019", "").replace("&", " and ")
+    cleaned = re.sub(r"[^a-z0-9]+", sep, norm).strip(sep)
+    return re.sub(rf"{re.escape(sep)}+", sep, cleaned)
+
+
+def is_valid_markdown_entry(md_path: Path) -> bool:
+    """Ignore editor backup/autosave files such as #sing_lim.md# or sing_lim.md~."""
+    name = md_path.name
+    if name.startswith(".") or name.startswith("#") or name.endswith("~") or name.endswith("#"):
+        return False
+    return md_path.suffix.lower() == ".md"
+
+
+def load_frontmatter(md_path: Path) -> tuple[dict[str, Any], str]:
+    """Read YAML frontmatter and Markdown body using stdlib + PyYAML."""
+    text = md_path.read_text(encoding="utf-8")
+    if not text.startswith("---"):
+        return {}, text
+    parts = text.split("---", 2)
+    if len(parts) < 3:
+        return {}, text
+    meta = yaml.safe_load(parts[1]) or {}
+    body = parts[2].lstrip("\r\n")
+    return (meta if isinstance(meta, dict) else {}), body
+
+
+@dataclass
+class PersonEntry:
+    slug: str
+    title: str
+    source: str  # "catalog" | "feedback" | "bootstrap"
+    historical_figure: bool = False
+    first_name_norm: str = ""
+    full_name_norm: str = ""
+
+    def __post_init__(self) -> None:
+        self.full_name_norm = normalize_ascii(self.title)
+        toks = self.full_name_norm.split()
+        self.first_name_norm = toks[0] if toks else ""
+
+
+@dataclass
+class KnowledgeStore:
+    """In-memory view of Jekyll collections + Git-tracked YAML learning tables."""
+
+    repo_root: Path = REPO_ROOT
+    data_dir: Path = TRACKED_DATA_DIR
+    catalog: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
+    people: dict[str, PersonEntry] = field(default_factory=dict)
+    by_first_name: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
+    aliases: dict[str, str] = field(default_factory=dict)
+    partnerships: dict[tuple[str, str], int] = field(default_factory=lambda: defaultdict(int))
+    event_rosters: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
+    topic_rules: dict[str, dict[str, list[dict[str, Any]]]] = field(default_factory=dict)
+
+    def register_person(
+        self,
+        slug: str,
+        title: str,
+        source: str,
+        historical_figure: bool = False,
+        overwrite_non_catalog: bool = False,
+    ) -> str:
+        clean_slug = slugify_id(slug, "_")
+        if not clean_slug:
+            return ""
+        existing = self.people.get(clean_slug)
+        if existing:
+            if overwrite_non_catalog and existing.source != "catalog" and title.strip():
+                existing.title = title.strip()
+                existing.__post_init__()
+            return clean_slug
+        entry = PersonEntry(
+            slug=clean_slug,
+            title=title.strip() or clean_slug.replace("_", " ").title(),
+            source=source,
+            historical_figure=historical_figure,
+        )
+        self.people[clean_slug] = entry
+        if entry.first_name_norm and clean_slug not in self.by_first_name[entry.first_name_norm]:
+            self.by_first_name[entry.first_name_norm].append(clean_slug)
+        if entry.full_name_norm:
+            self.aliases.setdefault(entry.full_name_norm, clean_slug)
+        return clean_slug
+
+    def add_partnership(self, slug_a: str, slug_b: str, weight: int = 1, event_id: str | None = None) -> None:
+        if not slug_a or not slug_b or slug_a == slug_b:
+            return
+        pair = (min(slug_a, slug_b), max(slug_a, slug_b))
+        self.partnerships[pair] += weight
+        if event_id:
+            self.event_rosters[event_id].update(pair)
+
+    def partnership_score(self, slug_a: str, slug_b: str) -> int:
+        if not slug_a or not slug_b or slug_a == slug_b:
+            return 0
+        return self.partnerships.get((min(slug_a, slug_b), max(slug_a, slug_b)), 0)
+
+    def is_in_catalog(self, topic: str, item_id: str) -> bool:
+        return item_id in self.catalog.get(topic, {})
+
+    def sep_for_topic(self, topic: str) -> str:
+        return TOPIC_META.get(topic, {}).get("sep", "_")
+
+
+def _read_yaml_file(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return data if isinstance(data, dict) else {}
+
+
+def _write_yaml_file(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    dumped = yaml.safe_dump(data, sort_keys=False, allow_unicode=True, default_flow_style=False, width=120)
+    path.write_text(dumped, encoding="utf-8")
+
+
+def load_knowledge_store(repo_root: Path = REPO_ROOT, data_dir: Path | None = None) -> KnowledgeStore:
+    """Load site collections, persisted YAML learning tables, and existing verified clip tags."""
+    d_dir = data_dir or (repo_root / "scripts" / "tagging" / "data")
+    if not d_dir.is_dir() and TRACKED_DATA_DIR.is_dir() and data_dir is None:
+        d_dir = TRACKED_DATA_DIR
+
+    ks = KnowledgeStore(repo_root=repo_root, data_dir=d_dir)
+
+    # 1. Load canonical site collections
+    for topic in TOPICS:
+        ks.catalog[topic] = {}
+        col_dir = repo_root / f"_{topic}"
+        if not col_dir.is_dir():
+            continue
+        for md_file in sorted(col_dir.rglob("*.md")):
+            if not is_valid_markdown_entry(md_file):
+                continue
+            fm, body = load_frontmatter(md_file)
+            stem = md_file.stem
+            title = str(fm.get("title") or stem).strip()
+            is_hist = "historical_figures" in md_file.parts or bool(fm.get("historical_figure"))
+            ks.catalog[topic][stem] = {
+                "id": stem,
+                "title": title,
+                "path": str(md_file.relative_to(repo_root)),
+                "historical_figure": is_hist,
+                "body_excerpt": " ".join(body.strip().split())[:240],
+            }
+            if topic == "people":
+                ks.register_person(stem, title, source="catalog", historical_figure=is_hist)
+
+    # 2. Load people_aliases.yml
+    aliases_doc = _read_yaml_file(d_dir / "people_aliases.yml")
+    for slug, disp in (aliases_doc.get("display_names") or {}).items():
+        ks.register_person(str(slug), str(disp), source="feedback", overwrite_non_catalog=True)
+    for raw_alias, target_slug in (aliases_doc.get("aliases") or {}).items():
+        norm_a = normalize_ascii(str(raw_alias))
+        clean_s = slugify_id(str(target_slug), "_")
+        if norm_a and clean_s:
+            ks.aliases[norm_a] = clean_s
+
+    # 3. Load partnerships.yml
+    part_doc = _read_yaml_file(d_dir / "partnerships.yml")
+    for pair_key, weight in (part_doc.get("partnerships") or {}).items():
+        if "|" in str(pair_key):
+            a, b = str(pair_key).split("|", 1)
+            ks.add_partnership(a, b, weight=max(1, int(weight)))
+    for ev_id, members in (part_doc.get("event_rosters") or {}).items():
+        for m in members or []:
+            ks.event_rosters[str(ev_id)].add(str(m))
+
+    # 4. Harvest already-tagged clips in _clips/*.md
+    clips_dir = repo_root / "_clips"
+    if clips_dir.is_dir():
+        for clip_md in sorted(clips_dir.glob("*.md")):
+            if not is_valid_markdown_entry(clip_md):
+                continue
+            fm, _ = load_frontmatter(clip_md)
+            ev_id = str(fm.get("event") or "").strip() or None
+            top_ppl = [str(p).strip() for p in (fm.get("people") or []) if str(p).strip()]
+            if ev_id and top_ppl:
+                ks.event_rosters[ev_id].update(top_ppl)
+            if len(top_ppl) == 2:
+                ks.add_partnership(top_ppl[0], top_ppl[1], weight=3, event_id=ev_id)
+            for seg in fm.get("segments") or []:
+                if not isinstance(seg, dict):
+                    continue
+                seg_ppl = [str(p).strip() for p in (seg.get("people") or []) if str(p).strip()]
+                if ev_id and seg_ppl:
+                    ks.event_rosters[ev_id].update(seg_ppl)
+                if len(seg_ppl) == 2:
+                    ks.add_partnership(seg_ppl[0], seg_ppl[1], weight=3, event_id=ev_id)
+
+    # 5. Load topic_rules.yml
+    rules_doc = _read_yaml_file(d_dir / "topic_rules.yml")
+    raw_topics = rules_doc.get("topics") or {}
+    for topic in TOPICS:
+        t_entry = raw_topics.get(topic) or {}
+        ks.topic_rules[topic] = {
+            "confusion_pairs": list(t_entry.get("confusion_pairs") or []),
+            "false_positive_exclusions": list(t_entry.get("false_positive_exclusions") or []),
+        }
+
+    return ks
+
+
+def persist_feedback_learning(
+    *,
+    topic: str,
+    action: str,  # "accepted" | "revised" | "rejected"
+    proposed_payload: dict[str, Any],
+    final_payload: dict[str, Any] | None,
+    raw_name_tokens: list[str] | None = None,
+    event_id: str | None = None,
+    reason_code: str | None = None,
+    notes: str | None = None,
+    data_dir: Path = TRACKED_DATA_DIR,
+) -> dict[str, list[str]]:
+    """Update Git-tracked YAML knowledge files deterministically from a human review decision."""
+    summary: dict[str, list[str]] = {"aliases": [], "partnerships": [], "topic_rules": []}
+    effective = final_payload if final_payload is not None else (proposed_payload if action == "accepted" else None)
+
+    if topic == "people" and action in ("accepted", "revised") and isinstance(effective, dict):
+        aliases_path = data_dir / "people_aliases.yml"
+        a_doc = _read_yaml_file(aliases_path)
+        aliases_map: dict[str, str] = {str(k): str(v) for k, v in (a_doc.get("aliases") or {}).items()}
+        disp_map: dict[str, str] = {str(k): str(v) for k, v in (a_doc.get("display_names") or {}).items()}
+
+        part_path = data_dir / "partnerships.yml"
+        p_doc = _read_yaml_file(part_path)
+        part_map: dict[str, int] = {str(k): int(v) for k, v in (p_doc.get("partnerships") or {}).items()}
+        roster_map: dict[str, list[str]] = {
+            str(k): [str(x) for x in (v or [])] for k, v in (p_doc.get("event_rosters") or {}).items()
+        }
+
+        for stub in effective.get("new_stubs") or []:
+            if isinstance(stub, dict) and stub.get("collection") == "people":
+                sid = slugify_id(str(stub.get("id") or stub.get("title") or ""), "_")
+                disp = str(stub.get("title") or "").strip()
+                if sid and disp:
+                    disp_map[sid] = disp
+                    norm_disp = normalize_ascii(disp)
+                    if norm_disp and aliases_map.get(norm_disp) != sid:
+                        aliases_map[norm_disp] = sid
+                        summary["aliases"].append(f"{norm_disp} -> {sid}")
+
+        final_people = [
+            slugify_id(str(p), "_")
+            for p in ((effective.get("global") or {}).get("people") or [])
+            if str(p).strip()
+        ]
+        if raw_name_tokens and len(raw_name_tokens) == len(final_people):
+            for raw_tok, final_slug in zip(raw_name_tokens, final_people):
+                norm_tok = normalize_ascii(raw_tok)
+                if len(norm_tok.split()) >= 2 and final_slug and aliases_map.get(norm_tok) != final_slug:
+                    aliases_map[norm_tok] = final_slug
+                    summary["aliases"].append(f"{norm_tok} -> {final_slug}")
+
+        if len(final_people) == 2 and final_people[0] != final_people[1]:
+            a, b = sorted(final_people)
+            pk = f"{a}|{b}"
+            part_map[pk] = int(part_map.get(pk, 0)) + 1
+            summary["partnerships"].append(pk)
+
+        if event_id and final_people:
+            cur_r = set(roster_map.get(event_id) or [])
+            cur_r.update(final_people)
+            roster_map[event_id] = sorted(cur_r)
+
+        _write_yaml_file(
+            aliases_path,
+            {
+                "schema_version": SCHEMA_VERSION,
+                "aliases": dict(sorted(aliases_map.items())),
+                "display_names": dict(sorted(disp_map.items())),
+            },
+        )
+        _write_yaml_file(
+            part_path,
+            {
+                "schema_version": SCHEMA_VERSION,
+                "partnerships": dict(sorted(part_map.items())),
+                "event_rosters": dict(sorted(roster_map.items())),
+            },
+        )
+
+    elif topic in TOPICS and topic != "people":
+        rules_path = data_dir / "topic_rules.yml"
+        r_doc = _read_yaml_file(rules_path)
+        topics_map: dict[str, Any] = dict(r_doc.get("topics") or {})
+        t_block = dict(topics_map.get(topic) or {})
+        conf_list: list[dict[str, Any]] = list(t_block.get("confusion_pairs") or [])
+        fp_list: list[dict[str, Any]] = list(t_block.get("false_positive_exclusions") or [])
+        changed = False
+
+        if action == "rejected" and reason_code:
+            existing_codes = {str(x.get("code")) for x in fp_list if isinstance(x, dict)}
+            if reason_code not in existing_codes or notes:
+                fp_list.append({"code": reason_code, "note": notes or ""})
+                summary["topic_rules"].append(f"exclude:{reason_code}")
+                changed = True
+
+        if action == "revised" and isinstance(effective, dict):
+            prop_segs = (proposed_payload or {}).get("segments") or []
+            eff_segs = effective.get("segments") or []
+            if len(prop_segs) == 1 and len(eff_segs) == 1:
+                p_tag = (prop_segs[0].get(topic) or [None])[0]
+                f_tag = (eff_segs[0].get(topic) or [None])[0]
+                if p_tag and f_tag and p_tag != f_tag:
+                    existing_pairs = {(x.get("confused_from"), x.get("corrected_to")) for x in conf_list}
+                    if (p_tag, f_tag) not in existing_pairs or notes:
+                        conf_list.append(
+                            {
+                                "confused_from": str(p_tag),
+                                "corrected_to": str(f_tag),
+                                "note": notes or "",
+                            }
+                        )
+                        summary["topic_rules"].append(f"{p_tag} -> {f_tag}")
+                        changed = True
+
+        if changed:
+            t_block["confusion_pairs"] = conf_list
+            t_block["false_positive_exclusions"] = fp_list
+            topics_map[topic] = t_block
+            _write_yaml_file(
+                rules_path,
+                {
+                    "schema_version": SCHEMA_VERSION,
+                    "topics": topics_map,
+                },
+            )
+
+    return summary

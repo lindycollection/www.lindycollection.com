@@ -878,6 +878,64 @@ class TestParseSubmissionPeopleAndAssociation(unittest.TestCase):
             self.assertIn("Verified reference.", (repo / "_routines" / "shim_sham.md").read_text(encoding="utf-8"))
             self.assertEqual(ps.validate_all_clips(repo), [])
 
+    def test_review_status_merge_canonical_omission_and_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self._seed_mini_repo(repo)
+            clip_p = repo / "_clips" / "sample_olf.md"
+
+            # 1. Set people=complete (with 0 people tags, e.g. verified team clip) and aerials=partial
+            _, mod1, _ = ps.apply_segments_and_stubs_payload(
+                clip_p,
+                json.dumps({"review_status": {"people": "complete", "aerials": "partial", "jazz": "unreviewed"}}),
+                repo_dir=repo,
+            )
+            self.assertTrue(mod1)
+            fm1, _ = ps.load_yaml_frontmatter_and_body(clip_p)
+            self.assertEqual(fm1["review_status"], {"people": "complete", "aerials": "partial"})
+            self.assertEqual(ps.validate_all_clips(repo), [])
+
+            # 2. Subsequent segment edit without review_status preserves existing review_status
+            _, mod2, _ = ps.apply_segments_and_stubs_payload(
+                clip_p,
+                json.dumps({"review_status": {"aerials": "complete"}}),
+                repo_dir=repo,
+            )
+            self.assertTrue(mod2)
+            fm2, _ = ps.load_yaml_frontmatter_and_body(clip_p)
+            self.assertEqual(fm2["review_status"], {"people": "complete", "aerials": "complete"})
+
+            # 3. Resetting topics to unreviewed omits review_status completely
+            _, mod3, _ = ps.apply_segments_and_stubs_payload(
+                clip_p,
+                json.dumps({"review_status": {"people": "unreviewed", "aerials": "unreviewed"}}),
+                repo_dir=repo,
+            )
+            self.assertTrue(mod3)
+            fm3, _ = ps.load_yaml_frontmatter_and_body(clip_p)
+            self.assertNotIn("review_status", fm3)
+
+            # 4. Invalid topic or invalid status value is rejected
+            with self.assertRaises(ValueError):
+                ps.apply_segments_and_stubs_payload(
+                    clip_p,
+                    json.dumps({"review_status": {"unknown_topic": "complete"}}),
+                    repo_dir=repo,
+                )
+            with self.assertRaises(ValueError):
+                ps.apply_segments_and_stubs_payload(
+                    clip_p,
+                    json.dumps({"review_status": {"people": "done"}}),
+                    repo_dir=repo,
+                )
+
+            # 5. validate_all_clips flags malformed review_status in frontmatter
+            fm3["review_status"] = {"people": "invalid_state"}
+            clip_p.write_text(ps.dump_yaml_frontmatter_and_body(fm3, ""), encoding="utf-8")
+            errs = ps.validate_all_clips(repo)
+            self.assertEqual(len(errs), 1)
+            self.assertIn("review_status.people", errs[0])
+
 
 if __name__ == "__main__":
     unittest.main()
