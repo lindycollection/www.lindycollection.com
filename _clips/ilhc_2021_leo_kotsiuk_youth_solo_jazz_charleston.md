@@ -5,4 +5,8 @@ youtube_id: 7uBjMcx1l7Q
 clip_type: competition
 event: ilhc_2021
 upload_date: '2022-01-17T15:00:09+00:00'
+people:
+- leo_kotsiuk
+review_status:
+  people: complete
 ---

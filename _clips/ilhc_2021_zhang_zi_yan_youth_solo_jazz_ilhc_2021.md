@@ -5,4 +5,8 @@ youtube_id: Uv7mB6Zmotc
 clip_type: competition
 event: ilhc_2021
 upload_date: '2022-01-17T15:00:16+00:00'
+people:
+- zhang_zi_yan
+review_status:
+  people: complete
 ---

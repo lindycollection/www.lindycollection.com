@@ -5,4 +5,8 @@ youtube_id: 9Tnfxj9nLeY
 clip_type: competition
 event: ilhc_2021
 upload_date: '2022-01-19T15:30:01+00:00'
+people:
+- irene_ragusini
+review_status:
+  people: complete
 ---

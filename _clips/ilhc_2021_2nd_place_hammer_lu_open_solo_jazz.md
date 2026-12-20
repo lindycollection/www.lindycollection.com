@@ -5,4 +5,8 @@ youtube_id: tAbHZz0M7Ao
 clip_type: competition
 event: ilhc_2021
 upload_date: '2022-01-24T15:30:19+00:00'
+people:
+- hammer_lu
+review_status:
+  people: complete
 ---
