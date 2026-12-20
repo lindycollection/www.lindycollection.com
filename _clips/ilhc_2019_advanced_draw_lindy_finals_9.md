@@ -5,4 +5,9 @@ youtube_id: MAsd_0wsVrk
 clip_type: competition
 event: ilhc_2019
 upload_date: '2020-01-11T17:04:25+00:00'
+people:
+- tyedric_hill
+- renata_wlaczyga
+review_status:
+  people: complete
 ---
