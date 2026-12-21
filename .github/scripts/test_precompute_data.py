@@ -161,5 +161,36 @@ class TestPrecomputeBacklinks(unittest.TestCase):
         self.assertIn("/routines/shim_sham/", boogie_refs)
 
 
+class TestPrecomputeHomepageShowcase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.real_arc = precompute_data._load_archive(REPO_ROOT)
+
+    def test_parenthesized_markdown_links_and_homepage_showcase_schema(self):
+        excerpt = precompute_data._strip_markdown_excerpt(
+            "[Leon James Wikipedia](https://en.wikipedia.org/wiki/Leon_James_(dancer)#Bio) A member of Whitey's Lindy Hoppers.",
+            "Leon James",
+        )
+        self.assertEqual(excerpt, "Leon James Wikipedia A member of Whitey's Lindy Hoppers.")
+        self.assertNotIn("Wikipedia)", excerpt)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            ent_idx = precompute_data.generate_entity_index(REPO_ROOT, archive=self.real_arc, out_dir=out)
+            hs = precompute_data.generate_homepage_showcase(
+                REPO_ROOT, archive=self.real_arc, entity_index=ent_idx, out_dir=out
+            )
+
+        self.assertEqual(set(hs["spotlights"].keys()), {"jazz", "historical_figures", "routines"})
+        self.assertEqual(hs["total_categories"], 7)
+        self.assertGreater(hs["total_pages"], 500)
+        for fig in hs["spotlights"]["historical_figures"]:
+            self.assertNotIn("Wikipedia)", fig.get("excerpt", ""))
+            self.assertNotIn("choreography", fig)
+
+        inc_txt = (REPO_ROOT / "_includes" / "homepage_showcase.html").read_text(encoding="utf-8")
+        self.assertIn("replace: '</', '<\\/'", inc_txt)
+
+
 if __name__ == "__main__":
     unittest.main()

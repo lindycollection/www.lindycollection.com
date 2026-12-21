@@ -1,6 +1,5 @@
-{% assign spotlight_specs = "jazz|Solo Jazz Move of the Day|jazz,historical_figures|Historical Figure of the Week|figures,routines|Routine of the Month|routines" | split: "," %}
-{% assign showcase_categories = "jazz|Solo Jazz|/solo_jazz/|jazz,routines|Routines|/routines/|routines,historical_clips|Historical Clips|/historical_clips/|historical-clips,historical_figures|Historical Figures|/historical_figures/|historical-figures,people|People|/people/|people,aerials|Aerials|/aerials/|aerials,events|Events|/events/|events" | split: "," %}
-{% assign non_hist_people = site.people | where_exp: "d", "d.historical_figure != true" %}
+{% assign hs = site.data.homepage_showcase %}
+{% if hs %}
 {% assign build_epoch = site.time | date: "%s" | plus: 0 %}
 {% assign build_year = site.time | date: "%Y" | plus: 0 %}
 {% assign build_month = site.time | date: "%-m" | plus: 0 %}
@@ -10,25 +9,10 @@
   <div class="container">
     <div class="home-spotlights__inner">
       <div class="home-spotlights__grid">
-        {% capture spotlight_json_entries %}{% endcapture %}
-        {% for sp_entry in spotlight_specs %}
-          {% assign sp_parts = sp_entry | split: "|" %}
-          {% assign sp_key = sp_parts[0] %}
-          {% assign sp_label = sp_parts[1] %}
-          {% assign sp_theme = sp_parts[2] %}
-          {% if sp_key == "historical_figures" %}
-            {% assign sp_docs = site.people | where: "historical_figure", true %}
-          {% else %}
-            {% assign sp_docs = site[sp_key] %}
-          {% endif %}
-
-          {% assign valid_count = 0 %}
-          {% for d in sp_docs %}
-            {% unless d.layout == "redirect" %}
-              {% assign valid_count = valid_count | plus: 1 %}
-            {% endunless %}
-          {% endfor %}
-
+        {% for sp in hs.spotlight_specs %}
+          {% assign sp_key = sp.key %}
+          {% assign sp_items = hs.spotlights[sp_key] %}
+          {% assign valid_count = sp_items | size %}
           {% if valid_count > 0 %}
             {% if sp_key == "jazz" %}
               {% assign init_idx = build_epoch | divided_by: 86400 | modulo: valid_count %}
@@ -37,100 +21,45 @@
             {% else %}
               {% assign init_idx = build_year | times: 12 | plus: build_month | modulo: valid_count %}
             {% endif %}
-
-            {% assign cur_idx = 0 %}
-            {% assign init_title = "" %}
-            {% assign init_url = "" %}
-            {% assign init_thumb = "" %}
-            {% assign init_clips = 0 %}
-            {% assign init_segments = 0 %}
-            {% assign init_excerpt = "" %}
-            {% assign init_has_choreo = false %}
-            {% assign init_has_sync = false %}
-            {% capture cat_json_items %}{% endcapture %}
-
-            {% for doc in sp_docs %}
-              {% unless doc.layout == "redirect" %}
-                {% assign d_title = doc.title | strip_html | strip %}
-                {% assign d_url = doc.url | relative_url %}
-                {% assign d_stem = doc.path | split: "/" | last | replace: ".md", "" %}
-                {% assign d_ekey = doc.collection | append: "/" | append: d_stem %}
-                {% assign d_ent = nil %}
-                {% if site.data.entity_index %}
-                  {% assign d_ent = site.data.entity_index[d_ekey] %}
-                {% endif %}
-                {% assign d_total_clips = 0 %}
-                {% assign d_total_segments = 0 %}
-                {% assign d_has_choreo = false %}
-                {% assign d_has_sync = false %}
-                {% if d_ent %}
-                  {% assign d_total_clips = d_ent.clip_count | default: 0 %}
-                  {% assign d_total_segments = d_ent.segment_count | default: 0 %}
-                  {% if sp_key == "routines" %}
-                    {% assign d_has_choreo = d_ent.has_choreography | default: false %}
-                    {% assign d_has_sync = d_ent.has_sync | default: false %}
-                  {% endif %}
-                {% endif %}
-
-                {% assign d_thumb = "" %}
-                {% if d_ent and d_ent.thumb_featured_img and d_ent.thumb_featured_img != "" %}
-                  {% assign d_thumb = "/assets/img/posts/" | append: d_ent.thumb_featured_img | append: "_thumb.jpg" | relative_url %}
-                {% elsif d_ent and d_ent.thumb_youtube_id and d_ent.thumb_youtube_id != "" %}
-                  {% assign d_thumb = "https://img.youtube.com/vi/" | append: d_ent.thumb_youtube_id | append: "/hqdefault.jpg" %}
-                {% endif %}
-
-                {% assign raw_ex = doc.summary | default: doc.content | strip_html | strip_newlines | strip %}
-                {% assign low_ex = raw_ex | downcase %}
-                {% assign low_title = d_title | downcase %}
-                {% assign low_the_title = "the " | append: low_title %}
-                {% if raw_ex == "" or low_ex == low_title or low_ex == low_the_title %}
-                  {% assign d_excerpt = "" %}
-                {% else %}
-                  {% assign d_excerpt = raw_ex | truncatewords: 22 %}
-                {% endif %}
-
-                {% if cur_idx == init_idx %}
-                  {% assign init_title = d_title %}
-                  {% assign init_url = d_url %}
-                  {% assign init_thumb = d_thumb %}
-                  {% assign init_clips = d_total_clips %}
-                  {% assign init_segments = d_total_segments %}
-                  {% assign init_excerpt = d_excerpt %}
-                  {% assign init_has_choreo = d_has_choreo %}
-                  {% assign init_has_sync = d_has_sync %}
-                {% endif %}
-
-                {% capture item_json %}{% if cur_idx > 0 %},{% endif %}{"title":{{ d_title | jsonify }},"url":{{ d_url | jsonify }},"thumb":{{ d_thumb | jsonify }},"clips":{{ d_total_clips }},"segments":{{ d_total_segments }},"excerpt":{{ d_excerpt | jsonify }},"choreography":{{ d_has_choreo | jsonify }},"syncPractice":{{ d_has_sync | jsonify }}}{% endcapture %}
-                {% assign cat_json_items = cat_json_items | append: item_json %}
-                {% assign cur_idx = cur_idx | plus: 1 %}
-              {% endunless %}
-            {% endfor %}
-
-            {% capture cat_json_pair %}{% unless forloop.first %},{% endunless %}"{{ sp_key }}":[{{ cat_json_items }}]{% endcapture %}
-            {% assign spotlight_json_entries = spotlight_json_entries | append: cat_json_pair %}
-
-            <a class="spotlight-card spotlight-card--{{ sp_theme }}" data-spotlight-card="{{ sp_key }}" href="{{ init_url }}">
+            {% assign init_item = sp_items[init_idx] %}
+            {% assign init_has_thumb = false %}
+            {% assign init_thumb_src = fallback_pixel %}
+            {% if init_item.thumb and init_item.thumb != "" %}
+              {% assign init_has_thumb = true %}
+              {% if init_item.thumb contains "://" %}
+                {% assign init_thumb_src = init_item.thumb %}
+              {% else %}
+                {% assign init_thumb_src = init_item.thumb | relative_url %}
+              {% endif %}
+            {% endif %}
+            {% assign init_clips = init_item.clips | default: 0 %}
+            {% assign init_segs = init_item.segments | default: 0 %}
+            {% assign init_has_excerpt = false %}
+            {% if init_item.excerpt and init_item.excerpt != "" %}
+              {% assign init_has_excerpt = true %}
+            {% endif %}
+            <a class="spotlight-card spotlight-card--{{ sp.theme }}" data-spotlight-card="{{ sp_key }}" href="{{ init_item.url | relative_url }}">
               <div class="spotlight-card__kicker">
                 <span aria-hidden="true">{% include collection_emoji.html collection=sp_key %}</span>
-                <span>{{ sp_label }}</span>
+                <span>{{ sp.label }}</span>
               </div>
               <div class="spotlight-card__media">
-                <img class="spotlight-card__img" data-spotlight-img src="{% if init_thumb != '' %}{{ init_thumb }}{% else %}{{ fallback_pixel }}{% endif %}" alt="{{ init_title | escape }}" width="480" height="360" decoding="async"{% if init_thumb == "" %} hidden{% endif %}>
-                <div class="spotlight-card__placeholder" data-spotlight-placeholder aria-hidden="true"{% if init_thumb != "" %} hidden{% endif %}>{% include collection_emoji.html collection=sp_key %}</div>
+                <img class="spotlight-card__img" data-spotlight-img src="{{ init_thumb_src }}" alt="{{ init_item.title | escape }}" width="480" height="360" decoding="async"{% unless init_has_thumb %} hidden{% endunless %}>
+                <div class="spotlight-card__placeholder" data-spotlight-placeholder aria-hidden="true"{% if init_has_thumb %} hidden{% endif %}>{% include collection_emoji.html collection=sp_key %}</div>
               </div>
               <div class="spotlight-card__body">
-                <h2 class="spotlight-card__title" data-spotlight-title>{{ init_title | escape }}</h2>
+                <h2 class="spotlight-card__title" data-spotlight-title>{{ init_item.title | escape }}</h2>
                 {% if sp_key == "routines" %}
                 {% assign init_show_chips = false %}
-                {% if init_has_choreo or init_has_sync %}{% assign init_show_chips = true %}{% endif %}
+                {% if init_item.choreography or init_item.syncPractice %}{% assign init_show_chips = true %}{% endif %}
                 <div class="spotlight-card__chips" data-spotlight-chips{% unless init_show_chips %} hidden{% endunless %}>
-                  <span class="lc-chip lc-chip--choreography" data-spotlight-chip-choreo{% unless init_has_choreo %} hidden{% endunless %}>Choreography</span>
-                  <span class="lc-chip lc-chip--practice" data-spotlight-chip-sync{% unless init_has_sync %} hidden{% endunless %}>Synchronized Practice</span>
+                  <span class="lc-chip lc-chip--choreography" data-spotlight-chip-choreo{% unless init_item.choreography %} hidden{% endunless %}>Choreography</span>
+                  <span class="lc-chip lc-chip--practice" data-spotlight-chip-sync{% unless init_item.syncPractice %} hidden{% endunless %}>Synchronized Practice</span>
                 </div>
                 {% endif %}
-                <p class="spotlight-card__excerpt" data-spotlight-excerpt{% if init_excerpt == "" %} hidden{% endif %}>{{ init_excerpt | escape }}</p>
+                <p class="spotlight-card__excerpt" data-spotlight-excerpt{% unless init_has_excerpt %} hidden{% endunless %}>{{ init_item.excerpt | escape }}</p>
                 <div class="spotlight-card__footer">
-                  <span class="spotlight-card__count" data-spotlight-count>{{ init_clips }} {% if init_clips == 1 %}Clip{% else %}Clips{% endif %}{% if init_segments > 0 %} &middot; {{ init_segments }} {% if init_segments == 1 %}Segment{% else %}Segments{% endif %}{% endif %}</span>
+                  <span class="spotlight-card__count" data-spotlight-count>{{ init_clips }} {% if init_clips == 1 %}Clip{% else %}Clips{% endif %}{% if init_segs > 0 %} &middot; {{ init_segs }} {% if init_segs == 1 %}Segment{% else %}Segments{% endif %}{% endif %}</span>
                   <span class="spotlight-card__cta">
                     <span>Explore</span>
                     <span class="spotlight-card__arrow" aria-hidden="true">&rarr;</span>
@@ -149,7 +78,7 @@
           <button type="button" class="lucky-bar__btn" data-lucky="routines"><span aria-hidden="true">👯</span><span>Routine</span></button>
           <button type="button" class="lucky-bar__btn" data-lucky="historical_clips"><span aria-hidden="true">📽️</span><span>Historical Clip</span></button>
           <button type="button" class="lucky-bar__btn" data-lucky="historical_figures"><span aria-hidden="true">👤</span><span>Historical Figure</span></button>
-          {% if non_hist_people.size > 0 %}
+          {% if hs.has_non_hist_people %}
           <button type="button" class="lucky-bar__btn" data-lucky="people"><span aria-hidden="true">👥</span><span>Person</span></button>
           {% endif %}
           <button type="button" class="lucky-bar__btn" data-lucky="aerials"><span aria-hidden="true">🤸</span><span>Aerial</span></button>
@@ -165,7 +94,7 @@
   </div>
 </section>
 
-<script type="application/json" id="lc-spotlight-data">{ {{ spotlight_json_entries }} }</script>
+<script type="application/json" id="lc-spotlight-data" data-base-url="{{ '/' | relative_url }}">{{ hs.spotlights | jsonify | replace: '</', '<\/' }}</script>
 <script>
 (function() {
   var dataEl = document.getElementById("lc-spotlight-data");
@@ -178,6 +107,13 @@
   } catch (err) {
     return;
   }
+  var basePrefix = (dataEl.getAttribute("data-base-url") || "/").replace(/\/$/, "");
+  var resolveUrl = function(u) {
+    if (!u || /^https?:\/\//i.test(u) || !basePrefix) {
+      return u || "";
+    }
+    return basePrefix + u;
+  };
 
   var gcd = function(a, b) {
     while (b !== 0) {
@@ -228,7 +164,7 @@
       continue;
     }
     var chosen = list[pickRotatingIndex(spec.period, list.length, spec.salt)];
-    card.setAttribute("href", chosen.url);
+    card.setAttribute("href", resolveUrl(chosen.url));
 
     var titleEl = card.querySelector("[data-spotlight-title]");
     if (titleEl) {
@@ -263,9 +199,11 @@
 
     var countEl = card.querySelector("[data-spotlight-count]");
     if (countEl) {
-      var countText = chosen.clips + (chosen.clips === 1 ? " Clip" : " Clips");
-      if (chosen.segments > 0) {
-        countText += " \u00b7 " + chosen.segments + (chosen.segments === 1 ? " Segment" : " Segments");
+      var cClips = chosen.clips || 0;
+      var cSegs = chosen.segments || 0;
+      var countText = cClips + (cClips === 1 ? " Clip" : " Clips");
+      if (cSegs > 0) {
+        countText += " \u00b7 " + cSegs + (cSegs === 1 ? " Segment" : " Segments");
       }
       countEl.textContent = countText;
     }
@@ -273,9 +211,10 @@
     var imgEl = card.querySelector("[data-spotlight-img]");
     var placeholderEl = card.querySelector("[data-spotlight-placeholder]");
     if (imgEl && placeholderEl) {
-      if (chosen.thumb) {
-        if (imgEl.getAttribute("src") !== chosen.thumb) {
-          imgEl.setAttribute("src", chosen.thumb);
+      var thumbUrl = resolveUrl(chosen.thumb);
+      if (thumbUrl) {
+        if (imgEl.getAttribute("src") !== thumbUrl) {
+          imgEl.setAttribute("src", thumbUrl);
         }
         imgEl.setAttribute("alt", chosen.title);
         imgEl.hidden = false;
@@ -289,84 +228,39 @@
 })();
 </script>
 
-{% assign total_categories_count = 0 %}
-{% assign total_pages_count = 0 %}
-{% capture all_sections_html %}
-  {% for cat_entry in showcase_categories %}
-    {% assign cat_parts = cat_entry | split: "|" %}
-    {% assign cat_key = cat_parts[0] %}
-    {% assign cat_title = cat_parts[1] %}
-    {% assign cat_url = cat_parts[2] %}
-    {% assign cat_theme = cat_parts[3] %}
-    {% if cat_key == "historical_figures" %}
-      {% assign cat_docs = site.people | where: "historical_figure", true %}
-    {% elsif cat_key == "people" %}
-      {% assign cat_docs = non_hist_people %}
-    {% else %}
-      {% assign cat_docs = site[cat_key] %}
-    {% endif %}
+<section class="home-showcase" aria-label="All collections index">
+  <div class="container">
+    <div class="home-showcase__inner">
+      <div class="home-showcase__intro">
+        <p class="home-showcase__summary">
+          This site has {{ hs.total_categories }} {% if hs.total_categories == 1 %}category{% else %}categories{% endif %} with {{ hs.total_pages }} total {% if hs.total_pages == 1 %}page{% else %}pages{% endif %}. Here are quick links to all the pages in each category, or browse the categories for brief descriptions and thumbnails. If you have a clip, move, person, or other topic that you'd like to share with others please click any of the contribute buttons. (If you're unsure please don't hesitate to reach out by <a href="{{ '/contact/' | relative_url }}">any means listed</a>.)
+        </p>
+      </div>
 
-    {% assign topic_count = 0 %}
-    {% assign category_clip_count = 0 %}
-    {% assign category_segment_count = 0 %}
-    {% assign tags_html = "" %}
-
-    {% for doc in cat_docs %}
-      {% unless doc.layout == "redirect" %}
-        {% assign topic_count = topic_count | plus: 1 %}
-        {% assign c_stem = doc.path | split: "/" | last | replace: ".md", "" %}
-        {% assign c_ekey = doc.collection | append: "/" | append: c_stem %}
-        {% assign doc_total_clips = 0 %}
-        {% assign doc_total_segments = 0 %}
-        {% if site.data.entity_index and site.data.entity_index[c_ekey] %}
-          {% assign doc_total_clips = site.data.entity_index[c_ekey].clip_count | default: 0 %}
-          {% assign doc_total_segments = site.data.entity_index[c_ekey].segment_count | default: 0 %}
-        {% endif %}
-        {% assign category_clip_count = category_clip_count | plus: doc_total_clips %}
-        {% assign category_segment_count = category_segment_count | plus: doc_total_segments %}
-
-        {% capture chip_html %}<a class="showcase-tag" href="{{ doc.url | relative_url }}"><span class="showcase-tag__label">{{ doc.title | strip_html | escape }}</span>{% if doc_total_clips > 0 %}<span class="showcase-tag__count" title="{{ doc_total_clips }} {% if doc_total_clips == 1 %}clip{% else %}clips{% endif %}">{{ doc_total_clips }}</span>{% endif %}{% if doc_total_segments > 0 %}<span class="showcase-tag__seg-count" title="{{ doc_total_segments }} {% if doc_total_segments == 1 %}segment{% else %}segments{% endif %}">{{ doc_total_segments }} seg</span>{% endif %}</a>{% endcapture %}
-        {% assign tags_html = tags_html | append: chip_html %}
-      {% endunless %}
-    {% endfor %}
-
-    {% if topic_count > 0 %}
-      {% assign total_categories_count = total_categories_count | plus: 1 %}
-      {% assign total_pages_count = total_pages_count | plus: topic_count %}
-      <div class="showcase-section showcase-section--{{ cat_theme }}" data-category="{{ cat_key }}">
+      {% for cat in hs.categories %}
+      <div class="showcase-section showcase-section--{{ cat.theme }}" data-category="{{ cat.key }}">
         <div class="showcase-section__header">
           <h2 class="showcase-section__title">
-            <a class="showcase-section__link" href="{{ cat_url | relative_url }}">
-              <span class="showcase-section__emoji" aria-hidden="true">{% include collection_emoji.html collection=cat_key %}</span>
-              <span>{{ cat_title }}</span>
+            <a class="showcase-section__link" href="{{ cat.url | relative_url }}">
+              <span class="showcase-section__emoji" aria-hidden="true">{% include collection_emoji.html collection=cat.key %}</span>
+              <span>{{ cat.title }}</span>
             </a>
           </h2>
-          <a class="showcase-section__more" href="{{ cat_url | relative_url }}">
-            <span>{{ topic_count }} {% if topic_count == 1 %}topic{% else %}topics{% endif %} &middot; {{ category_clip_count }} {% if category_clip_count == 1 %}clip{% else %}clips{% endif %}{% if category_segment_count > 0 %} &middot; {{ category_segment_count }} {% if category_segment_count == 1 %}segment{% else %}segments{% endif %}{% endif %}</span>
+          <a class="showcase-section__more" href="{{ cat.url | relative_url }}">
+            <span>{{ cat.topic_count }} {% if cat.topic_count == 1 %}topic{% else %}topics{% endif %} &middot; {{ cat.clip_count }} {% if cat.clip_count == 1 %}clip{% else %}clips{% endif %}{% if cat.segment_count > 0 %} &middot; {{ cat.segment_count }} {% if cat.segment_count == 1 %}segment{% else %}segments{% endif %}{% endif %}</span>
             <span class="showcase-section__arrow" aria-hidden="true">&rarr;</span>
           </a>
         </div>
 
         <div class="showcase-tags-box">
           <div class="showcase-tags">
-            {{ tags_html }}
+            {% for tp in cat.topics %}
+            <a class="showcase-tag" href="{{ tp.url | relative_url }}"><span class="showcase-tag__label">{{ tp.title | escape }}</span>{% if tp.clips and tp.clips > 0 %}<span class="showcase-tag__count" title="{{ tp.clips }} {% if tp.clips == 1 %}clip{% else %}clips{% endif %}">{{ tp.clips }}</span>{% endif %}{% if tp.segments and tp.segments > 0 %}<span class="showcase-tag__seg-count" title="{{ tp.segments }} {% if tp.segments == 1 %}segment{% else %}segments{% endif %}">{{ tp.segments }} seg</span>{% endif %}</a>
+            {% endfor %}
           </div>
         </div>
       </div>
-    {% endif %}
-  {% endfor %}
-{% endcapture %}
-
-<section class="home-showcase" aria-label="All collections index">
-  <div class="container">
-    <div class="home-showcase__inner">
-      <div class="home-showcase__intro">
-        <p class="home-showcase__summary">
-          This site has {{ total_categories_count }} {% if total_categories_count == 1 %}category{% else %}categories{% endif %} with {{ total_pages_count }} total {% if total_pages_count == 1 %}page{% else %}pages{% endif %}. Here are quick links to all the pages in each category, or browse the categories for brief descriptions and thumbnails. If you have a clip, move, person, or other topic that you'd like to share with others please click any of the contribute buttons. (If you're unsure please don't hesitate to reach out by <a href="{{ '/contact/' | relative_url }}">any means listed</a>.)
-        </p>
-      </div>
-
-      {{ all_sections_html }}
+      {% endfor %}
     </div>
   </div>
 </section>
@@ -393,3 +287,4 @@
   }
 })();
 </script>
+{% endif %}
