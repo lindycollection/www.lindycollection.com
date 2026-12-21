@@ -1,6 +1,7 @@
 schema_version: 1
 aliases:
   a j howard: aj_howard
+  aaron jones: aaron_jones
   aaron nunn: aaron_nunn
   adam brozowski: adam_brozowski
   aidan nunn: aidan_nunn
@@ -18,6 +19,7 @@ aliases:
   amber busse: amber_busse
   amber hoffman: amber_hoffman
   an su jeong: an_su_jeong
+  ana lisa: ana_lisa_sutherland
   ana lisa sutherland: ana_lisa_sutherland
   ana umnova: ana_umnova
   anaelle perez: anaelle_perez
@@ -89,6 +91,7 @@ aliases:
   christian frommelt: christian_frommelt
   christopher baker: christopher_baker
   claire chen: claire_chen
+  claire holtz: claire_holtz
   claudia fonte: claudia_fonte
   cole weaver: cole_weaver
   coralie bazinet: coralie_bazinet
@@ -97,6 +100,7 @@ aliases:
   cyle dixon: cyle_dixon
   daewoong kim: daewoong_kim
   dasha kuzmenko: dasha_kuzmenko
+  david barry: david_barry
   david frutos: david_frutos
   david lee: david_lee
   david seo: david_seo
@@ -153,6 +157,7 @@ aliases:
   gabi gross: gabi_gross
   gabriel cavallini united states: gabriel_cavallini_united_states
   garrett cooper: garrett_cooper
+  george sullivan: george_sullivan
   giorgio finello: giorgio_finello
   giulia agostini: giulia_agostini
   gordon webster: gordon_webster
@@ -164,6 +169,7 @@ aliases:
   heather ballew: heather_ballew
   heidi rosenau: heidi_rosenau
   heiko heckendorn: heiko_heckendorn
+  helene bouthillier mouzin: helene_bouthillier_mouzin
   hep jen: hep_jen
   horim lee: horim_lee
   huey lee: huey_lee
@@ -194,12 +200,14 @@ aliases:
   jana mechurova: jana_mechurova
   janice campbell: janice_campbell
   jason herron: jason_herron
+  jean philippe: jean_philippe_delort
   jean philippe delort: jean_philippe_delort
   jenna laplante: jenna_laplante
   jennifer lee: jennifer_lee
   jenny shirar: jenny_shirar
   jeongeum lee: jeongeum_lee
   jeremy lizardo: jeremy_lizardo
+  jeremy otth: jeremy_otth
   jermaine donald: jermaine_donald
   jermaine trevon donald: jermaine_trevon_donald
   jerry almonte: jerry_almonte
@@ -223,6 +231,7 @@ aliases:
   jonatan hedberg: jonatan_hedberg
   jonathan dyer: jonathan_dyer
   jonathan gillett: jonathan_gillett
+  jonathan ng: jonathan_ng
   jonathan stewart: jonathan_stewart
   jonathon bixby: jonathon_bixby
   joshua mclean: joshua_mclean
@@ -235,12 +244,14 @@ aliases:
   kari kron: kari_kron
   karine hermes: karine_hermes
   kate ramsey: kate_ramsey
+  katie cobalt: katie_cobalt
   katie piselli: katie_piselli
   kelly arsenault: kelly_arsenault
   kelly porter: kelly_porter
   kenny nelson: kenny_nelson
   kevin st laurent: kevin_st_laurent
   kim clever: kim_clever
+  kim nahyun: kim_nahyun
   kirsten lee: kirsten_lee
   klara johnson: klara_johnson
   krystin larson: krystin_larson
@@ -251,6 +262,7 @@ aliases:
   larissa conrad: larissa_conrad
   latasha barnes: latasha_barnes
   laura akcasu: laura_akcasu
+  laura evans: laura_evans
   laura glaess: laura_glaess
   laura hong: laura_hong
   laurel fischer: laurel_fischer
@@ -259,6 +271,7 @@ aliases:
   leo kotsiuk: leo_kotsiuk
   leon james: leon_james
   leonardo ost: leonardo_ost
+  leons shim sham: leon_james
   lisa clarke: lisa_clarke
   liu jia ming: liu_jia_ming
   luciano pescatore: luciano_pescatore
@@ -288,14 +301,17 @@ aliases:
   michael dangelo: michael_dangelo
   michael faltesek: michael_faltesek
   michael grosser: michael_grosser
+  michael jagger: michael_jagger
   michael mooney: michael_mooney
   michael tan: michael_tan
   michaela delmonte: michaela_delmonte
   michel campeau: michel_campeau
+  michelle stokes: michelle_stokes
   mickey fortanasce: mickey_fortanasce
   mihwa jang: mihwa_jang
   mike faltesek: michael_faltesek
   mike grosser: mike_grosser
+  mike sonder: mike_sonder
   mikey pedroza: mikey_pedroza
   milan hurban: milan_hurban
   milana shishkina: milana_shishkina
@@ -363,6 +379,8 @@ aliases:
   rivital englender: rivital_englender
   robin carlson: robin_carlson
   ruth evelyn: ruth_evelyn
+  ruth sugar sulivan: sugar_sullivan
+  ruth sugar sullivan: sugar_sullivan
   ryan calloway: ryan_calloway
   ryan swift: ryan_swift
   rylee chalifoux: rylee_chalifoux
@@ -371,6 +389,8 @@ aliases:
   sara breck: sara_breck
   sara planas: sara_planas
   sarah breck: sarah_breck
+  sarah jones: sarah_jones
+  sarah spoon: sarah_spoon
   sarah winch: sarah_winch
   seolan park: seolan_park
   sep vermeersch: sep_vermeersch
@@ -387,6 +407,7 @@ aliases:
   solji kim: solji_kim
   spela premelc: spela_premelc
   star urmston: star_urmston
+  stephanie oconnor: stephanie_oconnor
   stephanie shapiro: stephanie_shapiro
   stephen sayer: stephen_sayer
   steven plummer: steven_plummer
@@ -437,6 +458,7 @@ aliases:
   zhang zi yan: zhang_zi_yan
   zihni deniz kucumen: zihni_deniz_kucumen
 display_names:
+  aaron_jones: Aaron Jones
   aaron_nunn: Aaron Nunn
   aidan_nunn: Aidan Nunn
   albert_ferran: Albert Ferran
@@ -515,6 +537,7 @@ display_names:
   christian_frommelt: Christian Frommelt
   christopher_baker: Christopher Baker
   claire_chen: Claire Chen
+  claire_holtz: Claire Holtz
   claudia_fonte: Claudia Fonte
   cole_weaver: Cole Weaver
   coralie_bazinet: Coralie Bazinet
@@ -523,6 +546,7 @@ display_names:
   cyle_dixon: Cyle Dixon
   daewoong_kim: Daewoong Kim
   dasha_kuzmenko: Dasha Kuzmenko
+  david_barry: David Barry
   david_frutos: David Frutos
   david_lee: David Lee
   david_seo: David Seo
@@ -572,6 +596,7 @@ display_names:
   gabi_gross: Gabi Gross
   gabriel_cavallini_united_states: Gabriel Cavallini (United States
   garrett_cooper: Garrett Cooper
+  george_sullivan: George Sullivan
   giorgio_finello: Giorgio Finello
   giulia_agostini: Giulia Agostini
   gordon_webster: Gordon Webster
@@ -583,6 +608,7 @@ display_names:
   heather_ballew: Heather Ballew
   heidi_rosenau: Heidi Rosenau
   heiko_heckendorn: Heiko Heckendorn
+  helene_bouthillier_mouzin: Helene Bouthillier Mouzin
   horim_lee: Horim Lee
   huey_lee: Huey Lee
   hugo_marty: Hugo Marty
@@ -616,6 +642,7 @@ display_names:
   jenny_shirar: Jenny Shirar
   jeongeum_lee: Jeongeum Lee
   jeremy_lizardo: Jeremy Lizardo
+  jeremy_otth: Jeremy Otth
   jermaine_donald: Jermaine Donald
   jermaine_trevon_donald: Jermaine Trevon Donald
   jerry_almonte: Jerry Almonte
@@ -639,6 +666,7 @@ display_names:
   jonatan_hedberg: Jonatan Hedberg
   jonathan_dyer: Jonathan Dyer
   jonathan_gillett: Jonathan Gillett
+  jonathan_ng: Jonathan Ng
   jonathan_stewart: Jonathan Stewart
   jonathon_bixby: Jonathon Bixby
   joshua_mclean: Joshua Mclean
@@ -651,11 +679,13 @@ display_names:
   kari_kron: Kari Kron
   karine_hermes: Karine Hermes
   kate_ramsey: Kate Ramsey
+  katie_cobalt: Katie Cobalt
   katie_piselli: Katie Piselli
   kelly_arsenault: Kelly Arsenault
   kelly_porter: Kelly Porter
   kenny_nelson: Kenny Nelson
   kim_clever: Kim Clever
+  kim_nahyun: Kim Nahyun
   kirsten_lee: Kirsten Lee
   klara_johnson: Klara Johnson
   krystin_larson: Krystin Larson
@@ -665,6 +695,7 @@ display_names:
   lalaina_rakotomalala: Lalaina Rakotomalala
   larissa_conrad: Larissa Conrad
   laura_akcasu: Laura Akcasu
+  laura_evans: Laura Evans
   laura_glaess: Laura Glaess
   laura_hong: Laura Hong
   laurel_fischer: Laurel Fischer
@@ -698,13 +729,16 @@ display_names:
   michael_brafford: Michael Brafford
   michael_dangelo: Michael D'Angelo
   michael_grosser: Michael Grosser
+  michael_jagger: Michael Jagger
   michael_mooney: Michael Mooney
   michael_tan: Michael Tan
   michaela_delmonte: Michaela Delmonte
   michel_campeau: Michel Campeau
+  michelle_stokes: Michelle Stokes
   mickey_fortanasce: Mickey Fortanasce
   mihwa_jang: Mihwa Jang
   mike_grosser: Mike Grosser
+  mike_sonder: Mike Sonder
   mikey_pedroza: Mikey Pedroza
   milan_hurban: Milan Hurban
   milana_shishkina: Milana Shishkina
@@ -770,6 +804,8 @@ display_names:
   sara_breck: Sara Breck
   sara_planas: Sara Planas
   sarah_breck: Sarah Breck
+  sarah_jones: Sarah Jones
+  sarah_spoon: Sarah Spoon
   sarah_winch: Sarah Winch
   seolan_park: Seolan Park
   sep_vermeersch: Sep Vermeersch
@@ -784,6 +820,7 @@ display_names:
   solji_kim: Solji Kim
   spela_premelc: Spela Premelc
   star_urmston: Star Urmston
+  stephanie_oconnor: Stephanie O'Connor
   stephanie_shapiro: Stephanie Shapiro
   steven_plummer: Steven Plummer
   sunny_park: Sunny Park

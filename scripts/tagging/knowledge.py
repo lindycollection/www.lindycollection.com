@@ -30,6 +30,53 @@ def slugify_id(raw: str, sep: str = "_") -> str:
     return re.sub(rf"{re.escape(sep)}+", sep, cleaned)
 
 
+def extract_event_series(event_id: str | None) -> str:
+    """Extract normalized event series prefix (e.g. 'ilhc_2022' -> 'ilhc', 'camp_hollywood_2018' -> 'camp_hollywood')."""
+    if not event_id:
+        return ""
+    s = str(event_id).strip().lower()
+    s = re.sub(r"_(?:19|20)\d{2}[a-z]*$", "", s)
+    s = re.sub(r"_(?:xxv|xxvi|xxiv|\d+)$", "", s)
+    return s
+
+
+_NICKNAME_CLUSTERS: tuple[tuple[str, ...], ...] = (
+    ("alex", "alexander", "alexandra", "alexis", "alejandro", "alejandra"),
+    ("andy", "andrew"),
+    ("ben", "benny", "benjamin"),
+    ("chris", "christopher", "christian", "christina", "christine"),
+    ("dan", "danny", "daniel", "dani", "daniella", "danielle"),
+    ("dave", "david"),
+    ("dom", "dominik", "dominic", "dominique"),
+    ("gabby", "gabi", "gabrielle", "gabriela", "gabriel"),
+    ("jen", "jenny", "jennifer"),
+    ("jj", "james"),
+    ("joe", "joey", "joseph"),
+    ("jon", "jonny", "jonathan", "jonatan", "john"),
+    ("josh", "joshua"),
+    ("jp", "jean"),
+    ("kate", "katie", "katherine", "catherine", "kat"),
+    ("liz", "lizzy", "elizabeth"),
+    ("matt", "matthew"),
+    ("mike", "mikey", "michael"),
+    ("nick", "nico", "nicholas", "nicolas"),
+    ("rob", "robbie", "robert"),
+    ("sam", "sammy", "samuel", "samantha"),
+    ("sara", "sarah"),
+    ("steve", "steven", "stephen"),
+    ("suzie", "suzy", "susan", "suzanne"),
+    ("tom", "tommy", "thomas"),
+    ("tony", "anthony"),
+    ("vik", "vic", "viktor", "victor"),
+    ("will", "willie", "william"),
+)
+
+NICKNAME_EQUIV: dict[str, set[str]] = defaultdict(set)
+for _cluster in _NICKNAME_CLUSTERS:
+    for _n in _cluster:
+        NICKNAME_EQUIV[_n].update(x for x in _cluster if x != _n)
+
+
 def is_valid_markdown_entry(md_path: Path) -> bool:
     """Ignore editor backup/autosave files such as #sing_lim.md# or sing_lim.md~."""
     name = md_path.name
@@ -78,6 +125,8 @@ class KnowledgeStore:
     aliases: dict[str, str] = field(default_factory=dict)
     partnerships: dict[tuple[str, str], int] = field(default_factory=lambda: defaultdict(int))
     event_rosters: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
+    event_series_rosters: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
+    clip_counts: dict[str, int] = field(default_factory=lambda: defaultdict(int))
     topic_rules: dict[str, dict[str, list[dict[str, Any]]]] = field(default_factory=dict)
 
     def register_person(
@@ -117,6 +166,9 @@ class KnowledgeStore:
         self.partnerships[pair] += weight
         if event_id:
             self.event_rosters[event_id].update(pair)
+            ser = extract_event_series(event_id)
+            if ser:
+                self.event_series_rosters[ser].update(pair)
 
     def partnership_score(self, slug_a: str, slug_b: str) -> int:
         if not slug_a or not slug_b or slug_a == slug_b:
@@ -128,6 +180,102 @@ class KnowledgeStore:
 
     def sep_for_topic(self, topic: str) -> str:
         return TOPIC_META.get(topic, {}).get("sep", "_")
+
+    def find_partial_person_matches(
+        self,
+        raw_token: str,
+        *,
+        event_id: str | None = None,
+        include_bootstrap: bool = False,
+        limit: int = 8,
+    ) -> list[dict[str, Any]]:
+        """
+        Rank existing `_people` corpus members matching a partial/first-name token
+        (given name, hyphenated given-name prefix, middle/stage name, nickname, fuzzy prefix, or surname).
+        """
+        from difflib import SequenceMatcher
+
+        q_norm = normalize_ascii(raw_token)
+        q_words = [w for w in q_norm.split() if w]
+        if not q_words:
+            return []
+
+        series = extract_event_series(event_id)
+        ev_set = self.event_rosters.get(event_id, set()) if event_id else set()
+        ser_set = self.event_series_rosters.get(series, set()) if series else set()
+
+        # Check direct alias first if multi-word
+        direct_slug = self.aliases.get(q_norm) if len(q_words) >= 2 else None
+
+        def _scan(allow_bootstrap: bool) -> list[dict[str, Any]]:
+            hits: list[dict[str, Any]] = []
+            for slug, entry in self.people.items():
+                if entry.source == "bootstrap" and not allow_bootstrap:
+                    continue
+                e_words = entry.full_name_norm.split()
+                if not e_words:
+                    continue
+
+                base = 0
+                kind = ""
+                if direct_slug and slug == direct_slug:
+                    base, kind = 115, "alias"
+                elif len(q_words) >= 2:
+                    if entry.full_name_norm == q_norm:
+                        base, kind = 110, "exact_full"
+                    elif len(e_words) > len(q_words) and e_words[: len(q_words)] == q_words:
+                        base, kind = 102, "given_prefix"
+                    elif all(w in e_words for w in q_words):
+                        base, kind = 88, "token_subset"
+                else:
+                    q = q_words[0]
+                    if e_words[0] == q:
+                        base, kind = 96, "exact_first_name"
+                    elif len(e_words) >= 3 and q in e_words[1:-1]:
+                        base, kind = 86, "middle_or_stage_name"
+                    elif e_words[0] in NICKNAME_EQUIV.get(q, set()):
+                        base, kind = 82, "nickname"
+                    elif len(q) >= 5 and len(e_words[0]) >= 5 and (
+                        (abs(len(e_words[0]) - len(q)) >= 2 and (e_words[0].startswith(q) or q.startswith(e_words[0])))
+                        or SequenceMatcher(None, q, e_words[0]).ratio() >= 0.88
+                    ):
+                        base, kind = 72, "fuzzy_first_name"
+                    elif len(e_words) >= 2 and e_words[-1] == q and len(q) >= 5:
+                        base, kind = 66, "surname"
+
+                if base <= 0:
+                    continue
+
+                in_cat = self.is_in_catalog("people", slug)
+                at_ev = slug in ev_set
+                in_ser = (not at_ev) and (slug in ser_set)
+                c_cnt = int(self.clip_counts.get(slug, 0))
+
+                cat_bonus = 30 if in_cat else (15 if entry.source == "feedback" else 0)
+                ev_bonus = 25 if at_ev else (12 if in_ser else 0)
+                freq_bonus = min(16, c_cnt * 2)
+                total = base + cat_bonus + ev_bonus + freq_bonus
+
+                hits.append(
+                    {
+                        "id": slug,
+                        "title": entry.title,
+                        "score": total,
+                        "base_score": base,
+                        "match_kind": kind,
+                        "in_catalog": in_cat,
+                        "at_event": at_ev,
+                        "in_series": in_ser,
+                        "clip_count": c_cnt,
+                    }
+                )
+            hits.sort(key=lambda h: (-int(h["score"]), str(h["title"])))
+            return hits
+
+        ranked = _scan(allow_bootstrap=False)
+        if not ranked and include_bootstrap:
+            ranked = _scan(allow_bootstrap=True)
+        return ranked[: max(1, limit)]
 
 
 def _read_yaml_file(path: Path) -> dict[str, Any]:
@@ -191,8 +339,12 @@ def load_knowledge_store(repo_root: Path = REPO_ROOT, data_dir: Path | None = No
             a, b = str(pair_key).split("|", 1)
             ks.add_partnership(a, b, weight=max(1, int(weight)))
     for ev_id, members in (part_doc.get("event_rosters") or {}).items():
+        ev_str = str(ev_id)
+        ser = extract_event_series(ev_str)
         for m in members or []:
-            ks.event_rosters[str(ev_id)].add(str(m))
+            ks.event_rosters[ev_str].add(str(m))
+            if ser:
+                ks.event_series_rosters[ser].add(str(m))
 
     # 4. Harvest already-tagged clips in _clips/*.md
     clips_dir = repo_root / "_clips"
@@ -202,17 +354,26 @@ def load_knowledge_store(repo_root: Path = REPO_ROOT, data_dir: Path | None = No
                 continue
             fm, _ = load_frontmatter(clip_md)
             ev_id = str(fm.get("event") or "").strip() or None
+            ser = extract_event_series(ev_id)
             top_ppl = [str(p).strip() for p in (fm.get("people") or []) if str(p).strip()]
+            for p_slug in top_ppl:
+                ks.clip_counts[p_slug] += 1
             if ev_id and top_ppl:
                 ks.event_rosters[ev_id].update(top_ppl)
+                if ser:
+                    ks.event_series_rosters[ser].update(top_ppl)
             if len(top_ppl) == 2:
                 ks.add_partnership(top_ppl[0], top_ppl[1], weight=3, event_id=ev_id)
             for seg in fm.get("segments") or []:
                 if not isinstance(seg, dict):
                     continue
                 seg_ppl = [str(p).strip() for p in (seg.get("people") or []) if str(p).strip()]
+                for p_slug in seg_ppl:
+                    ks.clip_counts[p_slug] += 1
                 if ev_id and seg_ppl:
                     ks.event_rosters[ev_id].update(seg_ppl)
+                    if ser:
+                        ks.event_series_rosters[ser].update(seg_ppl)
                 if len(seg_ppl) == 2:
                     ks.add_partnership(seg_ppl[0], seg_ppl[1], weight=3, event_id=ev_id)
 

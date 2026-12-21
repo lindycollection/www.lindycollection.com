@@ -9,13 +9,16 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sqlite3
+import subprocess
 from typing import Any
 
 from scripts.tagging import DEFAULT_SQLITE_PATH, REPO_ROOT, TOPICS
 from scripts.tagging.knowledge import is_valid_markdown_entry, load_frontmatter
 
 MEDIA_EXT_PRIORITY = (".mp4", ".webm", ".mkv", ".m4v", ".mov")
+DEFAULT_YT_COOKIES_PATH = Path.home() / "yt-cookies.txt"
 
 TEAM_TITLE_RE = re.compile(
     r"\b(open\s+team|student\s+team|solo\s+team|solo\s+jazz\s+team|jazz\s+team|lindy\s+hop\s+team|"
@@ -169,6 +172,7 @@ def infer_quick_structural_scope(title: str) -> str:
     mapping = {
         "two_dancer": "couple",
         "solo_dancer": "solo",
+        "multi_dancer_named": "multi_spotlight",
         "multi_couple": "multi_spotlight",
         "team": "team",
     }
@@ -318,10 +322,10 @@ def upsert_proposal(
     Returns True if inserted/updated, False if skipped to protect human review state.
     """
     existing = conn.execute(
-        "SELECT decision FROM proposals WHERE proposal_key = ?",
+        "SELECT decision, revised_payload_json FROM proposals WHERE proposal_key = ?",
         (proposal_key,),
     ).fetchone()
-    if existing and existing["decision"] != "pending" and not overwrite_reviewed:
+    if existing and (existing["decision"] != "pending" or existing["revised_payload_json"] is not None) and not overwrite_reviewed:
         return False
 
     now_iso = now_utc_iso()
@@ -342,6 +346,7 @@ def upsert_proposal(
             proposed_payload_json=excluded.proposed_payload_json,
             signals_json=excluded.signals_json,
             proposed_review_status=excluded.proposed_review_status,
+            revised_payload_json=CASE WHEN ? THEN NULL ELSE proposals.revised_payload_json END,
             decision=CASE WHEN ? THEN 'pending' ELSE proposals.decision END,
             updated_at=excluded.updated_at
         """,
@@ -359,6 +364,7 @@ def upsert_proposal(
             json.dumps(signals, ensure_ascii=False),
             proposed_review_status,
             now_iso,
+            1 if overwrite_reviewed else 0,
             1 if overwrite_reviewed else 0,
         ),
     )
@@ -452,3 +458,132 @@ def get_status_dashboard(
         "structural_scopes": scopes,
         "topics": topic_rows,
     }
+
+
+def _is_usable_cookies_file(path: Path | None) -> bool:
+    try:
+        return path is not None and path.is_file() and os.access(path, os.R_OK)
+    except OSError:
+        return False
+
+
+def resolve_yt_cookies_path(
+    explicit_cookies: Path | str | None = None,
+    *,
+    use_default: bool = True,
+) -> Path | None:
+    """
+    Optionally resolve a Netscape-format YouTube cookies.txt path for server-side yt-dlp calls.
+    Never fails if the file is missing or unreadable—returns `None` so callers proceed without cookies:
+    1. Explicit `--cookies PATH` (used if readable file exists; otherwise returns `None`)
+    2. `YT_COOKIES_FILE` env var (used if readable file exists)
+    3. `~/yt-cookies.txt` default (used when `use_default=True` and readable file exists)
+    """
+    if explicit_cookies is not None and str(explicit_cookies).strip():
+        cand = Path(str(explicit_cookies)).expanduser()
+        return cand if _is_usable_cookies_file(cand) else None
+
+    env_val = os.environ.get("YT_COOKIES_FILE", "").strip()
+    if env_val:
+        env_p = Path(env_val).expanduser()
+        if _is_usable_cookies_file(env_p):
+            return env_p
+
+    if use_default and _is_usable_cookies_file(DEFAULT_YT_COOKIES_PATH):
+        return DEFAULT_YT_COOKIES_PATH
+    return None
+
+
+def find_yt_dlp_binary(repo_root: Path = REPO_ROOT) -> str | None:
+    """Locate `yt-dlp` on PATH or in standard workspace/user virtual environments."""
+    direct = shutil.which("yt-dlp")
+    if direct:
+        return direct
+    candidates = (
+        repo_root / ".venv" / "bin" / "yt-dlp",
+        repo_root.parent / "lcvenv" / "bin" / "yt-dlp",
+        Path.home() / ".local" / "bin" / "yt-dlp",
+    )
+    for cand in candidates:
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+    return None
+
+
+def _run_yt_description_once(
+    url: str,
+    *,
+    active_cookies: Path | None,
+    repo_root: Path,
+) -> tuple[dict[str, Any] | None, str | None]:
+    try:
+        import yt_dlp  # type: ignore
+
+        opts: dict[str, Any] = {
+            "quiet": True,
+            "no_warnings": True,
+            "skip_download": True,
+            "noplaylist": True,
+        }
+        if active_cookies is not None:
+            opts["cookiefile"] = str(active_cookies)
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=False) or {}
+        except Exception as exc:
+            return None, str(exc)
+    except ImportError:
+        yt_bin = find_yt_dlp_binary(repo_root)
+        if not yt_bin:
+            return None, "missing_yt_dlp"
+        cmd = [yt_bin, "--dump-single-json", "--skip-download", "--no-playlist"]
+        if active_cookies is not None:
+            cmd.extend(["--cookies", str(active_cookies)])
+        cmd.append(url)
+        try:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=35,
+                check=False,
+            )
+        except Exception as exc:
+            return None, str(exc)
+        if proc.returncode != 0 or not proc.stdout.strip():
+            err_line = ((proc.stderr or "").strip().splitlines() or ["yt-dlp failed"])[-1]
+            return None, err_line
+        try:
+            info = json.loads(proc.stdout)
+        except Exception as exc:
+            return None, str(exc)
+
+    return (
+        {
+            "description": str((info or {}).get("description") or "").strip(),
+            "duration_sec": (info or {}).get("duration"),
+            "channel": str((info or {}).get("channel") or (info or {}).get("uploader") or "").strip(),
+            "chapters": (info or {}).get("chapters") or [],
+        },
+        None,
+    )
+
+
+def fetch_yt_description(
+    youtube_id: str,
+    *,
+    cookies_path: Path | None = None,
+    repo_root: Path = REPO_ROOT,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """
+    Fetch YouTube description, duration, channel, and chapters via `yt_dlp` module or `yt-dlp` CLI.
+    Uses `cookies_path` (e.g. `~/yt-cookies.txt`) opportunistically if present & readable, and
+    transparently falls back to unauthenticated `yt-dlp` if the cookies file is missing or rejected.
+    """
+    url = f"https://www.youtube.com/watch?v={youtube_id}"
+    active_cookies = cookies_path if _is_usable_cookies_file(cookies_path) else None
+    info, err = _run_yt_description_once(url, active_cookies=active_cookies, repo_root=repo_root)
+    if info is None and active_cookies is not None and err != "missing_yt_dlp":
+        # Retry unauthenticated if cookies file was stale or malformed
+        info, err = _run_yt_description_once(url, active_cookies=None, repo_root=repo_root)
+    return info, err

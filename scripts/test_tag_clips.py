@@ -138,6 +138,26 @@ class TestTitleParserAndKnowledge(unittest.TestCase):
         r_with = parse_clip_title_structure("30's Charleston Footwork Lesson (mirrored) with Frankie Manning and Erin Stevens")
         self.assertEqual(r_with["raw_names"], ["Frankie Manning", "Erin Stevens"])
 
+        # Youth Team Showcase -> team; trailing division words without dash; comma-separated 3-dancer & event-prefix comma
+        r_youth_team = parse_clip_title_structure("1st Place: Jump n' Jive - Youth Team Showcase - ILHC 2022")
+        self.assertEqual(r_youth_team["bucket"], "team")
+
+        r_no_dash = parse_clip_title_structure("3rd Place: Natalia & Jeremy Invitational Classic - ILHC 2021")
+        self.assertEqual(r_no_dash["bucket"], "two_dancer")
+        self.assertEqual(r_no_dash["raw_names"], ["Natalia", "Jeremy"])
+
+        r_multi3 = parse_clip_title_structure(
+            "Doin' the Jive - The Classics Vintage Dance Workshops - Joshua Welter, Kelly Porter & Mike Faltesek"
+        )
+        self.assertEqual(r_multi3["bucket"], "multi_dancer_named")
+        self.assertEqual(r_multi3["raw_names"], ["Joshua Welter", "Kelly Porter", "Mike Faltesek"])
+
+        r_comma_pref = parse_clip_title_structure(
+            "1955 Harvest Moon Ball Jitterbug Champion, Ruth Sugar Sulivan & George Sullivan"
+        )
+        self.assertEqual(r_comma_pref["bucket"], "two_dancer")
+        self.assertEqual(r_comma_pref["raw_names"], ["Ruth Sugar Sulivan", "George Sullivan"])
+
     def test_fuzzy_typo_guard(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -170,7 +190,7 @@ class TestReEntrantMultiTopicWorkflow(unittest.TestCase):
                 0,
             )
 
-            # 2. Verify partnership graph resolved first_name_couple ('Pamela & Tadas') and marked team verify_empty
+            # 2. Verify partnership graph resolved first_name_couple ('Pamela & Tadas') and deferred team_dark_stormy
             conn = open_workspace_db(db_path)
             p_first = conn.execute(
                 "SELECT tier, proposed_payload_json FROM proposals WHERE proposal_key = 'first_name_couple:people:whole'"
@@ -182,23 +202,30 @@ class TestReEntrantMultiTopicWorkflow(unittest.TestCase):
             )
 
             p_team = conn.execute(
-                "SELECT scope_kind, proposed_payload_json FROM proposals WHERE proposal_key = 'team_dark_stormy:people:whole'"
+                "SELECT scope_kind FROM proposals WHERE proposal_key = 'team_dark_stormy:people:whole'"
             ).fetchone()
-            self.assertEqual(p_team["scope_kind"], "verify_empty")
-            self.assertEqual(json.loads(p_team["proposed_payload_json"]), {"review_status": {"people": "complete"}})
+            self.assertIsNone(p_team)
 
-            # 3. Human accepts first_name_couple + team_dark_stormy, and edits ambig_coline_tom -> live-upgrades ambig_coline_tom_2!
+            # Seed a legacy pending verify_empty team proposal and verify re-running `propose` prunes it
+            with conn:
+                upsert_proposal(
+                    conn,
+                    proposal_key="team_dark_stormy:people:whole",
+                    clip_id="team_dark_stormy",
+                    topic="people",
+                    scope_kind="verify_empty",
+                    tier="high_confidence",
+                    rung_used=1,
+                    confidence=0.9,
+                    proposed_payload={"review_status": {"people": "complete"}},
+                    signals={"bucket": "team"},
+                )
+
+            # 3. Human accepts first_name_couple, and edits ambig_coline_tom -> live-upgrades ambig_coline_tom_2!
             _record_decision_and_learn(
                 conn,
                 repo_root=root,
                 proposal_key="first_name_couple:people:whole",
-                action="accepted",
-                review_status="complete",
-            )
-            _record_decision_and_learn(
-                conn,
-                repo_root=root,
-                proposal_key="team_dark_stormy:people:whole",
                 action="accepted",
                 review_status="complete",
             )
@@ -239,6 +266,12 @@ class TestReEntrantMultiTopicWorkflow(unittest.TestCase):
                 "SELECT decision FROM proposals WHERE proposal_key = 'ambig_coline_tom:people:whole'"
             ).fetchone()["decision"]
             self.assertEqual(dec_after, "revised")
+            # Legacy pending verify_empty team proposal was pruned!
+            self.assertIsNone(
+                conn.execute(
+                    "SELECT 1 FROM proposals WHERE proposal_key = 'team_dark_stormy:people:whole'"
+                ).fetchone()
+            )
 
             # 5. Add two aerial windows on first_name_couple: accept w1, leave w2 pending -> apply must set aerials: partial!
             with conn:
@@ -307,7 +340,7 @@ class TestReEntrantMultiTopicWorkflow(unittest.TestCase):
 
             fm_team, _ = load_frontmatter(root / "_clips" / "team_dark_stormy.md")
             self.assertNotIn("people", fm_team)
-            self.assertEqual(fm_team["review_status"], {"people": "complete"})
+            self.assertNotIn("review_status", fm_team)
 
             # 7. Simulate a second contributor cloning the repo without .tagging/workspace.sqlite3:
             #    status auto-rebuilds SQLite from _clips/*.md and scripts/tagging/data/*.yml!
@@ -316,7 +349,7 @@ class TestReEntrantMultiTopicWorkflow(unittest.TestCase):
             sync_workspace(conn_clone, root)
             dash = get_status_dashboard(conn_clone, topic_filter="people")
             conn_clone.close()
-            self.assertEqual(dash["topics"][0]["complete"], 3)
+            self.assertEqual(dash["topics"][0]["complete"], 2)
 
             # 8. Validate all clips pass CI validator
             ps_mod = load_parse_submission_module(root)
@@ -722,6 +755,281 @@ class TestReEntrantMultiTopicWorkflow(unittest.TestCase):
                 self.assertEqual(apply_res["errors"], [])
                 self.assertEqual(apply_res["created_stubs"].count("_people/kali_henson.md"), 1)
                 self.assertEqual(apply_res["created_stubs"].count("_people/austin_neverman.md"), 1)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+    def test_corpus_partial_matching_and_web_results_escalation(self) -> None:
+        from unittest import mock
+        from scripts.tagging.gemini import GeminiValidator
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _seed_temp_repo(root)
+            # Add corpus people including hyphenated given name & multiple Michaels
+            (root / "_people" / "margaux_dours.md").write_text("---\nlayout: post\ntitle: Margaux Dours\n---\n", encoding="utf-8")
+            (root / "_people" / "jean_philippe_delort.md").write_text(
+                "---\nlayout: post\ntitle: Jean-Philippe Delort\n---\n", encoding="utf-8"
+            )
+            (root / "_people" / "michael_grosser.md").write_text(
+                "---\nlayout: post\ntitle: Michael Grosser\n---\n", encoding="utf-8"
+            )
+            (root / "_people" / "michael_faltesek.md").write_text(
+                "---\nlayout: post\ntitle: Michael Faltesek\n---\n", encoding="utf-8"
+            )
+            # Tag michael_grosser on an ilhc_2022 clip so event-roster tie-breaking prefers him at ilhc_2022
+            (root / "_clips" / "tagged_mg.md").write_text(
+                "---\nlayout: post\ntitle: Michael Grosser Demo\nyoutube_id: 11111111111\n"
+                "event: ilhc_2022\npeople:\n- michael_grosser\nreview_status:\n  people: complete\n---\n",
+                encoding="utf-8",
+            )
+            # Hyphenated first-name clip: must match jean_philippe_delort, NOT create a 1-token `jean_philippe` stub!
+            (root / "_clips" / "hyphen_jp.md").write_text(
+                "---\nlayout: post\ntitle: '3rd Place: Margaux & Jean-Philippe - All-Star Classic Lindy Hop - ILHC 2022'\n"
+                "youtube_id: 22222222222\nevent: ilhc_2022\nclip_type: competition\n---\n",
+                encoding="utf-8",
+            )
+            # Nickname + event-roster partial match ("Mike" -> michael_grosser at ilhc_2022) + unmatched first name ("Ioanna")
+            (root / "_clips" / "partial_ioanna_mike.md").write_text(
+                "---\nlayout: post\ntitle: '1st Place: Ioanna & Mike - Open Draw Finals - ILHC 2022'\n"
+                "youtube_id: 33333333333\nevent: ilhc_2022\nclip_type: competition\n---\n",
+                encoding="utf-8",
+            )
+
+            db_path = root / ".tagging" / "workspace.sqlite3"
+            self.assertEqual(
+                tag_clips.main(["propose", "--topic", "people", "--db", str(db_path), "--root-dir", str(root)]),
+                0,
+            )
+
+            conn = open_workspace_db(db_path)
+            jp_row = conn.execute(
+                "SELECT tier, proposed_payload_json FROM proposals WHERE proposal_key = 'hyphen_jp:people:whole'"
+            ).fetchone()
+            self.assertEqual(jp_row["tier"], "partnership_inferred")
+            jp_pay = json.loads(jp_row["proposed_payload_json"])
+            self.assertEqual(jp_pay["global"]["people"], ["margaux_dours", "jean_philippe_delort"])
+            self.assertNotIn("new_stubs", jp_pay)
+
+            im_row = conn.execute(
+                "SELECT tier, proposed_review_status, proposed_payload_json, signals_json "
+                "FROM proposals WHERE proposal_key = 'partial_ioanna_mike:people:whole'"
+            ).fetchone()
+            self.assertEqual(im_row["tier"], "needs_escalation")
+            self.assertEqual(im_row["proposed_review_status"], "partial")
+            im_pay = json.loads(im_row["proposed_payload_json"])
+            self.assertEqual(im_pay["global"]["people"], ["michael_grosser"])
+            im_sig = json.loads(im_row["signals_json"])
+            self.assertEqual(im_sig["unmatched_tokens"], ["Ioanna"])
+            mike_opts = [o["id"] for o in im_sig["slot_candidates"][1]["options"]]
+            self.assertIn("michael_grosser", mike_opts)
+            self.assertIn("michael_faltesek", mike_opts)
+
+            # Test `--escalate web` Google Search event competition results grounding
+            captured_payloads: list[dict] = []
+
+            def fake_rest_json(self_gem: GeminiValidator, method: str, url: str, payload: dict | None = None, timeout: int = 120) -> dict:
+                captured_payloads.append(payload or {})
+                return {
+                    "output_text": json.dumps(
+                        {
+                            "matched_in_results": True,
+                            "identified_full_names": ["Ioanna Papadopoulou", "Michael Grosser"],
+                            "unresolved_first_names": [],
+                            "matched_result_entry": "Open Draw Finals — 1st Place: Ioanna Papadopoulou & Michael Grosser",
+                            "source_url": "https://ilhc.com/2022-results",
+                            "evidence": "Listed under ILHC 2022 Open Draw Finals 1st Place on ilhc.com.",
+                        }
+                    ),
+                    "steps": [
+                        {
+                            "type": "model_output",
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": "{}",
+                                    "annotations": [{"url": "https://ilhc.com/2022-results", "title": "ILHC 2022 Results"}],
+                                }
+                            ],
+                        }
+                    ],
+                    "usage": {"total_tokens": 420},
+                }
+
+            with mock.patch.object(GeminiValidator, "_rest_json", new=fake_rest_json):
+                ks = load_knowledge_store(root)
+                gem = GeminiValidator(conn, "test-dummy-key")
+                run_proposer_for_topic(
+                    conn,
+                    ks,
+                    topic="people",
+                    repo_root=root,
+                    event_id="ilhc_2022",
+                    escalate="web",
+                    gemini=gem,
+                )
+
+            self.assertTrue(any({"type": "google_search"} in (p.get("tools") or []) for p in captured_payloads))
+            self.assertTrue(any("competition results" in str(p.get("input", "")).lower() for p in captured_payloads))
+
+            im_after = conn.execute(
+                "SELECT tier, proposed_review_status, proposed_payload_json, signals_json "
+                "FROM proposals WHERE proposal_key = 'partial_ioanna_mike:people:whole'"
+            ).fetchone()
+            self.assertEqual(im_after["tier"], "gemini_verified")
+            self.assertEqual(im_after["proposed_review_status"], "complete")
+            im_after_pay = json.loads(im_after["proposed_payload_json"])
+            self.assertEqual(im_after_pay["global"]["people"], ["ioanna_papadopoulou", "michael_grosser"])
+            self.assertEqual(
+                json.loads(im_after["signals_json"])["gemini_web_results"]["source_url"],
+                "https://ilhc.com/2022-results",
+            )
+            conn.close()
+
+    def test_backup_video_range_streaming_and_yt_cookies_metadata_fetch(self) -> None:
+        from http.server import ThreadingHTTPServer
+        import threading
+        from unittest import mock
+        import urllib.error
+        import urllib.request
+        from scripts.tagging.db import resolve_yt_cookies_path
+        from scripts.tagging.review_ui import StudioHandler
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _seed_temp_repo(root)
+            (root / "backup").mkdir()
+            sample_bytes = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+            # Seed local backup file for `first_name_couple` (youtube_id: bbbbbbbbbbb)
+            (root / "backup" / "bbbbbbbbbbb.mp4").write_bytes(sample_bytes)
+
+            cookies_file = root / "yt-cookies.txt"
+            cookies_file.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+            self.assertEqual(resolve_yt_cookies_path(cookies_file), cookies_file)
+            # Missing cookies file must never fail — gracefully returns None
+            self.assertIsNone(resolve_yt_cookies_path(root / "nonexistent-cookies.txt"))
+            self.assertIsNone(resolve_yt_cookies_path(None, use_default=False))
+
+            db_path = root / ".tagging" / "workspace.sqlite3"
+            self.assertEqual(
+                tag_clips.main(["propose", "--topic", "people", "--db", str(db_path), "--root-dir", str(root)]),
+                0,
+            )
+
+            class LocalHandler(StudioHandler):
+                pass
+
+            LocalHandler.db_path = db_path
+            LocalHandler.repo_root = root
+            LocalHandler.initial_topic = "people"
+            LocalHandler.initial_event = ""
+            LocalHandler.auth_token = None
+            LocalHandler.cookies_path = cookies_file
+            LocalHandler.use_default_cookies = False
+
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), LocalHandler)
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                # 1. /api/items exposes has_local_backup + local_backup_ext
+                items_resp = json.loads(
+                    urllib.request.urlopen(
+                        f"http://127.0.0.1:{port}/api/items?topic=people&view=pending", timeout=5
+                    ).read().decode("utf-8")
+                )
+                with_backup = next(x for x in items_resp["items"] if x["clip_id"] == "first_name_couple")
+                without_backup = next(x for x in items_resp["items"] if x["clip_id"] == "ambig_coline_tom")
+                self.assertTrue(with_backup["has_local_backup"])
+                self.assertEqual(with_backup["local_backup_ext"], ".mp4")
+                self.assertFalse(without_backup["has_local_backup"])
+
+                # 2. Full 200 OK stream + 206 Partial Content Range stream + 416 invalid range + 404 missing backup
+                with urllib.request.urlopen(
+                    f"http://127.0.0.1:{port}/api/backup-video/first_name_couple", timeout=5
+                ) as full_r:
+                    self.assertEqual(full_r.status, 200)
+                    self.assertEqual(full_r.headers.get("Accept-Ranges"), "bytes")
+                    self.assertEqual(full_r.read(), sample_bytes)
+
+                range_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/backup-video/first_name_couple",
+                    headers={"Range": "bytes=4-9"},
+                )
+                with urllib.request.urlopen(range_req, timeout=5) as part_r:
+                    self.assertEqual(part_r.status, 206)
+                    self.assertEqual(part_r.headers.get("Content-Range"), f"bytes 4-9/{len(sample_bytes)}")
+                    self.assertEqual(part_r.read(), b"456789")
+
+                bad_range = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/backup-video/first_name_couple",
+                    headers={"Range": "bytes=999-1005"},
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx_416:
+                    urllib.request.urlopen(bad_range, timeout=5)
+                self.assertEqual(ctx_416.exception.code, 416)
+                ctx_416.exception.close()
+
+                with self.assertRaises(urllib.error.HTTPError) as ctx_404:
+                    urllib.request.urlopen(f"http://127.0.0.1:{port}/api/backup-video/ambig_coline_tom", timeout=5)
+                self.assertEqual(ctx_404.exception.code, 404)
+                ctx_404.exception.close()
+
+                # 3. POST /api/fetch-yt passes cookies_path to fetch_yt_description and upgrades pending first-name clip
+                seen_cookies: list[Path | None] = []
+
+                def fake_fetch_yt(yt_id: str, *, cookies_path: Path | None = None, repo_root: Path = root):
+                    seen_cookies.append(cookies_path)
+                    if yt_id == "ccccccccccc":
+                        return (
+                            {
+                                "description": "Dancers: Coline Morel and Tom Dupont at ILHC 2022.",
+                                "duration_sec": 120,
+                                "channel": "ILHC",
+                                "chapters": [],
+                            },
+                            None,
+                        )
+                    return ({"description": "", "duration_sec": 90, "channel": "ILHC", "chapters": []}, None)
+
+                with mock.patch("scripts.tagging.review_ui.fetch_yt_description", side_effect=fake_fetch_yt):
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/fetch-yt",
+                        data=json.dumps({"event_id": "ilhc_2022", "limit": 10}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    yt_res = json.loads(urllib.request.urlopen(req, timeout=5).read().decode("utf-8"))
+
+                self.assertTrue(all(c == cookies_file for c in seen_cookies))
+                self.assertEqual(yt_res["cookies_used"], str(cookies_file))
+                self.assertGreaterEqual(yt_res["auto_upgraded"], 1)
+
+                # If yt-cookies.txt is later removed while the server is running, /api/fetch-yt still works cleanly
+                cookies_file.unlink()
+                seen_cookies.clear()
+                with mock.patch("scripts.tagging.review_ui.fetch_yt_description", side_effect=fake_fetch_yt):
+                    req2 = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/fetch-yt",
+                        data=json.dumps({"limit": 10}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    yt_res2 = json.loads(urllib.request.urlopen(req2, timeout=5).read().decode("utf-8"))
+                self.assertIsNone(yt_res2["cookies_used"])
+                self.assertTrue(all(c is None for c in seen_cookies))
+
+                upgraded_items = json.loads(
+                    urllib.request.urlopen(
+                        f"http://127.0.0.1:{port}/api/items?topic=people&view=pending", timeout=5
+                    ).read().decode("utf-8")
+                )["items"]
+                coline_row = next(x for x in upgraded_items if x["clip_id"] == "ambig_coline_tom")
+                self.assertEqual(coline_row["tier"], "high_confidence")
+                self.assertEqual(
+                    coline_row["effective_payload"]["global"]["people"],
+                    ["coline_morel", "tom_dupont"],
+                )
             finally:
                 srv.shutdown()
                 srv.server_close()
