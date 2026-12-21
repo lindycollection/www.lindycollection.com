@@ -23,8 +23,8 @@ jobs:
         python-version: ${{ matrix.python-version }}
     - name: Install Prerequisites
       run: sudo apt-get install python3-setuptools
-    - name: Install ghrocker
-      run: pip install ghrocker pyyaml
+    - name: Install ghrocker and precompute dependencies
+      run: pip install ghrocker pyyaml libsass
     - name: Precompute derived site data
       run: python3 scripts/precompute_data.py
     - name: Invoke ghrocker to test regular build

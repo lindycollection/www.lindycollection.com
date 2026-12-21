@@ -106,6 +106,7 @@ Before committing, run the standard pre-commit Jekyll build check per [`AGENTS.m
 
 ```bash
 source ../lcvenv/bin/activate
+python3 scripts/precompute_data.py
 ghrocker . --build-only --mode non-interactive
 ```
 

@@ -73,6 +73,9 @@ __pycache__/
 *.py[cod]
 _pr_screenshots/
 _data/person_partners.json
+_includes/main.css
+assets/css/main.css
+assets/css/maps/
 
 # Local re-entrant tagging SQLite workspace (unreviewed proposals & API caches)
 .tagging/

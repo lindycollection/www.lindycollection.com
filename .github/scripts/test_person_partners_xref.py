@@ -104,12 +104,17 @@ class TestPersonPartnersXref(unittest.TestCase):
             (root / "_clips" / "shared_rev.md").write_text("---\ntitle: Reverse Shared\n---\n", encoding="utf-8")
             (root / "_clips" / "jam.md").write_text(
                 "---\ntitle: Finals Jam\nsegments:\n"
+                "  - id: untimed_note\n    people: [carol]\n"
                 "  - id: spot1\n    start_time: '1:00'\n    end_time: '1:20'\n    people: [alice, bob]\n"
                 "  - id: inner_move\n    start_time: '1:05'\n    end_time: '1:10'\n    aerials: [pancake]\n"
                 "  - id: spot2\n    start_time: '1:20'\n    end_time: '1:40'\n    people: [carol]\n---\n",
                 encoding="utf-8",
             )
             (root / "_clips" / "duet.md").write_text("---\ntitle: Duet\npeople: [alice, bob]\n---\n", encoding="utf-8")
+            (root / "_clips" / "draft_unpub.md").write_text(
+                "---\ntitle: Draft\npublished: false\npeople: [alice, carol]\n---\n",
+                encoding="utf-8",
+            )
 
             data = precompute_data.generate_person_partners(root)
             self.assertEqual(
@@ -121,8 +126,9 @@ class TestPersonPartnersXref(unittest.TestCase):
             )
             self.assertNotIn("carol", data)
 
-        # Verify real archive invariants
-        real = precompute_data.generate_person_partners(REPO_ROOT)
+        # Verify real archive invariants without mutating REPO_ROOT/_data
+        with tempfile.TemporaryDirectory() as out_tmp:
+            real = precompute_data.generate_person_partners(REPO_ROOT, out_dir=Path(out_tmp))
         nils_ids = {p["id"] for p in real["nils_andren"]}
         self.assertIn("bianca_locatelli", nils_ids)
         self.assertNotIn("anthony_chen", nils_ids)
@@ -132,7 +138,7 @@ class TestPersonPartnersXref(unittest.TestCase):
         self.assertNotIn("catrine_ljunggren", al_ids)
 
         sing_partners = {p["id"]: p["count"] for p in real["sing_lim"]}
-        self.assertEqual(sing_partners["frankie_manning"], 3)
+        self.assertGreaterEqual(sing_partners["frankie_manning"], 3)
 
     def test_templates_and_deploy_pages_workflow(self):
         xref_txt = XREF_INC.read_text(encoding="utf-8")

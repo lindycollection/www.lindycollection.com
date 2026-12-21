@@ -41,7 +41,7 @@ if TYPE_CHECKING:
     from PIL import Image
 
 STYLE_OR_LAYOUT_PREFIXES = ("_sass/", "_layouts/", "_includes/", "_js/", "assets/css/", "assets/js/")
-STYLE_OR_LAYOUT_FILES = {"_config.yml"}
+STYLE_OR_LAYOUT_FILES = {"_config.yml", "scripts/precompute_data.py"}
 CATEGORY_URLS = {
     "/routines/",
     "/historical_clips/",

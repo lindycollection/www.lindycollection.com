@@ -655,8 +655,17 @@ class TestRoutineVisualizerJS(unittest.TestCase):
         self.assertFalse(res["afterExitActive"])
         self.assertEqual(res["replacedUrl"], "/clips/demo/")
 
-    def test_fixed_hud_adaptive_font_sizing_poster_curtain_and_no_progress_slideback(self):
-        compiled_css = (REPO_ROOT / "_includes" / "main.css").read_text(encoding="utf-8")
+    def test_routine_visualizer_compiled_css_rules(self):
+        try:
+            import sass
+        except ImportError:
+            self.skipTest("libsass not installed")
+
+        compiled_css = sass.compile(
+            filename=str(REPO_ROOT / "_sass" / "main.scss"),
+            output_style="compressed",
+            include_paths=[str(REPO_ROOT / "_sass")],
+        )
         # Progress fill must not have a width transition so bar-to-bar wrap is instantaneous
         self.assertIn(".routine-teleprompter__progress-fill{height:100%;width:0;background-color:#38bdf8}", compiled_css)
         # Practice Mode HUD must enforce fixed height
@@ -664,8 +673,11 @@ class TestRoutineVisualizerJS(unittest.TestCase):
         self.assertIn("height:122px", compiled_css)
         self.assertIn("height:132px", compiled_css)
         # [hidden] attribute must override flex/inline-flex on chips, spotlight chip rows, and HUD badges
-        self.assertIn(".lc-chip[hidden]{display:none !important}", compiled_css.replace("none!important", "none !important"))
-        self.assertIn(".spotlight-card__chips[hidden]{display:none !important}", compiled_css.replace("none!important", "none !important"))
+        normalized_css = compiled_css.replace("none!important", "none !important")
+        self.assertIn(".lc-chip[hidden]{display:none !important}", normalized_css)
+        self.assertIn(".spotlight-card__chips[hidden]{display:none !important}", normalized_css)
+
+    def test_fixed_hud_adaptive_font_sizing_poster_curtain_and_no_progress_slideback(self):
 
         res = _run_js_harness(
             """
