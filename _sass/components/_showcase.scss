@@ -57,7 +57,7 @@
 }
 
 .home-header {
-  margin-top: 3.75rem;
+  margin-top: $header-height-mobile;
   background-color: $bg-color;
   border-top: 1px solid $border;
   border-bottom: 1px solid $border;
@@ -66,6 +66,10 @@
 
   @include breakpoint($md) {
     padding: 1.625rem 0 1.5rem;
+  }
+
+  @include breakpoint($lg) {
+    margin-top: $header-height;
   }
 }
 
