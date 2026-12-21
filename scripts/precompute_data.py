@@ -1051,6 +1051,121 @@ def generate_backlinks(
     return output
 
 
+def generate_homepage_showcase(
+    project_dir: Path = PROJECT_DIR,
+    *,
+    archive: Optional[Archive] = None,
+    entity_index: Optional[dict[str, Any]] = None,
+    out_dir: Optional[Path] = None,
+) -> dict[str, Any]:
+    arc = archive or _load_archive(project_dir)
+    data_dir = out_dir if out_dir is not None else (project_dir / "_data")
+    ent_idx = entity_index or generate_entity_index(project_dir, archive=arc, out_dir=data_dir)
+
+    def _docs_for_group(gkey: str) -> list[EntityRecord]:
+        if gkey in ("historical_figures", "people"):
+            want_hist = gkey == "historical_figures"
+            return [
+                rec
+                for rec in arc.by_col["people"]
+                if rec.fm.get("layout") != "redirect" and rec.is_historical_figure == want_hist
+            ]
+        return [rec for rec in arc.by_col.get(gkey, ()) if rec.fm.get("layout") != "redirect"]
+
+    spotlight_specs = [
+        {"key": "jazz", "label": "Solo Jazz Move of the Day", "theme": "jazz"},
+        {"key": "historical_figures", "label": "Historical Figure of the Week", "theme": "figures"},
+        {"key": "routines", "label": "Routine of the Month", "theme": "routines"},
+    ]
+    spotlights: dict[str, list[dict[str, Any]]] = {}
+    active_spotlight_specs: list[dict[str, Any]] = []
+
+    for spec in spotlight_specs:
+        gkey = spec["key"]
+        items: list[dict[str, Any]] = []
+        for rec in _docs_for_group(gkey):
+            ent = ent_idx.get(rec.key, {})
+            fimg = ent.get("thumb_featured_img") or ""
+            yt = ent.get("thumb_youtube_id") or ""
+            thumb = f"/assets/img/posts/{fimg}_thumb.jpg" if fimg else (f"https://img.youtube.com/vi/{yt}/hqdefault.jpg" if yt else "")
+            excerpt = _strip_markdown_excerpt(str(rec.fm.get("summary") or rec.body or ""), rec.title, max_words=22)
+            item: dict[str, Any] = {"title": rec.title, "url": rec.url}
+            if thumb:
+                item["thumb"] = thumb
+            cc = ent.get("clip_count", 0)
+            sc = ent.get("segment_count", 0)
+            if cc > 0:
+                item["clips"] = cc
+            if sc > 0:
+                item["segments"] = sc
+            if excerpt:
+                item["excerpt"] = excerpt
+            if gkey == "routines":
+                if ent.get("has_choreography"):
+                    item["choreography"] = True
+                if ent.get("has_sync"):
+                    item["syncPractice"] = True
+            items.append(item)
+        if items:
+            spotlights[gkey] = items
+            active_spotlight_specs.append(dict(spec))
+
+    showcase_specs = [
+        ("jazz", "Solo Jazz", "/solo_jazz/", "jazz"),
+        ("routines", "Routines", "/routines/", "routines"),
+        ("historical_clips", "Historical Clips", "/historical_clips/", "historical-clips"),
+        ("historical_figures", "Historical Figures", "/historical_figures/", "historical-figures"),
+        ("people", "People", "/people/", "people"),
+        ("aerials", "Aerials", "/aerials/", "aerials"),
+        ("events", "Events", "/events/", "events"),
+    ]
+    categories: list[dict[str, Any]] = []
+    total_pages = 0
+    for ckey, ctitle, curl, ctheme in showcase_specs:
+        docs = _docs_for_group(ckey)
+        if not docs:
+            continue
+        cat_clips = 0
+        cat_segs = 0
+        topics: list[dict[str, Any]] = []
+        for rec in docs:
+            ent = ent_idx.get(rec.key, {})
+            cc = ent.get("clip_count", 0)
+            sc = ent.get("segment_count", 0)
+            cat_clips += cc
+            cat_segs += sc
+            t_item: dict[str, Any] = {"title": rec.title, "url": rec.url}
+            if cc > 0:
+                t_item["clips"] = cc
+            if sc > 0:
+                t_item["segments"] = sc
+            topics.append(t_item)
+        total_pages += len(topics)
+        categories.append(
+            {
+                "key": ckey,
+                "title": ctitle,
+                "url": curl,
+                "theme": ctheme,
+                "topic_count": len(topics),
+                "clip_count": cat_clips,
+                "segment_count": cat_segs,
+                "topics": topics,
+            }
+        )
+
+    output = {
+        "spotlight_specs": active_spotlight_specs,
+        "spotlights": spotlights,
+        "categories": categories,
+        "total_categories": len(categories),
+        "total_pages": total_pages,
+        "has_non_hist_people": len(_docs_for_group("people")) > 0,
+    }
+    _write_data_json(data_dir, "homepage_showcase.json", output)
+    return output
+
+
 def compile_css(project_dir: Path = PROJECT_DIR, *, dest_css: Optional[Path] = None) -> None:
     src_scss = project_dir / "_sass" / "main.scss"
     if not src_scss.exists():
@@ -1090,9 +1205,11 @@ def main(argv: Optional[list[str]] = None) -> None:
     partners = generate_person_partners(project_dir, archive=archive, out_dir=opts.out_dir)
     entities = generate_entity_index(project_dir, archive=archive, out_dir=opts.out_dir)
     backlinks = generate_backlinks(project_dir, archive=archive, out_dir=opts.out_dir)
+    showcase = generate_homepage_showcase(project_dir, archive=archive, entity_index=entities, out_dir=opts.out_dir)
     print(
         f"[DATA] Precomputed person_partners ({len(partners)}), entity_index ({len(entities) - 1}), "
-        f"and backlinks ({len(backlinks)}) in {time.time() - start:.3f}s."
+        f"backlinks ({len(backlinks)}), and homepage_showcase ({showcase['total_pages']} pages) "
+        f"in {time.time() - start:.3f}s."
     )
     if not opts.skip_css:
         compile_css(project_dir)
