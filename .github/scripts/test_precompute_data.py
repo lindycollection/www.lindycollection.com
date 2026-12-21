@@ -192,5 +192,36 @@ class TestPrecomputeHomepageShowcase(unittest.TestCase):
         self.assertIn("replace: '</', '<\\/'", inc_txt)
 
 
+class TestPrecomputeVideoTimelines(unittest.TestCase):
+    def test_multi_clip_swimlane_packing_and_unpublished_exclusion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "_clips").mkdir()
+            (root / "_clips" / "part1.md").write_text(
+                "---\ntitle: Part 1\nyoutube_id: VID123\nstart_time: 10\nend_time: 30\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "part2.md").write_text(
+                "---\ntitle: YouTube Video\nyoutube_id: VID123\nstart_time: 20\nend_time: 45\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "solo_plus_unpub_a.md").write_text(
+                "---\ntitle: Published Only\nyoutube_id: VID999\nstart_time: 0\nend_time: 20\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "solo_plus_unpub_b.md").write_text(
+                "---\ntitle: Draft Sibling\npublished: false\nyoutube_id: VID999\nstart_time: 20\nend_time: 40\n---\n",
+                encoding="utf-8",
+            )
+
+            vtl = precompute_data.generate_video_timelines(root)
+            self.assertNotIn("VID999", vtl)
+            self.assertIn("VID123", vtl)
+            self.assertEqual(vtl["VID123"]["other_count"], 1)
+            self.assertEqual(vtl["VID123"]["track_height"], 36)
+            self.assertEqual([it["top_px"] for it in vtl["VID123"]["items"]], [8, 20])
+            self.assertEqual(vtl["VID123"]["items"][1]["title"], "Part2")
+
+
 if __name__ == "__main__":
     unittest.main()

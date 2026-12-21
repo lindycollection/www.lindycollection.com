@@ -78,9 +78,9 @@ layout: compress
     {% endif %}
   {% endif %}
 
-  {% assign all_video_clips = nil %}
-  {% if page.collection == 'clips' and page.youtube_id and page.youtube_id != "" %}
-    {% assign all_video_clips = site.clips | where: "youtube_id", page.youtube_id %}
+  {% assign page_video_timeline = nil %}
+  {% if page.collection == 'clips' and page.youtube_id and page.youtube_id != "" and site.data.video_timelines %}
+    {% assign page_video_timeline = site.data.video_timelines[page.youtube_id] %}
   {% endif %}
 
   {% unless page.collection == 'clips' %}
@@ -264,8 +264,8 @@ layout: compress
             {% include people_timeline.html clip=page clip_people=page_clip_people %}
           {% endif %}
 
-          {% if all_video_clips and all_video_clips.size > 1 %}
-            {% include video_timeline.html clips=all_video_clips current_url=page.url %}
+          {% if page_video_timeline %}
+            {% include video_timeline.html timeline=page_video_timeline current_url=page.url %}
           {% endif %}
 
           {% include clip_view.html clips=effective_page_clips segments_by_clip=effective_segments_by_clip %}
