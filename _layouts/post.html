@@ -19,100 +19,15 @@ layout: compress
 
   {% include header.html %}
 
-  {% if page.id %}
-    {% assign check_str = page.id %}
-  {% else %}
-    {% assign check_str = page.url %}
-  {% endif %}
-  {% assign bl1 = nil %}
-  {% if page.collection == 'clips' %}
-    {% assign page_clip_stem = page.path | split: "/" | last | replace: ".md", "" %}
-    {% assign bl1 = site.documents | where_exp: "doc", "doc.clips" | where_exp: "doc", "doc.url != page.url" | where_exp: "doc", "doc.clips contains page_clip_stem" %}
-    {% assign bl1_non_people = bl1 | where_exp: "doc", "doc.collection != 'people'" %}
-    {% assign bl_pages = site.pages | where_exp: "doc", "doc.clips" | where_exp: "doc", "doc.clips contains page_clip_stem" %}
-    {% assign backlinks = bl1_non_people | concat: bl_pages | uniq %}
-    {% assign xref_docs = site.documents | where_exp: "doc", "doc.crossref" | where_exp: "doc", "doc.crossref_id" %}
-    {% for xdoc in xref_docs %}
-      {% assign xval = page[xdoc.crossref] %}
-      {% if xval %}
-        {% assign xval_fc = xval | jsonify | slice: 0, 1 %}
-        {% if xval_fc == "[" %}
-          {% if xval contains xdoc.crossref_id %}
-            {% assign xdoc_arr = xref_docs | where: "url", xdoc.url %}
-            {% assign backlinks = backlinks | concat: xdoc_arr | uniq %}
-          {% endif %}
-        {% elsif xval == xdoc.crossref_id %}
-          {% assign xdoc_arr = xref_docs | where: "url", xdoc.url %}
-          {% assign backlinks = backlinks | concat: xdoc_arr | uniq %}
-        {% endif %}
-      {% endif %}
-    {% endfor %}
-    {% assign clip_tag_cols = "aerials,routines,jazz,historical_clips,events" | split: "," %}
-    {% for ct_col in clip_tag_cols %}
-      {% if page[ct_col] %}
-        {% assign ct_fc = page[ct_col] | jsonify | slice: 0, 1 %}
-        {% if ct_fc == "[" %}{% assign ct_items = page[ct_col] %}{% else %}{% assign ct_items = page[ct_col] | append: "" | split: "~~~" %}{% endif %}
-        {% for ct_id_raw in ct_items %}
-          {% assign ct_id = ct_id_raw | append: "" | strip %}
-          {% for cand_bl in site[ct_col] %}
-            {% assign cand_bl_stem = cand_bl.path | split: "/" | last | replace: ".md", "" %}
-            {% if cand_bl_stem == ct_id or cand_bl.slug == ct_id or cand_bl.crossref_id == ct_id %}
-              {% assign cand_arr = site[ct_col] | where: "url", cand_bl.url %}
-              {% assign backlinks = backlinks | concat: cand_arr | uniq %}
-              {% break %}
-            {% endif %}
-          {% endfor %}
-        {% endfor %}
-      {% endif %}
-    {% endfor %}
-    {% if page.routine_sync and page.routine_sync.routine %}
-      {% assign rs_bl_id = page.routine_sync.routine | append: "" | strip %}
-      {% for cand_r in site.routines %}
-        {% assign cand_r_stem = cand_r.path | split: "/" | last | replace: ".md", "" %}
-        {% if cand_r_stem == rs_bl_id or cand_r.slug == rs_bl_id or cand_r.routine_data == rs_bl_id %}
-          {% assign cand_r_arr = site.routines | where: "url", cand_r.url %}
-          {% assign backlinks = backlinks | concat: cand_r_arr | uniq %}
-          {% break %}
-        {% endif %}
-      {% endfor %}
-    {% endif %}
-  {% elsif page.collection == 'people' %}
-    {% assign p_bl_stem = page.path | split: "/" | last | replace: ".md", "" %}
-    {% assign p_bl_slug = page.slug | default: p_bl_stem %}
-    {% assign p_hist_ref = "/historical_figures/" | append: p_bl_slug %}
-    {% assign p_peop_ref = "/people/" | append: p_bl_slug %}
-    {% assign bl_a = site.documents | where_exp: "doc", "doc.url != page.url" | where_exp: "doc", "doc.collection != 'clips'" | where_exp: "doc", "doc.content contains p_hist_ref" %}
-    {% assign bl_b = site.documents | where_exp: "doc", "doc.url != page.url" | where_exp: "doc", "doc.collection != 'clips'" | where_exp: "doc", "doc.content contains p_peop_ref" %}
-    {% assign backlinks = bl_a | concat: bl_b | uniq %}
-  {% else %}
-    {% assign backlinks = site.documents | where_exp: "doc", "doc.url != page.url" | where_exp: "doc", "doc.collection != 'clips'" | where_exp: "doc", "doc.content contains check_str" %}
-    {% assign is_move_col = false %}
-    {% if page.collection == 'jazz' or page.collection == 'aerials' %}
-      {% assign is_move_col = true %}
-    {% endif %}
-    {% if is_move_col and site.data.routines %}
-      {% assign mv_bl_stem = page.path | split: "/" | last | replace: ".md", "" | downcase %}
-      {% assign mv_bl_title = page.title | default: "" | strip | downcase %}
-      {% assign mv_tok_stem = '"' | append: mv_bl_stem | append: '"' %}
-      {% assign mv_tok_title = '"' | append: mv_bl_title | append: '"' %}
-      {% for r_doc in site.routines %}
-        {% assign r_stem = r_doc.path | split: "/" | last | replace: ".md", "" %}
-        {% assign r_dkey = r_doc.routine_data | default: r_doc.slug | default: r_stem %}
-        {% assign r_data_obj = site.data.routines[r_dkey] %}
-        {% if r_data_obj %}
-          {% assign r_json_low = r_data_obj | jsonify | downcase %}
-          {% assign mv_matched = false %}
-          {% if r_json_low contains mv_tok_stem %}
-            {% assign mv_matched = true %}
-          {% elsif mv_bl_title != "" and r_json_low contains mv_tok_title %}
-            {% assign mv_matched = true %}
-          {% endif %}
-          {% if mv_matched %}
-            {% assign r_doc_arr = site.routines | where: "url", r_doc.url %}
-            {% assign backlinks = backlinks | concat: r_doc_arr | uniq %}
-          {% endif %}
-        {% endif %}
-      {% endfor %}
+  {% assign backlinks = nil %}
+  {% assign page_clip_people = nil %}
+  {% if page.collection and site.data.backlinks %}
+    {% assign bl_stem = page.path | split: "/" | last | replace: ".md", "" %}
+    {% assign bl_key = page.collection | append: "/" | append: bl_stem %}
+    {% assign bl_entry = site.data.backlinks[bl_key] %}
+    {% if bl_entry %}
+      {% assign backlinks = bl_entry.refs %}
+      {% assign page_clip_people = bl_entry.people %}
     {% endif %}
   {% endif %}
 
@@ -346,7 +261,7 @@ layout: compress
 
           {% if page.collection == 'clips' %}
             {% include video_segments_timeline.html clip=page %}
-            {% include people_timeline.html clip=page backlink_docs=bl1 %}
+            {% include people_timeline.html clip=page clip_people=page_clip_people %}
           {% endif %}
 
           {% if all_video_clips and all_video_clips.size > 1 %}

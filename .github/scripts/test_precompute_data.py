@@ -106,5 +106,60 @@ class TestPrecomputeEntityIndex(unittest.TestCase):
             self.assertIn(cslug, self.real_arc.clips_by_slug)
 
 
+class TestPrecomputeBacklinks(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.real_arc = precompute_data._load_archive(REPO_ROOT)
+
+    def test_synthetic_backlinks_leaf_yaml_matching_solo_jazz_links_and_pruning(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "_jazz").mkdir()
+            (root / "_routines").mkdir()
+            (root / "_data" / "routines").mkdir(parents=True)
+            (root / "_people").mkdir()
+            (root / "_clips").mkdir()
+
+            # Move named "note" must NOT false-match YAML dict key `note:` unless used as a leaf value
+            (root / "_jazz" / "note.md").write_text("---\ntitle: Note\n---\n", encoding="utf-8")
+            (root / "_jazz" / "boogie_back.md").write_text("---\ntitle: Boogie Back\n---\n", encoding="utf-8")
+            (root / "_routines" / "shim_sham.md").write_text(
+                "---\ntitle: Shim Sham\n---\nIncludes [Boogie](/solo_jazz/boogie_back/).",
+                encoding="utf-8",
+            )
+            (root / "_data" / "routines" / "shim_sham.yml").write_text(
+                "bars:\n  - move: Boogie Back\n    note: Clap on 8\n",
+                encoding="utf-8",
+            )
+            (root / "_people" / "alice.md").write_text("---\ntitle: Alice\n---\n", encoding="utf-8")
+            (root / "_clips" / "demo.md").write_text(
+                "---\ntitle: Demo\npeople:\n  - id: alice\n    role: Leader\n  - guest_dancer\n---\n",
+                encoding="utf-8",
+            )
+
+            bl = precompute_data.generate_backlinks(root)
+            self.assertNotIn("jazz/note", bl)
+            self.assertEqual(bl["jazz/boogie_back"]["refs"], [{"url": "/routines/shim_sham/", "title": "Shim Sham", "collection": "routines"}])
+            self.assertNotIn("refs", bl["clips/demo"])
+            self.assertEqual(
+                bl["clips/demo"]["people"],
+                [
+                    {"title": "Alice", "url": "/people/alice/", "role": "Leader"},
+                    {"title": "Guest Dancer"},
+                ],
+            )
+
+    def test_real_archive_backlinks_invariants(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bl = precompute_data.generate_backlinks(REPO_ROOT, archive=self.real_arc, out_dir=Path(tmp))
+        fc_people = [p["title"] for p in bl["clips/frankie_chazz_shim_sham"]["people"]]
+        self.assertIn("Frankie Manning", fc_people)
+        self.assertIn("Chazz Young", fc_people)
+        shim_refs = {r["url"] for r in bl["routines/shim_sham"]["refs"]}
+        self.assertIn("/historical_figures/leonard_reed/", shim_refs)
+        boogie_refs = {r["url"] for r in bl["jazz/boogie_back"]["refs"]}
+        self.assertIn("/routines/shim_sham/", boogie_refs)
+
+
 if __name__ == "__main__":
     unittest.main()
