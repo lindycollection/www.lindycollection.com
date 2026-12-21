@@ -29,8 +29,6 @@
   if (!bar) { return; }
   var btns = bar.querySelectorAll("[data-partner-id]");
   var pills = bar.querySelectorAll("[data-partner-pill]");
-  var cards = document.querySelectorAll(".clip-cards-grid .clip-preview-card[data-clip-slug]");
-  var subtitle = document.querySelector("[data-clips-filter-subtitle]");
   var activeId = "all";
   var btnById = {};
   for (var i = 0; i < btns.length; i++) {
@@ -50,6 +48,8 @@
   }
 
   function apply(targetId, syncUrl) {
+    var cards = document.querySelectorAll(".clip-cards-grid .clip-preview-card[data-clip-slug]");
+    var subtitle = document.querySelector("[data-clips-filter-subtitle]");
     activeId = (targetId && targetId !== "all" && btnById[targetId]) ? targetId : "all";
     var btn = btnById[activeId];
     var allowed = activeId === "all" ? null : (" " + (btn.getAttribute("data-partner-clips") || "") + " ");
@@ -66,6 +66,9 @@
       var slug = cards[c].getAttribute("data-clip-slug") || "";
       var vis = !allowed || allowed.indexOf(" " + slug + " ") !== -1;
       cards[c].hidden = !vis;
+      if (cards[c].style) {
+        cards[c].style.display = vis ? "flex" : "none";
+      }
       if (vis) { shown++; }
     }
     if (subtitle) {
@@ -86,9 +89,17 @@
     });
   }
 
-  var m = (window.location && window.location.search || "").match(/(?:^\?|&)partner=([^&]*)/);
-  if (m && m[1]) {
-    apply(decodeURIComponent(m[1]), false);
+  function initFromUrl() {
+    var m = (window.location && window.location.search || "").match(/(?:^\?|&)partner=([^&]*)/);
+    if (m && m[1]) {
+      apply(decodeURIComponent(m[1]), false);
+    }
+  }
+
+  if (document.readyState === "loading" && document.addEventListener) {
+    document.addEventListener("DOMContentLoaded", initFromUrl);
+  } else {
+    initFromUrl();
   }
 })();
 </script>
