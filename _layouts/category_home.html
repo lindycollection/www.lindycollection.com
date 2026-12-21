@@ -19,8 +19,6 @@ layout: compress
 
     {% include header.html %}
 
-
-
     <div class="hero--small">
       <div class="hero__wrap">
         <h1 class="hero__title">{{ page.title }}</h1>
@@ -41,115 +39,40 @@ layout: compress
 
           <section class="blog">
             <div class="container">
-              {% include prefetch_tagged_clips.html %}
-              {% assign clips_with_people = pf_clips_people %}
-              {% assign clips_with_segments = pf_clips_segments %}
               {% assign collection_posts = site[page.collection] %}
               {% if page.filter_historical_figure %}
                 {% assign collection_posts = collection_posts | where: "historical_figure", true %}
               {% endif %}
-              {% if page.filter_category and page.collection == 'people' %}
-                {% assign fcat_target = page.filter_category | downcase | strip %}
-                {% capture filtered_indices %}{% endcapture %}
-                {% for cand_p in collection_posts %}
-                  {% include person_categories_resolve.html person_doc=cand_p %}
-                  {% if resolved_person_categories contains fcat_target %}
-                    {% if filtered_indices == "" %}{% assign filtered_indices = forloop.index0 | append: "" %}{% else %}{% assign filtered_indices = filtered_indices | append: "," | append: forloop.index0 %}{% endif %}
-                  {% endif %}
-                {% endfor %}
-              {% endif %}
 
-              {% assign cat_filter_slugs_str = "" %}
-              {% assign cat_filter_labels_str = "" %}
-              {% assign cat_filter_counts_str = "" %}
-              {% assign cat_filter_attr = "" %}
-              {% assign show_cat_filter_bar = false %}
-              {% assign cat_filter_seen = "|" %}
-              {% if page.collection == 'people' %}
-                {% assign cat_filter_attr = "data-person-categories" %}
-                {% for p_item in collection_posts %}
-                  {% include person_categories_resolve.html person_doc=p_item %}
-                  {% for pc_slug in resolved_person_categories %}
-                    {% assign pc_tok = "|" | append: pc_slug | append: "|" %}
-                    {% unless cat_filter_seen contains pc_tok %}
-                      {% assign cat_filter_seen = cat_filter_seen | append: pc_slug | append: "|" %}
-                      {% assign pc_lbl = resolved_person_category_labels[forloop.index0] %}
-                      {% if cat_filter_slugs_str == "" %}
-                        {% assign cat_filter_slugs_str = pc_slug %}
-                        {% assign cat_filter_labels_str = pc_lbl %}
-                      {% else %}
-                        {% assign cat_filter_slugs_str = cat_filter_slugs_str | append: "," | append: pc_slug %}
-                        {% assign cat_filter_labels_str = cat_filter_labels_str | append: "|||" | append: pc_lbl %}
-                      {% endif %}
-                    {% endunless %}
-                  {% endfor %}
-                {% endfor %}
-                {% assign cat_filter_slugs = cat_filter_slugs_str | split: "," %}
-                {% assign cat_filter_labels = cat_filter_labels_str | split: "|||" %}
-                {% if cat_filter_slugs.size > 1 %}
-                  {% assign show_cat_filter_bar = true %}
-                {% endif %}
-              {% elsif page.collection == 'routines' %}
-                {% assign cat_filter_attr = "data-routine-features" %}
-                {% assign r_choreo_cnt = 0 %}
-                {% assign r_sync_cnt = 0 %}
-                {% for r_item in collection_posts %}
-                  {% include person_clips_resolve.html person_doc=r_item clips_with_people=clips_with_people clips_with_segments=clips_with_segments %}
-                  {% include routine_capabilities_resolve.html routine_doc=r_item ordered_clips=resolved_person_clips %}
-                  {% if resolved_routine_has_choreography %}
-                    {% assign r_choreo_cnt = r_choreo_cnt | plus: 1 %}
-                  {% endif %}
-                  {% if resolved_routine_has_sync %}
-                    {% assign r_sync_cnt = r_sync_cnt | plus: 1 %}
-                  {% endif %}
-                {% endfor %}
-                {% if r_choreo_cnt > 0 %}
-                  {% assign cat_filter_slugs_str = "choreography" %}
-                  {% assign cat_filter_labels_str = "Choreography" %}
-                  {% assign cat_filter_counts_str = r_choreo_cnt | append: "" %}
-                {% endif %}
-                {% if r_sync_cnt > 0 %}
-                  {% if cat_filter_slugs_str == "" %}
-                    {% assign cat_filter_slugs_str = "synchronized_practice" %}
-                    {% assign cat_filter_labels_str = "Synchronized Practice" %}
-                    {% assign cat_filter_counts_str = r_sync_cnt | append: "" %}
+              {% assign cf_group = nil %}
+              {% unless page.filter_category %}
+                {% if page.collection == 'people' %}
+                  {% if page.filter_historical_figure %}
+                    {% assign cf_group = "historical_figures" %}
                   {% else %}
-                    {% assign cat_filter_slugs_str = cat_filter_slugs_str | append: ",synchronized_practice" %}
-                    {% assign cat_filter_labels_str = cat_filter_labels_str | append: "|||Synchronized Practice" %}
-                    {% assign cat_filter_counts_str = cat_filter_counts_str | append: "," | append: r_sync_cnt %}
+                    {% assign cf_group = "people" %}
                   {% endif %}
+                {% elsif page.collection == 'routines' %}
+                  {% assign cf_group = "routines" %}
                 {% endif %}
-                {% assign cat_filter_slugs = cat_filter_slugs_str | split: "," %}
-                {% assign cat_filter_labels = cat_filter_labels_str | split: "|||" %}
-                {% assign cat_filter_counts = cat_filter_counts_str | split: "," %}
-                {% if cat_filter_slugs.size > 0 %}
-                  {% assign show_cat_filter_bar = true %}
-                {% endif %}
+              {% endunless %}
+
+              {% assign cf_meta = nil %}
+              {% if cf_group and site.data.entity_index and site.data.entity_index._category_filters %}
+                {% assign cf_meta = site.data.entity_index._category_filters[cf_group] %}
               {% endif %}
 
-              {% if show_cat_filter_bar %}
+              {% if cf_meta and cf_meta.pills and cf_meta.pills.size > 0 %}
               <div class="people-subcat-bar" role="group" aria-label="Filter items">
                 <span class="people-subcat-bar__label">Filter:</span>
                 <button type="button" class="people-subcat-btn is-active" data-subcat-filter="all" aria-pressed="true">
                   <span>All</span>
-                  <span class="people-subcat-btn__count">{{ collection_posts.size }}</span>
+                  <span class="people-subcat-btn__count">{{ cf_meta.total }}</span>
                 </button>
-                {% for f_slug in cat_filter_slugs %}
-                  {% assign f_lbl = cat_filter_labels[forloop.index0] %}
-                  {% if page.collection == 'routines' %}
-                    {% assign f_cnt = cat_filter_counts[forloop.index0] %}
-                  {% else %}
-                    {% assign f_cnt = 0 %}
-                    {% for p_item in collection_posts %}
-                      {% include person_categories_resolve.html person_doc=p_item %}
-                      {% if resolved_person_categories contains f_slug %}
-                        {% assign f_cnt = f_cnt | plus: 1 %}
-                      {% endif %}
-                    {% endfor %}
-                  {% endif %}
-                  <button type="button" class="people-subcat-btn" data-subcat-filter="{{ f_slug | escape }}" aria-pressed="false">
-                    <span>{{ f_lbl | escape }}</span>
-                    <span class="people-subcat-btn__count">{{ f_cnt }}</span>
+                {% for pill in cf_meta.pills %}
+                  <button type="button" class="people-subcat-btn" data-subcat-filter="{{ pill.slug | escape }}" aria-pressed="false">
+                    <span>{{ pill.label | escape }}</span>
+                    <span class="people-subcat-btn__count">{{ pill.count }}</span>
                   </button>
                 {% endfor %}
               </div>
@@ -157,30 +80,33 @@ layout: compress
 
               <div class="post-list" itemscope="" itemtype="https://schema.org/Blog">
                 {% if page.filter_category and page.collection == 'people' %}
-                  {% assign idx_arr = filtered_indices | split: "," %}
-                  {% for idx_s in idx_arr %}
-                    {% if idx_s != "" %}
-                      {% assign p_idx = idx_s | plus: 0 %}
-                      {% assign post = collection_posts[p_idx] %}
-                      {% include card.html clips_with_people=clips_with_people clips_with_segments=clips_with_segments %}
+                  {% assign fcat_target = page.filter_category | downcase | strip %}
+                  {% assign default_person_cats = "dancer" | split: "," %}
+                  {% for post in collection_posts %}
+                    {% assign cp_stem = post.path | split: "/" | last | replace: ".md", "" %}
+                    {% assign cp_key = "people/" | append: cp_stem %}
+                    {% assign cp_cats = default_person_cats %}
+                    {% if site.data.entity_index and site.data.entity_index[cp_key] and site.data.entity_index[cp_key].categories %}
+                      {% assign cp_cats = site.data.entity_index[cp_key].categories %}
+                    {% endif %}
+                    {% if cp_cats contains fcat_target %}
+                      {% include card.html %}
                     {% endif %}
                   {% endfor %}
                 {% else %}
                   {% for post in collection_posts %}
-                    {% include card.html clips_with_people=clips_with_people clips_with_segments=clips_with_segments %}
+                    {% include card.html %}
                   {% endfor %}
                 {% endif %}
-
-                <!-- {% include pagination.html %} -->
               </div>
 
-              {% if show_cat_filter_bar %}
+              {% if cf_meta and cf_meta.pills and cf_meta.pills.size > 0 %}
               <script>
               (function() {
-                var filterAttr = {{ cat_filter_attr | jsonify }};
+                var filterAttr = {{ cf_meta.attr | jsonify }};
                 var btns = document.querySelectorAll(".people-subcat-btn[data-subcat-filter]");
                 var cards = filterAttr ? document.querySelectorAll(".post-list .post-card[" + filterAttr + "]") : [];
-                if (!btns.length || !cards.length) return;
+                if (!btns.length || !cards.length) { return; }
                 for (var i = 0; i < btns.length; i++) {
                   btns[i].addEventListener("click", function() {
                     var target = this.getAttribute("data-subcat-filter");
@@ -209,7 +135,6 @@ layout: compress
       </div>
 
     </main>
-
 
     {% include footer.html %}
 

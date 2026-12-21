@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Unit tests for site-wide precomputed data indices and SCSS compilation."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+import sys
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+import precompute_data  # noqa: E402
+
+
+class TestPrecomputeEntityIndex(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.real_arc = precompute_data._load_archive(REPO_ROOT)
+
+    def test_synthetic_entity_index_published_filter_containment_and_frontmatter_edge_cases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "_people" / "historical_figures").mkdir(parents=True)
+            (root / "_aerials").mkdir()
+            (root / "_events").mkdir()
+            (root / "_routines").mkdir()
+            (root / "_data" / "routines").mkdir(parents=True)
+            (root / "_clips").mkdir()
+
+            (root / "_people" / "alice.md").write_text(
+                "---\ntitle: \"Alice --- Lindy Hopper\"\nclips:\n  - valid_clip\n  - typo_nonexistent\n  - unpub_clip\n---\nAlice bio.",
+                encoding="utf-8",
+            )
+            (root / "_people" / "historical_figures" / "cab.md").write_text(
+                "---\ntitle: Cab\ncategories: [musician]\n---\nBandleader.",
+                encoding="utf-8",
+            )
+            (root / "_aerials" / "pancake.md").write_text("---\ntitle: Pancake\n---\n", encoding="utf-8")
+            (root / "_events" / "ilhc.md").write_text(
+                "---\ntitle: ILHC\ncrossref: event\ncrossref_id: ilhc_2024\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_routines" / "shim_sham.md").write_text("---\ntitle: Shim Sham\n---\n", encoding="utf-8")
+            (root / "_data" / "routines" / "shim_sham.yml").write_text("bars:\n  - Tacky Annie\n", encoding="utf-8")
+
+            (root / "_clips" / "valid_clip.md").write_text(
+                "---\ntitle: Finals\nyoutube_id: YT111\nevent: ilhc_2024\n"
+                "routine_sync:\n  routine: shim_sham\n"
+                "subclips:\n"
+                "  - id: untimed_note\n    people: [cab]\n"
+                "  - id: spot1\n    start_time: '1:00'\n    end_time: '1:20'\n    people:\n      - name: Alice\n"
+                "  - id: inner_move\n    start_time: '1:05'\n    end_time: '1:10'\n    aerials: [pancake]\n"
+                "---\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "unpub_clip.md").write_text(
+                "---\ntitle: Unpublished\npublished: false\npeople: [alice]\n---\n",
+                encoding="utf-8",
+            )
+
+            arc = precompute_data._load_archive(root)
+            self.assertEqual(arc.entities["people/alice"].title, "Alice --- Lindy Hopper")
+
+            idx = precompute_data.generate_entity_index(root, archive=arc)
+            alice_ent = idx["people/alice"]
+            self.assertEqual(alice_ent["clips"], ["valid_clip"])
+            self.assertEqual(alice_ent["clip_count"], 1)
+            # Alice inherits inner_move (strictly inside spot1), NOT untimed_note
+            self.assertEqual([s["id"] for s in alice_ent["segments_by_clip"]["valid_clip"]], ["spot1", "inner_move"])
+            self.assertEqual(alice_ent["thumb_youtube_id"], "YT111")
+
+            # Untimed note segment must NOT act as an outer container for timed highlights
+            self.assertEqual([s["id"] for s in idx["people/cab"]["segments_by_clip"]["valid_clip"]], ["untimed_note"])
+
+            self.assertEqual(idx["events/ilhc"]["clips"], ["valid_clip"])
+            self.assertTrue(idx["routines/shim_sham"]["has_choreography"])
+            self.assertTrue(idx["routines/shim_sham"]["has_sync"])
+            self.assertIn("people", idx["_category_filters"])
+            self.assertEqual(len(idx["_category_filters"]["people"]["pills"]), 2)
+
+            # Duplicate stem across subdirectories must raise ValueError
+            (root / "_people" / "cab.md").write_text("---\ntitle: Duplicate Cab\n---\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                precompute_data._load_archive(root)
+
+    def test_real_archive_entity_index_invariants(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ent_idx = precompute_data.generate_entity_index(REPO_ROOT, archive=self.real_arc, out_dir=Path(tmp))
+
+        irina = ent_idx["people/irina_amzashvili"]
+        seg_ids = [s["id"] for s in irina["segments_by_clip"]["ch_2024_olf"]]
+        self.assertIn("irina_rafal_spot_1", seg_ids)
+        self.assertIn("pancake", seg_ids)
+
+        shim_sham = ent_idx["routines/shim_sham"]
+        self.assertTrue(shim_sham["has_choreography"])
+        self.assertTrue(shim_sham["has_sync"])
+
+        cab = ent_idx["people/cab_calloway"]
+        self.assertTrue(cab["is_historical_figure"])
+        self.assertEqual(cab["categories"], ["musician"])
+
+        # All indexed clips on frankie_manning must exist in published archive clips
+        frankie = ent_idx["people/frankie_manning"]
+        for cslug in frankie["clips"]:
+            self.assertIn(cslug, self.real_arc.clips_by_slug)
+
+
+if __name__ == "__main__":
+    unittest.main()

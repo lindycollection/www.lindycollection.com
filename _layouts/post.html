@@ -117,31 +117,41 @@ layout: compress
   {% endif %}
 
   {% assign effective_page_clips = page.clips %}
-  {% assign effective_clip_segments = "" %}
+  {% assign effective_segments_by_clip = nil %}
   {% assign effective_segment_count = 0 %}
   {% assign effective_partner_count = 0 %}
   {% assign effective_person_partners = nil %}
+  {% assign page_ent = nil %}
+  {% assign resolved_is_historical_figure = false %}
+  {% assign resolved_person_categories = "dancer" | split: "," %}
+  {% assign resolved_person_category_labels = "Dancer" | split: "," %}
+  {% assign resolved_routine_has_choreography = false %}
+  {% assign resolved_routine_has_sync = false %}
   {% unless page.collection == 'clips' %}
-    {% include prefetch_tagged_clips.html %}
-    {% include person_clips_resolve.html person_doc=page clips_with_people=pf_clips_people clips_with_segments=pf_clips_segments %}
-    {% if page.collection == 'people' %}
-      {% include person_categories_resolve.html person_doc=page %}
-      {% if site.data.person_partners %}
-        {% assign pp_stem = page.path | split: "/" | last | replace: ".md", "" %}
-        {% assign pp_key = page.person_id | default: page.slug | default: pp_stem | strip %}
-        {% assign effective_person_partners = site.data.person_partners[pp_key] %}
-        {% if effective_person_partners %}
-          {% assign effective_partner_count = effective_person_partners | size %}
-        {% endif %}
+    {% assign page_ent_stem = page.path | split: "/" | last | replace: ".md", "" %}
+    {% assign page_ent_key = page.collection | append: "/" | append: page_ent_stem %}
+    {% if site.data.entity_index %}
+      {% assign page_ent = site.data.entity_index[page_ent_key] %}
+    {% endif %}
+    {% if page_ent %}
+      {% assign effective_page_clips = page_ent.clips %}
+      {% assign effective_segments_by_clip = page_ent.segments_by_clip %}
+      {% assign effective_segment_count = page_ent.segment_count | default: 0 %}
+      {% if page.collection == 'people' %}
+        {% assign resolved_is_historical_figure = page_ent.is_historical_figure | default: false %}
+        {% assign resolved_person_categories = page_ent.categories %}
+        {% assign resolved_person_category_labels = page_ent.category_labels %}
+      {% elsif page.collection == 'routines' %}
+        {% assign resolved_routine_has_choreography = page_ent.has_choreography | default: false %}
+        {% assign resolved_routine_has_sync = page_ent.has_sync | default: false %}
       {% endif %}
     {% endif %}
-    {% if resolved_person_clips.size > 0 %}
-      {% assign effective_page_clips = resolved_person_clips %}
-    {% endif %}
-    {% assign effective_clip_segments = resolved_clip_segments %}
-    {% assign effective_segment_count = resolved_segment_count %}
-    {% if page.collection == 'routines' %}
-      {% include routine_capabilities_resolve.html routine_doc=page ordered_clips=effective_page_clips %}
+    {% if page.collection == 'people' and site.data.person_partners %}
+      {% assign pp_key = page.person_id | default: page.slug | default: page_ent_stem | strip %}
+      {% assign effective_person_partners = site.data.person_partners[pp_key] %}
+      {% if effective_person_partners %}
+        {% assign effective_partner_count = effective_person_partners | size %}
+      {% endif %}
     {% endif %}
   {% endunless %}
 
@@ -164,20 +174,10 @@ layout: compress
   <div class="hero" fetchpriority="high" data-bg="{{site.url}}/assets/img/posts/{{page.featured-img}}.jpg">
   {% else %}
     {% assign hero_bg_url = nil %}
-    {% if effective_page_clips and effective_page_clips.size > 0 %}
-      {% for clip_name in effective_page_clips %}
-        {% assign base_clip_name = clip_name | split: "#" | first %}
-        {% assign cand_clip = site.clips | where: 'slug', base_clip_name | first %}
-        {% if cand_clip %}
-          {% if cand_clip.featured-img %}
-            {% assign hero_bg_url = site.url | append: "/assets/img/posts/" | append: cand_clip.featured-img | append: ".jpg" %}
-            {% break %}
-          {% elsif cand_clip.youtube_id and cand_clip.youtube_id != "" %}
-            {% assign hero_bg_url = "https://img.youtube.com/vi/" | append: cand_clip.youtube_id | append: "/hqdefault.jpg" %}
-            {% break %}
-          {% endif %}
-        {% endif %}
-      {% endfor %}
+    {% if page_ent and page_ent.thumb_featured_img and page_ent.thumb_featured_img != "" %}
+      {% assign hero_bg_url = site.url | append: "/assets/img/posts/" | append: page_ent.thumb_featured_img | append: ".jpg" %}
+    {% elsif page_ent and page_ent.thumb_youtube_id and page_ent.thumb_youtube_id != "" %}
+      {% assign hero_bg_url = "https://img.youtube.com/vi/" | append: page_ent.thumb_youtube_id | append: "/hqdefault.jpg" %}
     {% endif %}
     {% if hero_bg_url %}
     <div class="hero" fetchpriority="high"
@@ -353,7 +353,7 @@ layout: compress
             {% include video_timeline.html clips=all_video_clips current_url=page.url %}
           {% endif %}
 
-          {% include clip_view.html clips=effective_page_clips clip_segments=effective_clip_segments %}
+          {% include clip_view.html clips=effective_page_clips segments_by_clip=effective_segments_by_clip %}
 
           {% include action_sidebar.html backlinks=backlinks top="80px" %}
 
