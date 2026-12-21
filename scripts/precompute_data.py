@@ -20,6 +20,13 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 TAG_COLLECTIONS = ("aerials", "routines", "jazz", "historical_clips", "events")
 ENTITY_COLLECTIONS = ("people", "aerials", "routines", "jazz", "historical_clips", "events", "posts")
 TIMELINE_PALETTE = ("#2563eb", "#059669", "#d97706", "#7c3aed", "#e11d48", "#0d9488", "#4f46e5", "#ea580c", "#0284c7", "#c026d3")
+COL_CHIP_EMOJI = {
+    "aerials": "🤸",
+    "routines": "👯",
+    "jazz": "🎷",
+    "historical_clips": "📽️",
+    "events": "📅",
+}
 GENERIC_CLIP_TITLES = frozenset({"", "YouTube", "YouTube Video", "Instagram", "Instagram Reel", "Instagram Post"})
 LANE_STEP_PX = 12
 LANE_TOP_PX = 8
@@ -1306,6 +1313,121 @@ def generate_video_timelines(
     return output
 
 
+def _collect_segment_chips(src_segs: tuple[ParsedSegment, ...], arc: Archive) -> list[dict[str, str]]:
+    chips: list[dict[str, str]] = []
+    seen_pids: set[str] = set()
+    for sseg in src_segs:
+        for pref in sseg.direct_people:
+            canon = arc.person_alias.get(pref.pid, pref.pid)
+            if canon in seen_pids:
+                continue
+            seen_pids.add(canon)
+            pdoc = arc.people_by_pid.get(canon)
+            if pdoc:
+                chips.append(
+                    {
+                        "title": pdoc.title,
+                        "url": pdoc.url,
+                        "emoji": "👤" if pdoc.is_historical_figure else "🧑",
+                    }
+                )
+            else:
+                pname = pref.custom_name or _humanize_slug(pref.pid, split_hyphens=False)
+                chips.append({"title": pname, "emoji": "🧑"})
+
+    for col in TAG_COLLECTIONS:
+        seen_rkeys: set[str] = set()
+        for sseg in src_segs:
+            for tid in sseg.direct_tags.get(col, ()):
+                rdoc = arc.col_lookup[col].get(tid)
+                if rdoc and rdoc.key not in seen_rkeys:
+                    seen_rkeys.add(rdoc.key)
+                    chips.append({"title": rdoc.title, "url": rdoc.url, "emoji": COL_CHIP_EMOJI[col]})
+    return chips
+
+
+def generate_clip_segments(
+    project_dir: Path = PROJECT_DIR,
+    *,
+    archive: Optional[Archive] = None,
+    out_dir: Optional[Path] = None,
+) -> dict[str, dict[str, Any]]:
+    arc = archive or _load_archive(project_dir)
+    data_dir = out_dir if out_dir is not None else (project_dir / "_data")
+    output: dict[str, dict[str, Any]] = {}
+
+    for crec in arc.clips:
+        if not crec.segments:
+            continue
+        axis_start = crec.clip_st
+        clip_et = crec.clip_et
+        clip_has_et = clip_et is not None
+        max_sec = max(axis_start, clip_et) if (clip_has_et and clip_et is not None) else axis_start
+
+        bars: list[SwimlaneInput] = []
+        for pseg in crec.segments:
+            max_sec = max(max_sec, pseg.vst)
+            if pseg.has_et:
+                max_sec = max(max_sec, pseg.vet)
+            elif not clip_has_et:
+                max_sec = max(max_sec, pseg.vst + OPEN_SEGMENT_PAD_SEC)
+
+            end_sec: Optional[int] = pseg.vet if pseg.has_et else (clip_et if clip_has_et else None)
+            bars.append(
+                SwimlaneInput(
+                    sort_key=(1 if pseg.is_bounded else 0, pseg.vst, pseg.title.lower(), pseg.idx),
+                    start_sec=pseg.vst,
+                    end_sec=end_sec,
+                    payload=pseg,
+                )
+            )
+
+        if clip_has_et and clip_et is not None and clip_et > axis_start:
+            axis_end = clip_et
+        elif max_sec > axis_start:
+            axis_end = max_sec
+        else:
+            axis_end = axis_start + FALLBACK_SPAN_SEC
+
+        packed, track_height = _pack_swimlanes(bars, axis_start=axis_start, axis_end=axis_end)
+        items: list[dict[str, Any]] = []
+        for pbar in packed:
+            pseg = pbar.payload
+            src_segs = (pseg, *(crec.segments[oi] for oi in pseg.outer_indices))
+            chips = _collect_segment_chips(src_segs, arc)
+            sitem: dict[str, Any] = {
+                "id": pseg.sid,
+                "title": pseg.title,
+                "start": pseg.vst,
+                "end_attr": pbar.end_attr,
+                "has_known_et": pbar.end_attr != "",
+                "range_fmt": pbar.range_fmt,
+                "left_pct": pbar.left_pct,
+                "width_pct": pbar.width_pct,
+                "top_px": pbar.top_px,
+                "color": pbar.color,
+            }
+            if chips:
+                sitem["chips"] = chips
+            if pseg.desc:
+                sitem["desc"] = pseg.desc
+            items.append(sitem)
+
+        output[crec.stem] = {
+            "count": len(items),
+            "axis_start": axis_start,
+            "fixed_end": clip_et if (clip_has_et and clip_et is not None) else "",
+            "max_sec": max_sec,
+            "track_height": track_height,
+            "start_label": f"0% ({_format_seconds(axis_start)})",
+            "end_label": f"100% ({_format_seconds(clip_et)})" if (clip_has_et and clip_et is not None) else "100%",
+            "items": items,
+        }
+
+    _write_data_json(data_dir, "clip_segments.json", output)
+    return output
+
+
 def compile_css(project_dir: Path = PROJECT_DIR, *, dest_css: Optional[Path] = None) -> None:
     src_scss = project_dir / "_sass" / "main.scss"
     if not src_scss.exists():
@@ -1347,10 +1469,11 @@ def main(argv: Optional[list[str]] = None) -> None:
     backlinks = generate_backlinks(project_dir, archive=archive, out_dir=opts.out_dir)
     showcase = generate_homepage_showcase(project_dir, archive=archive, entity_index=entities, out_dir=opts.out_dir)
     vtimelines = generate_video_timelines(project_dir, archive=archive, out_dir=opts.out_dir)
+    csegments = generate_clip_segments(project_dir, archive=archive, out_dir=opts.out_dir)
     print(
         f"[DATA] Precomputed person_partners ({len(partners)}), entity_index ({len(entities) - 1}), "
         f"backlinks ({len(backlinks)}), homepage_showcase ({showcase['total_pages']} pages), "
-        f"and video_timelines ({len(vtimelines)}) in {time.time() - start:.3f}s."
+        f"video_timelines ({len(vtimelines)}), and clip_segments ({len(csegments)}) in {time.time() - start:.3f}s."
     )
     if not opts.skip_css:
         compile_css(project_dir)
