@@ -11,6 +11,7 @@ import sys
 import time
 from collections import defaultdict
 from dataclasses import dataclass
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -35,6 +36,10 @@ OPEN_SEGMENT_PAD_SEC = 15
 FALLBACK_SPAN_SEC = 100
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 _FM_RE = re.compile(r"\A---[ \t]*\r?\n(?:(.*?)\r?\n)??---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
+# Jekyll's DataReader parses `_data/*.json` via SafeYAML/Psych (libyaml), which rejects
+# raw C1 control characters (U+007F..U+009F) and Unicode non-characters in input streams
+# while also rejecting UTF-16 surrogate pairs (\ud83e\uddd1) from ensure_ascii=True.
+_YAML_UNSAFE_BMP_RE = re.compile(r"[\x7f-\x9f\u2028\u2029\ufdd0-\ufdef\ufeff\ufffe\uffff]")
 
 
 @dataclass(frozen=True)
@@ -511,7 +516,9 @@ def _load_archive(project_dir: Path) -> Archive:
 def _write_data_json(out_dir: Path, filename: str, payload: Any) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     dest = out_dir / filename
-    dest.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    safe_json = _YAML_UNSAFE_BMP_RE.sub(lambda m: f"\\u{ord(m.group(0)):04x}", raw)
+    dest.write_text(safe_json + "\n", encoding="utf-8")
     return dest
 
 
@@ -810,8 +817,8 @@ def generate_entity_index(
                             sitem = {"id": ps.sid, "label": ps.title}
                             if ps.time_str:
                                 sitem["time_str"] = ps.time_str
-                            if ps.desc:
-                                sitem["desc"] = ps.desc
+                            if ps.desc_plain_18:
+                                sitem["desc"] = ps.desc_plain_18
                             seg_items.append(sitem)
                         segments_by_clip[scid] = seg_items
 
@@ -1065,16 +1072,34 @@ def generate_backlinks(
     return output
 
 
+def _pick_rotating_index(period_num: int, count: int, salt: int) -> int:
+    if count <= 1:
+        return 0
+    step = (int(math.floor(count * 0.6180339887)) + salt) % count
+    if step < 1:
+        step = 1
+    while math.gcd(step, count) != 1:
+        step = (step + 1) % count
+        if step == 0:
+            step = 1
+    return ((period_num * step) + salt * 7) % count
+
+
 def generate_homepage_showcase(
     project_dir: Path = PROJECT_DIR,
     *,
     archive: Optional[Archive] = None,
     entity_index: Optional[dict[str, Any]] = None,
     out_dir: Optional[Path] = None,
+    now_utc: Optional[datetime] = None,
 ) -> dict[str, Any]:
     arc = archive or _load_archive(project_dir)
     data_dir = out_dir if out_dir is not None else (project_dir / "_data")
     ent_idx = entity_index or generate_entity_index(project_dir, archive=arc, out_dir=data_dir)
+    dt = (now_utc or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    day_num = (dt.date() - date(1970, 1, 1)).days
+    week_num = (day_num + 3) // 7
+    month_num = dt.year * 12 + (dt.month - 1)
 
     def _docs_for_group(gkey: str) -> list[EntityRecord]:
         if gkey in ("historical_figures", "people"):
@@ -1087,15 +1112,14 @@ def generate_homepage_showcase(
         return [rec for rec in arc.by_col.get(gkey, ()) if rec.fm.get("layout") != "redirect"]
 
     spotlight_specs = [
-        {"key": "jazz", "label": "Solo Jazz Move of the Day", "theme": "jazz"},
-        {"key": "historical_figures", "label": "Historical Figure of the Week", "theme": "figures"},
-        {"key": "routines", "label": "Routine of the Month", "theme": "routines"},
+        ("jazz", "Solo Jazz Move of the Day", "jazz", day_num, 3),
+        ("historical_figures", "Historical Figure of the Week", "figures", week_num, 5),
+        ("routines", "Routine of the Month", "routines", month_num, 11),
     ]
     spotlights: dict[str, list[dict[str, Any]]] = {}
     active_spotlight_specs: list[dict[str, Any]] = []
 
-    for spec in spotlight_specs:
-        gkey = spec["key"]
+    for gkey, glabel, gtheme, period_num, salt in spotlight_specs:
         items: list[dict[str, Any]] = []
         for rec in _docs_for_group(gkey):
             ent = ent_idx.get(rec.key, {})
@@ -1122,7 +1146,14 @@ def generate_homepage_showcase(
             items.append(item)
         if items:
             spotlights[gkey] = items
-            active_spotlight_specs.append(dict(spec))
+            active_spotlight_specs.append(
+                {
+                    "key": gkey,
+                    "label": glabel,
+                    "theme": gtheme,
+                    "initial_idx": _pick_rotating_index(period_num, len(items), salt),
+                }
+            )
 
     showcase_specs = [
         ("jazz", "Solo Jazz", "/solo_jazz/", "jazz"),
@@ -1428,6 +1459,61 @@ def generate_clip_segments(
     return output
 
 
+def generate_clip_cards(
+    project_dir: Path = PROJECT_DIR,
+    *,
+    archive: Optional[Archive] = None,
+    out_dir: Optional[Path] = None,
+) -> dict[str, dict[str, Any]]:
+    arc = archive or _load_archive(project_dir)
+    data_dir = out_dir if out_dir is not None else (project_dir / "_data")
+    output: dict[str, dict[str, Any]] = {}
+
+    for crec in arc.clips:
+        cfm = crec.fm
+        raw_title = str(cfm.get("title") or "").strip()
+        title = _humanize_slug(crec.slug, split_hyphens=False) if raw_title in GENERIC_CLIP_TITLES else raw_title
+        card: dict[str, Any] = {"slug": crec.slug, "url": crec.url, "title": title}
+
+        fimg = str(cfm.get("featured-img") or "").strip()
+        yt = str(cfm.get("youtube_id") or "").strip()
+        ig = str(cfm.get("instagram_id") or "").strip()
+        if fimg:
+            card["featured_img"] = fimg
+        elif yt:
+            card["youtube_id"] = yt
+        elif ig:
+            card["instagram_type"] = str(cfm.get("instagram_type") or "p").strip() or "p"
+
+        ctype = str(cfm.get("clip_type") or "").strip()
+        if ctype:
+            card["clip_type"] = ctype
+        if crec.segments:
+            card["total_segs"] = len(crec.segments)
+
+        rsync = cfm.get("routine_sync")
+        if yt and isinstance(rsync, dict) and str(rsync.get("routine") or "").strip() in arc.routine_data_keys:
+            card["has_sync"] = True
+
+        full_plain = _strip_markdown_excerpt(crec.body, "", max_words=9999)
+        low_plain = full_plain.lower()
+        if (
+            full_plain
+            and "direct link to youtube" not in low_plain
+            and "direct link to instagram" not in low_plain
+            and low_plain not in ("youtube", "instagram")
+        ):
+            words = full_plain.split()
+            card["excerpt"] = (" ".join(words[:20]) + "...") if len(words) > 20 else full_plain
+
+        output[crec.slug] = card
+        if crec.stem not in output:
+            output[crec.stem] = card
+
+    _write_data_json(data_dir, "clip_cards.json", output)
+    return output
+
+
 def compile_css(project_dir: Path = PROJECT_DIR, *, dest_css: Optional[Path] = None) -> None:
     src_scss = project_dir / "_sass" / "main.scss"
     if not src_scss.exists():
@@ -1470,10 +1556,12 @@ def main(argv: Optional[list[str]] = None) -> None:
     showcase = generate_homepage_showcase(project_dir, archive=archive, entity_index=entities, out_dir=opts.out_dir)
     vtimelines = generate_video_timelines(project_dir, archive=archive, out_dir=opts.out_dir)
     csegments = generate_clip_segments(project_dir, archive=archive, out_dir=opts.out_dir)
+    ccards = generate_clip_cards(project_dir, archive=archive, out_dir=opts.out_dir)
     print(
         f"[DATA] Precomputed person_partners ({len(partners)}), entity_index ({len(entities) - 1}), "
         f"backlinks ({len(backlinks)}), homepage_showcase ({showcase['total_pages']} pages), "
-        f"video_timelines ({len(vtimelines)}), and clip_segments ({len(csegments)}) in {time.time() - start:.3f}s."
+        f"video_timelines ({len(vtimelines)}), clip_segments ({len(csegments)}), "
+        f"and clip_cards ({len(ccards)}) in {time.time() - start:.3f}s."
     )
     if not opts.skip_css:
         compile_css(project_dir)

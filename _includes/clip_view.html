@@ -1,76 +1,58 @@
 {% if include.clips and include.clips.size > 0 %}
-<div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 24px; margin-bottom: 8px;">
-  <h2 style="margin: 0;">Clips<span class="clips-filter-subtitle" data-clips-filter-subtitle hidden></span></h2>
-  <a class="btn" style="padding: 8px 14px; border-radius: 6px; background-color: #277cea; color: #fff; text-decoration: none; font-size: 12px; font-weight: bold; letter-spacing: 0.05em; display: inline-flex; align-items: center; gap: 6px; margin: 0;" href="{{ '/suggest-new-clip/' | relative_url }}?page={{ page.url | url_encode }}">
+<div class="clip-section-header">
+  <h2 class="clip-section-heading">Clips<span class="clips-filter-subtitle" data-clips-filter-subtitle hidden></span></h2>
+  <a class="btn clip-suggest-btn" href="{{ '/suggest-new-clip/' | relative_url }}?page={{ page.url | url_encode }}">
     <span>+ Suggest a Clip</span>
   </a>
 </div>
-<div class="clip-cards-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 20px; margin-top: 16px; margin-bottom: 32px;">
+<div class="clip-cards-grid">
 {% for clip in include.clips %}
 {% assign cv_base_cid = clip | split: "#" | first %}
-{% assign clip_infos = site.clips | where: 'slug', cv_base_cid %}
-{% if clip_infos.size == 0 %}
-<div class="clip-card-error" style="padding: 16px; border: 1px solid #ffcccc; background: #fff5f5; border-radius: 8px;">
-  <p>Failed to find clip with reference: <code>{{clip}}</code></p>
+{% assign ci = nil %}
+{% if site.data.clip_cards %}
+  {% assign ci = site.data.clip_cards[cv_base_cid] %}
+{% else %}
+  {% assign ci = site.clips | where: 'slug', cv_base_cid | first %}
+{% endif %}
+{% unless ci %}
+<div class="clip-card-error">
+  <p>Failed to find clip with reference: <code>{{ clip }}</code></p>
 </div>
-{% endif %}
-{% for ci in clip_infos %}
-
-{% assign clip_title = ci.title %}
-{% if clip_title == nil or clip_title == "" or clip_title == "YouTube" or clip_title == "YouTube Video" or clip_title == "Instagram" or clip_title == "Instagram Reel" or clip_title == "Instagram Post" %}
-  {% assign clip_title = ci.slug | replace: "_", " " | capitalize %}
-{% endif %}
-
+{% else %}
+{% assign ci_fimg = ci.featured_img | default: ci["featured-img"] %}
+{% assign ci_total_seg_count = ci.total_segs | default: 0 %}
+{% assign ci_has_sync = ci.has_sync | default: false %}
 {% assign ci_segs = nil %}
 {% if include.segments_by_clip %}
   {% assign ci_segs = include.segments_by_clip[ci.slug] | default: include.segments_by_clip[cv_base_cid] %}
 {% endif %}
 
-<div class="clip-preview-card" data-clip-slug="{{ ci.slug | escape }}" style="border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; background: #fff; box-shadow: 0 2px 4px rgba(0,0,0,0.05); display: flex; flex-direction: column;">
-  <a href="{{ ci.url | relative_url }}" style="display: block; position: relative; width: 100%; aspect-ratio: 16/9; background: #000; overflow: hidden;">
-    {% if ci.featured-img %}
-    <img src="{{ site.url }}/assets/img/posts/{{ ci.featured-img }}_thumb.jpg" alt="{{ clip_title | escape }}" width="480" height="360" loading="lazy" decoding="async" style="width: 100%; height: 100%; object-fit: cover; transition: transform 0.2s ease;" />
-    <div style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 44px; height: 44px; background: rgba(0,0,0,0.7); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 18px; pointer-events: none;">
-      ▶
-    </div>
+<div class="clip-preview-card" data-clip-slug="{{ ci.slug | escape }}">
+  <a class="clip-preview-card__media" href="{{ ci.url | relative_url }}">
+    {% if ci_fimg and ci_fimg != "" %}
+    <img class="clip-preview-card__img" src="{{ site.url }}/assets/img/posts/{{ ci_fimg }}_thumb.jpg" alt="{{ ci.title | escape }}" width="480" height="360" loading="lazy" decoding="async" />
+    <div class="clip-preview-card__play">▶</div>
     {% elsif ci.youtube_id and ci.youtube_id != "" %}
-    <img src="https://img.youtube.com/vi/{{ ci.youtube_id }}/hqdefault.jpg" alt="{{ clip_title | escape }}" width="480" height="360" loading="lazy" decoding="async" style="width: 100%; height: 100%; object-fit: cover; transition: transform 0.2s ease;" />
-    <div style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 44px; height: 44px; background: rgba(0,0,0,0.7); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 18px; pointer-events: none;">
-      ▶
-    </div>
-    {% elsif ci.instagram_id and ci.instagram_id != "" %}
+    <img class="clip-preview-card__img" src="https://img.youtube.com/vi/{{ ci.youtube_id }}/hqdefault.jpg" alt="{{ ci.title | escape }}" width="480" height="360" loading="lazy" decoding="async" />
+    <div class="clip-preview-card__play">▶</div>
+    {% elsif ci.instagram_type or ci.instagram_id %}
     {% include instagram_placeholder.html clip_info=ci %}
     {% else %}
-    <div style="width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: #333; color: #fff;">No Preview</div>
-    <div style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 44px; height: 44px; background: rgba(0,0,0,0.7); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 18px; pointer-events: none;">
-      ▶
-    </div>
+    <div class="clip-preview-card__no-preview">No Preview</div>
+    <div class="clip-preview-card__play">▶</div>
     {% endif %}
   </a>
-  <div style="padding: 16px; display: flex; flex-direction: column; flex-grow: 1;">
-    <h3 style="margin: 0 0 8px 0; font-size: 1.1em; line-height: 1.3;">
-      <a href="{{ ci.url | relative_url }}" style="color: #2b6cb0; text-decoration: none;">{{ clip_title }}</a>
+  <div class="clip-preview-card__body">
+    <h3 class="clip-preview-card__title">
+      <a class="clip-preview-card__title-link" href="{{ ci.url | relative_url }}">{{ ci.title | escape }}</a>
     </h3>
-    {% assign ci_all_segs = ci.segments | default: ci.subclips %}
-    {% if ci_all_segs %}
-      {% assign ci_total_seg_count = ci_all_segs | size %}
-    {% else %}
-      {% assign ci_total_seg_count = 0 %}
-    {% endif %}
-    {% assign ci_has_sync = false %}
-    {% if ci.youtube_id and ci.youtube_id != "" and ci.routine_sync and ci.routine_sync.routine %}
-      {% assign ci_sync_rid = ci.routine_sync.routine | append: "" | strip %}
-      {% if site.data.routines and site.data.routines[ci_sync_rid] %}
-        {% assign ci_has_sync = true %}
-      {% endif %}
-    {% endif %}
     {% if ci.clip_type or ci_total_seg_count > 0 or ci_has_sync %}
-    <div class="clip-card-badges" style="margin-bottom: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
+    <div class="clip-card-badges">
       {% if ci.clip_type %}
-      <span style="display: inline-block; padding: 2px 8px; background: #edf2f7; color: #4a5568; font-size: 0.75em; border-radius: 4px; text-transform: uppercase; font-weight: bold;">{{ ci.clip_type }}</span>
+      <span class="clip-card-type-badge">{{ ci.clip_type }}</span>
       {% endif %}
       {% if ci_total_seg_count > 0 %}
-      <span class="clip-card-seg-count" style="display: inline-block; padding: 2px 8px; background: #ccfbf1; color: #115e59; font-size: 0.75em; border-radius: 4px; font-weight: bold;">{{ ci_total_seg_count }} {% if ci_total_seg_count == 1 %}Segment{% else %}Segments{% endif %}</span>
+      <span class="clip-card-seg-count">{{ ci_total_seg_count }} {% if ci_total_seg_count == 1 %}Segment{% else %}Segments{% endif %}</span>
       {% endif %}
       {% if ci_has_sync %}
       <a class="lc-chip lc-chip--practice lc-chip--interactive" href="{{ ci.url | relative_url }}?practice=1" title="Launch full-screen Synchronized Practice mode"><span aria-hidden="true">⛶</span><span>Synchronized Practice</span></a>
@@ -79,35 +61,28 @@
     {% endif %}
 
     {% if ci_segs and ci_segs.size > 0 %}
-      <div class="clip-card-segments" style="display: flex; flex-direction: column; gap: 6px; margin: 2px 0 16px 0;">
+      <div class="clip-card-segments">
         {% for cseg in ci_segs %}
-          <a class="clip-card-seg-item"
-             href="{{ ci.url | relative_url }}#{{ cseg.id | escape }}"
-             style="display: flex; flex-direction: column; gap: 3px; padding: 6px 10px; background: #f8fafc; border: 1px solid #cbd5e1; border-left: 3px solid #2563eb; border-radius: 6px; text-decoration: none; color: #1e293b; font-size: 0.86em; line-height: 1.3;">
-            <span style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-              <span style="font-weight: 600; color: #1d4ed8;">▶ {{ cseg.label | escape }}</span>
+          <a class="clip-card-seg-item" href="{{ ci.url | relative_url }}#{{ cseg.id | escape }}">
+            <span class="clip-card-seg-item__top">
+              <span class="clip-card-seg-item__label">▶ {{ cseg.label | escape }}</span>
               {% if cseg.time_str and cseg.time_str != "" %}
-              <span style="padding: 1px 6px; background: #dbeafe; color: #1e3a8a; border-radius: 4px; font-size: 0.85em; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0;">{{ cseg.time_str }}</span>
+              <span class="clip-card-seg-item__time">{{ cseg.time_str }}</span>
               {% endif %}
             </span>
             {% if cseg.desc and cseg.desc != "" %}
-            <span style="font-size: 0.92em; color: #475569;">{{ cseg.desc | markdownify | strip_html | strip | truncatewords: 18 | escape }}</span>
+            <span class="clip-card-seg-item__desc">{{ cseg.desc | escape }}</span>
             {% endif %}
           </a>
         {% endfor %}
       </div>
-    {% else %}
-      {% assign raw_excerpt = ci.content | strip_html | strip %}
-      {% assign lower_excerpt = raw_excerpt | downcase %}
-      {% unless lower_excerpt contains "direct link to youtube" or lower_excerpt contains "direct link to instagram" or lower_excerpt == "youtube" or lower_excerpt == "instagram" or raw_excerpt == "" %}
-      <p style="font-size: 0.9em; color: #4a5568; margin: 0 0 16px 0; line-height: 1.4; flex-grow: 1;">{{ raw_excerpt | truncatewords: 20 }}</p>
-      {% endunless %}
+    {% elsif ci.excerpt and ci.excerpt != "" %}
+      <p class="clip-preview-card__excerpt">{{ ci.excerpt | escape }}</p>
     {% endif %}
-    <a href="{{ ci.url | relative_url }}" style="display: inline-block; text-align: center; padding: 8px 16px; background: #3182ce; color: #fff; text-decoration: none; border-radius: 4px; font-size: 0.9em; font-weight: bold; margin-top: auto;">{% if ci_segs and ci_segs.size > 0 %}Watch Full Video →{% else %}Watch Clip →{% endif %}</a>
+    <a class="clip-preview-card__cta" href="{{ ci.url | relative_url }}">{% if ci_segs and ci_segs.size > 0 %}Watch Full Video →{% else %}Watch Clip →{% endif %}</a>
   </div>
 </div>
-{% endfor %}
+{% endunless %}
 {% endfor %}
 </div>
-
 {% endif %}

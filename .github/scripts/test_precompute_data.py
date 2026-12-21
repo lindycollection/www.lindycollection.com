@@ -1,21 +1,35 @@
 #!/usr/bin/env python3
 """Unit tests for site-wide precomputed data indices and SCSS compilation."""
 
+from __future__ import annotations
+
+import functools
+import json
+import re
+import shutil
+import subprocess
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import sys
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 import precompute_data  # noqa: E402
 
 
+@functools.lru_cache(maxsize=1)
+def _get_real_archive() -> precompute_data.Archive:
+    return precompute_data._load_archive(REPO_ROOT)
+
+
 class TestPrecomputeEntityIndex(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.real_arc = precompute_data._load_archive(REPO_ROOT)
+        cls.real_arc = _get_real_archive()
 
     def test_synthetic_entity_index_published_filter_containment_and_frontmatter_edge_cases(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -109,7 +123,7 @@ class TestPrecomputeEntityIndex(unittest.TestCase):
 class TestPrecomputeBacklinks(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.real_arc = precompute_data._load_archive(REPO_ROOT)
+        cls.real_arc = _get_real_archive()
 
     def test_synthetic_backlinks_leaf_yaml_matching_solo_jazz_links_and_pruning(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -164,7 +178,7 @@ class TestPrecomputeBacklinks(unittest.TestCase):
 class TestPrecomputeHomepageShowcase(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.real_arc = precompute_data._load_archive(REPO_ROOT)
+        cls.real_arc = _get_real_archive()
 
     def test_parenthesized_markdown_links_and_homepage_showcase_schema(self):
         excerpt = precompute_data._strip_markdown_excerpt(
@@ -226,7 +240,7 @@ class TestPrecomputeVideoTimelines(unittest.TestCase):
 class TestPrecomputeClipSegments(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.real_arc = precompute_data._load_archive(REPO_ROOT)
+        cls.real_arc = _get_real_archive()
 
     def test_clip_segments_swimlanes_inheritance_and_untimed_isolation(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -273,6 +287,141 @@ class TestPrecomputeClipSegments(unittest.TestCase):
         olf_urls = {c.get("url") for c in olf_pancake["chips"]}
         self.assertIn("/people/irina_amzashvili/", olf_urls)
         self.assertIn("/aerials/pancake/", olf_urls)
+
+
+class TestPhase6ClipCardsAndSpotlightSSR(unittest.TestCase):
+    def test_cli_main_and_empty_frontmatter_and_compile_css(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "proj"
+            out_dir = Path(tmp) / "out_data"
+            (root / "_people").mkdir(parents=True)
+            (root / "_clips").mkdir()
+            (root / "_people" / "empty_fm.md").write_text(
+                "---\n---\nSome prose\n---\nMore prose\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "demo.md").write_text(
+                "---\ntitle: \"WNH \\xE2\\x80\\x93 Demo\"\npeople: [empty_fm]\nsegments:\n"
+                "  - id: s1\n    start_time: 5\n    end_time: 10\n    people: [empty_fm]\n"
+                "---\nClip prose.\n",
+                encoding="utf-8",
+            )
+            precompute_data.main(["--project-dir", str(root), "--out-dir", str(out_dir), "--skip-css"])
+            all_fnames = (
+                "person_partners.json",
+                "entity_index.json",
+                "backlinks.json",
+                "homepage_showcase.json",
+                "video_timelines.json",
+                "clip_segments.json",
+                "clip_cards.json",
+            )
+            for fname in all_fnames:
+                fpath = out_dir / fname
+                self.assertTrue(fpath.is_file(), f"Missing {fname}")
+                raw_txt = fpath.read_text(encoding="utf-8")
+                self.assertEqual(json.loads(raw_txt), yaml.load(raw_txt, Loader=precompute_data._YAML_LOADER))
+            ent_idx = json.loads((out_dir / "entity_index.json").read_text(encoding="utf-8"))
+            self.assertIn("Some prose --- More prose", ent_idx["people/empty_fm"]["excerpt"])
+
+            real_out = Path(tmp) / "real_out_data"
+            precompute_data.main(["--project-dir", str(REPO_ROOT), "--out-dir", str(real_out), "--skip-css"])
+            for fname in all_fnames:
+                raw_txt = (real_out / fname).read_text(encoding="utf-8")
+                self.assertEqual(
+                    json.loads(raw_txt),
+                    yaml.load(raw_txt, Loader=precompute_data._YAML_LOADER),
+                    f"SafeYAML/Psych compatibility failed for {fname}",
+                )
+
+            try:
+                import sass  # noqa: F401
+            except ImportError:
+                pass
+            else:
+                dest_css = Path(tmp) / "compiled_main.css"
+                precompute_data.compile_css(REPO_ROOT, dest_css=dest_css)
+                css_text = dest_css.read_text(encoding="utf-8")
+                self.assertIn(".clip-cards-grid", css_text)
+
+    def test_clip_cards_boilerplate_filtering_and_zero_inline_styles_in_clip_view(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "_data" / "routines").mkdir(parents=True)
+            (root / "_data" / "routines" / "shim_sham.yml").write_text("bars:\n  - Tacky Annie\n", encoding="utf-8")
+            (root / "_clips").mkdir()
+            (root / "_clips" / "yt_boilerplate.md").write_text(
+                "---\ntitle: YouTube\nyoutube_id: abc123\nclip_type: competition\nroutine_sync:\n  routine: shim_sham\n---\n"
+                "[Direct link to YouTube](https://youtu.be/abc123)\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "ig_prose.md").write_text(
+                "---\ntitle: Cool Demo\ninstagram_id: IG999\ninstagram_type: reel\n---\n"
+                "Amazing swingout variations performed live with a big band!\n",
+                encoding="utf-8",
+            )
+
+            cards = precompute_data.generate_clip_cards(root)
+            self.assertEqual(cards["yt_boilerplate"]["title"], "Yt Boilerplate")
+            self.assertTrue(cards["yt_boilerplate"]["has_sync"])
+            self.assertNotIn("excerpt", cards["yt_boilerplate"])
+
+            self.assertEqual(cards["ig_prose"]["instagram_type"], "reel")
+            self.assertEqual(cards["ig_prose"]["excerpt"], "Amazing swingout variations performed live with a big band!")
+
+        clip_view_txt = (REPO_ROOT / "_includes" / "clip_view.html").read_text(encoding="utf-8")
+        self.assertNotIn("site.clips | where:", clip_view_txt.split("{% else %}")[0])
+        self.assertNotIn("style=", clip_view_txt)
+
+    def test_spotlight_ssr_matches_client_js_across_all_365_days(self):
+        node_bin = shutil.which("node") or shutil.which("nodejs")
+        gjs_bin = shutil.which("gjs")
+        if not node_bin and not gjs_bin:
+            self.skipTest("Neither node nor gjs runtime available")
+
+        inc_txt = (REPO_ROOT / "_includes" / "homepage_showcase.html").read_text(encoding="utf-8")
+        m = re.search(r"var gcd = function.*?var pickRotatingIndex = function.*?};", inc_txt, re.DOTALL)
+        self.assertIsNotNone(m, "Missing pickRotatingIndex in homepage_showcase.html")
+
+        counts = {"jazz": 75, "historical_figures": 14, "routines": 15}
+        salts = {"jazz": 3, "historical_figures": 5, "routines": 11}
+        base_dt = datetime(2026, 1, 1, 15, 30, tzinfo=timezone.utc)
+        py_rows = []
+        for offset in range(365):
+            dt = base_dt + timedelta(days=offset)
+            day_num = (dt.date() - datetime(1970, 1, 1, tzinfo=timezone.utc).date()).days
+            week_num = (day_num + 3) // 7
+            month_num = dt.year * 12 + (dt.month - 1)
+            py_rows.append(
+                {
+                    "iso": dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "jazz": precompute_data._pick_rotating_index(day_num, counts["jazz"], salts["jazz"]),
+                    "historical_figures": precompute_data._pick_rotating_index(
+                        week_num, counts["historical_figures"], salts["historical_figures"]
+                    ),
+                    "routines": precompute_data._pick_rotating_index(month_num, counts["routines"], salts["routines"]),
+                }
+            )
+
+        js_check = f"""
+        {m.group(0)}
+        const rows = {json.dumps(py_rows)};
+        let mismatches = 0;
+        for (const r of rows) {{
+          const now = new Date(r.iso);
+          const dayNum = Math.floor(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) / 86400000);
+          const weekNum = Math.floor((dayNum + 3) / 7);
+          const monthNum = now.getUTCFullYear() * 12 + now.getUTCMonth();
+          if (pickRotatingIndex(dayNum, 75, 3) !== r.jazz) mismatches++;
+          if (pickRotatingIndex(weekNum, 14, 5) !== r.historical_figures) mismatches++;
+          if (pickRotatingIndex(monthNum, 15, 11) !== r.routines) mismatches++;
+        }}
+        """
+        if node_bin:
+            proc = subprocess.run([node_bin, "-e", js_check + "\nconsole.log(mismatches);"], capture_output=True, text=True, check=True)
+        else:
+            proc = subprocess.run([gjs_bin, "-c", js_check + "\nprint(mismatches);"], capture_output=True, text=True, check=True)
+        self.assertEqual(int(proc.stdout.strip()), 0)
 
 
 if __name__ == "__main__":
