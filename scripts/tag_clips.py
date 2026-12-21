@@ -30,9 +30,11 @@ if str(REPO_ROOT) not in sys.path:
 from scripts.tagging import DEFAULT_SQLITE_PATH, TOPICS  # noqa: E402
 from scripts.tagging.applier import apply_approved_proposals  # noqa: E402
 from scripts.tagging.db import (  # noqa: E402
+    fetch_yt_description,
     get_status_dashboard,
     now_utc_iso,
     open_workspace_db,
+    resolve_yt_cookies_path,
     sync_workspace,
 )
 from scripts.tagging.gemini import GeminiValidator, resolve_gemini_api_key  # noqa: E402
@@ -45,40 +47,6 @@ from scripts.tagging.review_ui import (  # noqa: E402
 from scripts.tagging.topics import run_proposer_for_topic  # noqa: E402
 
 SYSTEMD_UNIT_NAME = "lindy-tagging-studio.service"
-
-
-def _fetch_yt_description(youtube_id: str) -> dict[str, Any] | None:
-    """Fetch YouTube description, duration, channel, and chapters via yt_dlp module or CLI."""
-    url = f"https://www.youtube.com/watch?v={youtube_id}"
-    try:
-        import yt_dlp  # type: ignore
-
-        opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True}
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=False) or {}
-    except ImportError:
-        yt_bin = shutil.which("yt-dlp")
-        if not yt_bin:
-            return None
-        proc = subprocess.run(
-            [yt_bin, "--dump-single-json", "--skip-download", "--no-playlist", url],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-        if proc.returncode != 0 or not proc.stdout.strip():
-            return None
-        info = json.loads(proc.stdout)
-    except Exception:
-        return None
-
-    return {
-        "description": str(info.get("description") or "").strip(),
-        "duration_sec": info.get("duration"),
-        "channel": str(info.get("channel") or info.get("uploader") or "").strip(),
-        "chapters": info.get("chapters") or [],
-    }
 
 
 def cmd_status(args: argparse.Namespace) -> int:
@@ -137,6 +105,14 @@ def cmd_sync(args: argparse.Namespace) -> int:
             f"({stats['updated']} updated, {stats['unchanged']} unchanged, {stats['removed']} pruned)."
         )
         if args.fetch_yt:
+            cookies_path = resolve_yt_cookies_path(
+                args.cookies,
+                use_default=not getattr(args, "no_cookies", False),
+            )
+            if cookies_path:
+                print(f"Using YouTube cookies: {cookies_path}")
+            elif args.cookies is not None:
+                print(f"Note: YouTube cookies file not found ({args.cookies}); continuing without cookies.")
             sql = """
                 SELECT DISTINCT c.youtube_id, c.clip_id
                 FROM clips c
@@ -154,10 +130,17 @@ def cmd_sync(args: argparse.Namespace) -> int:
             fetched = 0
             try:
                 for idx, row in enumerate(targets, 1):
-                    info = _fetch_yt_description(row["youtube_id"])
-                    if info is None:
-                        print("  yt-dlp not available in current Python environment (activate lcvenv first).")
+                    info, err = fetch_yt_description(
+                        row["youtube_id"],
+                        cookies_path=cookies_path,
+                        repo_root=args.root_dir,
+                    )
+                    if err == "missing_yt_dlp":
+                        print("  yt-dlp not available (activate lcvenv or install yt-dlp first).")
                         break
+                    if info is None:
+                        print(f"  [{idx}/{len(targets)}] Skipped {row['clip_id']} ({err})")
+                        continue
                     with conn:
                         conn.execute(
                             """
@@ -237,6 +220,12 @@ def cmd_propose(args: argparse.Namespace) -> int:
 
 
 def cmd_review(args: argparse.Namespace) -> int:
+    cookies_path = resolve_yt_cookies_path(
+        args.cookies,
+        use_default=not getattr(args, "no_cookies", False),
+    )
+    if args.cookies is not None and cookies_path is None:
+        print(f"Note: YouTube cookies file not found ({args.cookies}); continuing without cookies.")
     return serve_review_studio(
         db_path=args.db,
         repo_root=args.root_dir,
@@ -247,6 +236,7 @@ def cmd_review(args: argparse.Namespace) -> int:
         initial_topic=args.topic,
         initial_event=args.event,
         open_browser=args.open,
+        cookies_path=cookies_path,
     )
 
 
@@ -370,6 +360,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_sync = sub.add_parser("sync", parents=[common], help="Sync SQLite workspace with _clips/*.md and optional YT metadata")
     p_sync.add_argument("-e", "--event", default=None, help="Filter YouTube fetch to an event ID")
     p_sync.add_argument("--fetch-yt", action="store_true", help="Fetch missing YouTube descriptions via yt-dlp")
+    p_sync.add_argument(
+        "--cookies",
+        type=Path,
+        default=None,
+        help="Netscape-format cookies.txt path for yt-dlp (defaults to ~/yt-cookies.txt if present)",
+    )
+    p_sync.add_argument("--no-cookies", action="store_true", help="Disable automatic ~/yt-cookies.txt detection")
     p_sync.add_argument("--limit", type=int, default=0, help="Max YouTube descriptions to fetch (0 = all)")
     p_sync.add_argument("--sleep", type=float, default=0.5, help="Delay in seconds between yt-dlp requests")
 
@@ -385,9 +382,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_prop.add_argument("--include-partial", action="store_true", help="Also propose on clips marked partial")
     p_prop.add_argument(
         "--escalate",
-        choices=("none", "decisions", "video"),
+        choices=("none", "web", "decisions", "video"),
         default="none",
-        help="Escalation level: 'none' (metadata/partnerships), 'decisions' (gemini-decision-1), 'video' (gemini-4-hydrogen)",
+        help=(
+            "Escalation level: 'none' (offline metadata + corpus partial matches), "
+            "'web' (Google Search event website competition results), "
+            "'decisions' (gemini-decision-1), 'video' (gemini-4-hydrogen video + web results)"
+        ),
     )
     p_prop.add_argument("--model", default="gemini-4-hydrogen", help="Gemini model for --escalate video")
     p_prop.add_argument("--api-key", default=None, help="Optional Gemini API key override")
@@ -405,6 +406,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Bind 0.0.0.0 for headless LAN access with automatic token-cookie authentication",
     )
     p_rev.add_argument("--rotate-token", action="store_true", help="Regenerate .tagging/studio_token before starting")
+    p_rev.add_argument(
+        "--cookies",
+        type=Path,
+        default=None,
+        help="Netscape-format cookies.txt path for server-side yt-dlp metadata calls (defaults to ~/yt-cookies.txt if present)",
+    )
+    p_rev.add_argument("--no-cookies", action="store_true", help="Disable automatic ~/yt-cookies.txt detection")
     p_rev.add_argument("--open", action="store_true", help="Open browser tab automatically (desktop only)")
 
     p_app = sub.add_parser("apply", parents=[common], help="Write approved tags, stubs, and review_status to repo")

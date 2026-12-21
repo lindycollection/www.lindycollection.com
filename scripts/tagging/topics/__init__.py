@@ -45,7 +45,7 @@ def run_proposer_for_topic(
     event_id: str | None = None,
     scope_filter: str | None = None,
     include_partial: bool = False,
-    escalate: str = "none",  # "none" | "decisions" | "video"
+    escalate: str = "none",  # "none" | "web" | "decisions" | "video"
     gemini: GeminiValidator | None = None,
     model: str = "gemini-4-hydrogen",
     limit: int = 0,
@@ -60,6 +60,11 @@ def run_proposer_for_topic(
     from scripts.tagging.topics.people import bootstrap_archive_people, propose_people_for_clip
 
     if topic == "people":
+        # Prune any legacy pending `verify_empty` team proposals so team performances stay deferred/untagged
+        with conn:
+            conn.execute(
+                "DELETE FROM proposals WHERE topic = 'people' AND decision = 'pending' AND scope_kind = 'verify_empty'"
+            )
         all_rows = conn.execute("SELECT clip_id, title, event_id FROM clips").fetchall()
         bootstrap_archive_people([dict(r) for r in all_rows], ks)
 
@@ -124,6 +129,16 @@ def run_proposer_for_topic(
             )
 
         if not drafts:
+            if topic == "people":
+                with conn:
+                    conn.execute(
+                        """
+                        DELETE FROM proposals
+                        WHERE clip_id = ? AND topic = 'people'
+                          AND decision = 'pending' AND revised_payload_json IS NULL
+                        """,
+                        (clip_row["clip_id"],),
+                    )
             continue
 
         clips_processed += 1

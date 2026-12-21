@@ -28,7 +28,7 @@ review_status:
 
 - **Unset / omitted (`unreviewed`)**: Default for untouched clips (setting a topic back to `unreviewed` omits that key so frontmatter stays clean).
 - **`partial`**: Some tags for this topic were added, while known unknowns remain (e.g., 1 of 2 dancers identified, or 2 of 3 aerials tagged while 1 uncataloged move was deferred).
-- **`complete`**: Topic has been fully reviewed—including clips verified to have **0 tags** for that topic (e.g., a team routine with `review_status: {people: complete}` and no individual `people:` list, or a Strictly/Draw clip confirmed to have 0 aerials with `review_status: {aerials: complete}`).
+- **`complete`**: Topic has been fully reviewed—including clips verified to have **0 tags** for that topic (e.g., a Strictly/Draw clip confirmed to have 0 aerials with `review_status: {aerials: complete}`). Note: team performances (`Open Team`, `Youth Team Showcase`, etc.) are automatically left `unreviewed` / deferred for `people` triage rather than proposed as `None` so full team rosters can be captured later.
 
 ---
 
@@ -45,31 +45,36 @@ python3 scripts/tag_clips.py status --event ilhc_2022
 ```
 
 ### Step 2: (Optional) Cache YouTube Descriptions (`sync --fetch-yt`)
-Many first-name-only competition titles (`ILHC 2019`–`2026`, `Camp Hollywood 2019`–`2026`) list full dancer names in the YouTube description. When running inside `lcvenv` (where `yt-dlp` is installed), cache missing descriptions incrementally into SQLite (`Ctrl+C` safe; resumes where it left off):
+Many first-name-only competition titles (`ILHC 2019`–`2026`, `Camp Hollywood 2019`–`2026`) list full dancer names in the YouTube description. `sync --fetch-yt` (and the **`📥 YT Desc (15)`** button in the Review Studio) automatically uses `~/yt-cookies.txt` when present (or an explicit `--cookies PATH` / `YT_COOKIES_FILE` env var; pass `--no-cookies` to disable) and caches descriptions incrementally into SQLite (`Ctrl+C` safe; resumes where it left off):
 
 ```bash
 source ../lcvenv/bin/activate
 python3 scripts/tag_clips.py sync --event ilhc_2022 --fetch-yt
+# Or specify an explicit Netscape cookies file:
+python3 scripts/tag_clips.py sync --event ilhc_2022 --fetch-yt --cookies ~/yt-cookies.txt
 ```
 
 ### Step 3: Generate Topic Proposals (`propose`)
 Run any topic (`people`, `aerials`, `jazz`, `routines`, `historical_clips`, `events`) at your desired escalation rung. Re-running `propose` never overwrites proposals you have already accepted, edited, or rejected in SQLite:
 
 ```bash
-# 1. Offline metadata + cross-archive partnership graph (0 API tokens, <1s):
+# 1. Offline metadata + _people corpus partial matching + partnership graph (0 API tokens, <1s):
 python3 scripts/tag_clips.py propose --topic people --event ilhc_2017
 python3 scripts/tag_clips.py propose --topic people --event ilhc_2022
 python3 scripts/tag_clips.py propose --topic routines
 
-# 2. Escalate unresolved first-name clips to Gemini 4 Hydrogen (0s-35s intro MC audio + lower-third graphics):
+# 2. Search official event websites & posted competition results via Gemini Google Search grounding (no video upload):
+GEMINI_API_KEY="..." python3 scripts/tag_clips.py propose --topic people --event ilhc_2022 --escalate web --limit 20
+
+# 3. Escalate unresolved first-name clips to Gemini 4 Hydrogen video + posted event competition results:
 GEMINI_API_KEY="..." python3 scripts/tag_clips.py propose --topic people --event ilhc_2022 --escalate video
 
-# 3. Propose aerial segments (gemini-decision-1 pre-filter -> 2 FPS window locator -> 6 FPS zoomed classifier):
+# 4. Propose aerial segments (gemini-decision-1 pre-filter -> 2 FPS window locator -> 6 FPS zoomed classifier):
 GEMINI_API_KEY="..." python3 scripts/tag_clips.py propose --topic aerials --event ilhc_2022 --escalate video --limit 15
 ```
 
 ### Step 4: Review in the Browser Studio (`review`)
-Launch the local Review Studio (`http://127.0.0.1:8765`), which reads/writes directly to `.tagging/workspace.sqlite3` and uses controlled **YouTube IFrame API (`YT.Player`)** embeds (no local `./backup/` download or `ffmpeg` install required):
+Launch the local Review Studio (`http://127.0.0.1:8765`), which reads/writes directly to `.tagging/workspace.sqlite3`. Whenever a clip has a backed-up video in `./backup/`, the docked player streams it directly via an **HTML5 `<video>` HTTP byte-range stream** (avoiding browser third-party YouTube iframe cookie prompts) with a **`💾 Local ⇄ YT`** toggle and automatic fallback to **YouTube IFrame API (`YT.Player`)** embeds for clips not in `./backup/` (or containers unsupported by the client browser):
 
 ```bash
 python3 scripts/tag_clips.py review --topic people --event ilhc_2022 --open
