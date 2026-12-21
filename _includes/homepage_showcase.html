@@ -1,8 +1,5 @@
 {% assign spotlight_specs = "jazz|Solo Jazz Move of the Day|jazz,historical_figures|Historical Figure of the Week|figures,routines|Routine of the Month|routines" | split: "," %}
 {% assign showcase_categories = "jazz|Solo Jazz|/solo_jazz/|jazz,routines|Routines|/routines/|routines,historical_clips|Historical Clips|/historical_clips/|historical-clips,historical_figures|Historical Figures|/historical_figures/|historical-figures,people|People|/people/|people,aerials|Aerials|/aerials/|aerials,events|Events|/events/|events" | split: "," %}
-{% include prefetch_tagged_clips.html %}
-{% assign clips_with_people = pf_clips_people %}
-{% assign clips_with_segments = pf_clips_segments %}
 {% assign non_hist_people = site.people | where_exp: "d", "d.historical_figure != true" %}
 {% assign build_epoch = site.time | date: "%s" | plus: 0 %}
 {% assign build_year = site.time | date: "%Y" | plus: 0 %}
@@ -56,39 +53,30 @@
               {% unless doc.layout == "redirect" %}
                 {% assign d_title = doc.title | strip_html | strip %}
                 {% assign d_url = doc.url | relative_url %}
-                {% include person_clips_resolve.html person_doc=doc clips_with_people=clips_with_people clips_with_segments=clips_with_segments %}
-                {% assign d_eff_clips = resolved_person_clips %}
-                {% assign d_total_segments = resolved_segment_count %}
+                {% assign d_stem = doc.path | split: "/" | last | replace: ".md", "" %}
+                {% assign d_ekey = doc.collection | append: "/" | append: d_stem %}
+                {% assign d_ent = nil %}
+                {% if site.data.entity_index %}
+                  {% assign d_ent = site.data.entity_index[d_ekey] %}
+                {% endif %}
+                {% assign d_total_clips = 0 %}
+                {% assign d_total_segments = 0 %}
                 {% assign d_has_choreo = false %}
                 {% assign d_has_sync = false %}
-                {% if sp_key == "routines" %}
-                  {% include routine_capabilities_resolve.html routine_doc=doc ordered_clips=d_eff_clips %}
-                  {% assign d_has_choreo = resolved_routine_has_choreography %}
-                  {% assign d_has_sync = resolved_routine_has_sync %}
-                {% endif %}
-                {% if d_eff_clips %}
-                  {% assign d_total_clips = d_eff_clips | size %}
-                {% else %}
-                  {% assign d_total_clips = 0 %}
+                {% if d_ent %}
+                  {% assign d_total_clips = d_ent.clip_count | default: 0 %}
+                  {% assign d_total_segments = d_ent.segment_count | default: 0 %}
+                  {% if sp_key == "routines" %}
+                    {% assign d_has_choreo = d_ent.has_choreography | default: false %}
+                    {% assign d_has_sync = d_ent.has_sync | default: false %}
+                  {% endif %}
                 {% endif %}
 
                 {% assign d_thumb = "" %}
-                {% if doc.featured-img and doc.featured-img != "" %}
-                  {% assign d_thumb = "/assets/img/posts/" | append: doc.featured-img | append: "_thumb.jpg" | relative_url %}
-                {% elsif d_eff_clips and d_eff_clips.size > 0 %}
-                  {% for cid in d_eff_clips %}
-                    {% assign base_cid = cid | split: "#" | first %}
-                    {% assign c_obj = site.clips | where: "slug", base_cid | first %}
-                    {% if c_obj %}
-                      {% if c_obj.featured-img and c_obj.featured-img != "" %}
-                        {% assign d_thumb = "/assets/img/posts/" | append: c_obj.featured-img | append: "_thumb.jpg" | relative_url %}
-                        {% break %}
-                      {% elsif c_obj.youtube_id and c_obj.youtube_id != "" %}
-                        {% assign d_thumb = "https://img.youtube.com/vi/" | append: c_obj.youtube_id | append: "/hqdefault.jpg" %}
-                        {% break %}
-                      {% endif %}
-                    {% endif %}
-                  {% endfor %}
+                {% if d_ent and d_ent.thumb_featured_img and d_ent.thumb_featured_img != "" %}
+                  {% assign d_thumb = "/assets/img/posts/" | append: d_ent.thumb_featured_img | append: "_thumb.jpg" | relative_url %}
+                {% elsif d_ent and d_ent.thumb_youtube_id and d_ent.thumb_youtube_id != "" %}
+                  {% assign d_thumb = "https://img.youtube.com/vi/" | append: d_ent.thumb_youtube_id | append: "/hqdefault.jpg" %}
                 {% endif %}
 
                 {% assign raw_ex = doc.summary | default: doc.content | strip_html | strip_newlines | strip %}
@@ -326,9 +314,14 @@
     {% for doc in cat_docs %}
       {% unless doc.layout == "redirect" %}
         {% assign topic_count = topic_count | plus: 1 %}
-        {% include person_clips_resolve.html person_doc=doc clips_with_people=clips_with_people clips_with_segments=clips_with_segments %}
-        {% assign doc_total_clips = resolved_person_clips | size %}
-        {% assign doc_total_segments = resolved_segment_count %}
+        {% assign c_stem = doc.path | split: "/" | last | replace: ".md", "" %}
+        {% assign c_ekey = doc.collection | append: "/" | append: c_stem %}
+        {% assign doc_total_clips = 0 %}
+        {% assign doc_total_segments = 0 %}
+        {% if site.data.entity_index and site.data.entity_index[c_ekey] %}
+          {% assign doc_total_clips = site.data.entity_index[c_ekey].clip_count | default: 0 %}
+          {% assign doc_total_segments = site.data.entity_index[c_ekey].segment_count | default: 0 %}
+        {% endif %}
         {% assign category_clip_count = category_clip_count | plus: doc_total_clips %}
         {% assign category_segment_count = category_segment_count | plus: doc_total_segments %}
 

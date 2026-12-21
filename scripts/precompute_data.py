@@ -17,6 +17,8 @@ from typing import Any, Optional
 import yaml
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
+TAG_COLLECTIONS = ("aerials", "routines", "jazz", "historical_clips", "events")
+ENTITY_COLLECTIONS = ("people", "aerials", "routines", "jazz", "historical_clips", "events", "posts")
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 _FM_RE = re.compile(r"\A---[ \t]*\r?\n(?:(.*?)\r?\n)??---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
 
@@ -26,6 +28,69 @@ class PersonRef:
     pid: str
     custom_name: str = ""
     role: str = ""
+
+
+@dataclass(frozen=True)
+class EntityRecord:
+    key: str
+    collection: str
+    stem: str
+    slug: str
+    target_id: str
+    title: str
+    url: str
+    rel_parts: tuple[str, ...]
+    is_historical_figure: bool
+    categories: tuple[str, ...]
+    category_labels: tuple[str, ...]
+    routine_data_key: str
+    fm: dict[str, Any]
+    body: str
+
+
+@dataclass(frozen=True)
+class ParsedSegment:
+    idx: int
+    sid: str
+    seg: dict[str, Any]
+    has_st: bool
+    has_et: bool
+    is_bounded: bool
+    vst: int
+    vet: int
+    vet_cmp: float
+    title: str
+    time_str: str
+    desc: str
+    desc_plain_18: str
+    direct_people: tuple[PersonRef, ...]
+    direct_tags: dict[str, tuple[str, ...]]
+    col_tokens: dict[str, frozenset[str]]
+    outer_indices: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class ClipRecord:
+    stem: str
+    slug: str
+    url: str
+    clip_st: int
+    clip_et: Optional[int]
+    fm: dict[str, Any]
+    body: str
+    segments: tuple[ParsedSegment, ...]
+
+
+@dataclass(frozen=True)
+class Archive:
+    entities: dict[str, EntityRecord]
+    by_col: dict[str, list[EntityRecord]]
+    people_by_pid: dict[str, EntityRecord]
+    person_alias: dict[str, str]
+    col_lookup: dict[str, dict[str, EntityRecord]]
+    clips: list[ClipRecord]
+    clips_by_slug: dict[str, ClipRecord]
+    routine_data_keys: set[str]
 
 
 def _load_doc(path: Path) -> tuple[dict[str, Any], str]:
@@ -78,6 +143,13 @@ def _parse_seconds(val: Any, *, context: str = "") -> Optional[int]:
     return max(0, sec)
 
 
+def _format_seconds(sec: int) -> str:
+    s = max(0, int(sec))
+    hrs, rem = divmod(s, 3600)
+    mins, secs = divmod(rem, 60)
+    return f"{hrs}:{mins:02d}:{secs:02d}" if hrs > 0 else f"{mins}:{secs:02d}"
+
+
 def _parse_person_ref(entry: Any) -> Optional[PersonRef]:
     if isinstance(entry, str):
         pid = entry.strip()
@@ -103,6 +175,289 @@ def _strictly_contains(
     return bool(outer_bounded and inner_bounded and ost <= ist and iet <= oet and (ost < ist or iet < oet))
 
 
+def _strip_markdown_excerpt(raw: str, title: str = "", max_words: int = 22) -> str:
+    text = re.sub(r"\{[%{].*?[%}]\}", " ", raw or "", flags=re.DOTALL)
+    text = re.sub(r"\{:[^}]*\}", " ", text)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = re.sub(r"!\[[^\]]*\]\((?:[^()]+|\([^()]*\))*\)", " ", text)
+    text = re.sub(r"\[([^\]]+)\]\((?:[^()]+|\([^()]*\))*\)", r"\1", text)
+    text = re.sub(r"[*_`#>~]+", " ", text)
+    cleaned = " ".join(text.split()).strip()
+    if title:
+        low = cleaned.lower()
+        low_t = title.strip().lower()
+        if not cleaned or low == low_t or low == f"the {low_t}":
+            return ""
+    elif not cleaned:
+        return ""
+    words = cleaned.split()
+    return (" ".join(words[:max_words]) + "...") if len(words) > max_words else cleaned
+
+
+def _resolve_doc_url(collection: str, rel_parts: tuple[str, ...], stem: str, fm: dict[str, Any]) -> str:
+    perm = str(fm.get("permalink") or "").strip()
+    if perm:
+        return ("/" + perm.strip("/")) + ("/" if not perm.endswith(".html") else "")
+    if collection == "posts":
+        slug = str(fm.get("slug") or re.sub(r"^\d{4}-\d{2}-\d{2}-", "", stem)).strip()
+        return f"/{slug}/"
+    if collection == "people" and len(rel_parts) >= 2 and rel_parts[0] == "historical_figures":
+        return f"/historical_figures/{stem}/"
+    subpath = "/".join([*rel_parts[:-1], stem])
+    return f"/{collection}/{subpath}/"
+
+
+def _derive_segment_title(
+    seg: dict[str, Any],
+    sid: str,
+    people_by_pid: dict[str, EntityRecord],
+    person_alias: dict[str, str],
+    col_lookup: dict[str, dict[str, EntityRecord]],
+) -> str:
+    title = str(seg.get("title") or "").strip()
+    if title:
+        return title
+    topic_names: list[str] = []
+    for col in TAG_COLLECTIONS:
+        for raw_tid in _as_list(seg.get(col)):
+            tid = str(raw_tid).strip()
+            if tid:
+                tdoc = col_lookup[col].get(tid)
+                topic_names.append(tdoc.title if tdoc else _humanize_slug(tid))
+    if topic_names:
+        return " + ".join(topic_names)
+    if seg.get("people"):
+        p_names: list[str] = []
+        for pe in _as_list(seg.get("people")):
+            pref = _parse_person_ref(pe)
+            if pref:
+                canon = person_alias.get(pref.pid, pref.pid)
+                pdoc = people_by_pid.get(canon)
+                p_names.append(pdoc.title if pdoc else (pref.custom_name or _humanize_slug(pref.pid, split_hyphens=False)))
+        if p_names:
+            return " & ".join(p_names)
+    return _humanize_slug(sid, split_hyphens=False)
+
+
+def _normalize_clip_segments(
+    clip_name: str,
+    raw_segs: list[dict[str, Any]],
+    clip_st: int,
+    clip_et: Optional[int],
+    people_by_pid: dict[str, EntityRecord],
+    person_alias: dict[str, str],
+    col_lookup: dict[str, dict[str, EntityRecord]],
+) -> tuple[ParsedSegment, ...]:
+    if not raw_segs:
+        return ()
+    prelim: list[dict[str, Any]] = []
+    for idx, seg in enumerate(raw_segs):
+        sid = str(seg.get("id") or f"seg_{idx + 1}").strip()
+        raw_st = _parse_seconds(seg.get("start_time", seg.get("start")), context=f"{clip_name}#{sid}")
+        raw_et = _parse_seconds(seg.get("end_time", seg.get("end")), context=f"{clip_name}#{sid}")
+        has_st = raw_st is not None
+        has_et = raw_et is not None
+        is_bounded = has_st or has_et
+        vst = max(clip_st, raw_st if raw_st is not None else clip_st)
+        vet = (min(raw_et, clip_et) if clip_et is not None else raw_et) if raw_et is not None else 0
+        vet_cmp: float = float(vet) if has_et else (float(clip_et) if clip_et is not None else math.inf)
+
+        time_str = ""
+        if is_bounded:
+            ef = _format_seconds(vet) if has_et else (_format_seconds(clip_et) if clip_et is not None else "End")
+            time_str = f"{_format_seconds(vst)} – {ef}"
+
+        direct_people = tuple(
+            pref for pe in _as_list(seg.get("people")) if (pref := _parse_person_ref(pe)) is not None
+        )
+        direct_tags: dict[str, tuple[str, ...]] = {}
+        col_tokens: dict[str, frozenset[str]] = {}
+        if direct_people:
+            col_tokens["people"] = frozenset(p.pid for p in direct_people)
+        for col in TAG_COLLECTIONS:
+            toks = tuple(t for item in _as_list(seg.get(col)) if (t := str(item).strip()))
+            if toks:
+                direct_tags[col] = toks
+                col_tokens[col] = frozenset(toks)
+
+        desc = str(seg.get("description") or seg.get("note") or "").strip()
+        prelim.append(
+            {
+                "idx": idx,
+                "sid": sid,
+                "seg": seg,
+                "has_st": has_st,
+                "has_et": has_et,
+                "is_bounded": is_bounded,
+                "vst": vst,
+                "vet": vet,
+                "vet_cmp": vet_cmp,
+                "title": _derive_segment_title(seg, sid, people_by_pid, person_alias, col_lookup),
+                "time_str": time_str,
+                "desc": desc,
+                "desc_plain_18": _strip_markdown_excerpt(desc, "", max_words=18) if desc else "",
+                "direct_people": direct_people,
+                "direct_tags": direct_tags,
+                "col_tokens": col_tokens,
+            }
+        )
+
+    out: list[ParsedSegment] = []
+    for p in prelim:
+        outer_idxs: list[int] = []
+        if p["is_bounded"]:
+            for o in prelim:
+                if o["idx"] != p["idx"] and _strictly_contains(
+                    o["is_bounded"], o["vst"], o["vet_cmp"], p["is_bounded"], p["vst"], p["vet_cmp"]
+                ):
+                    outer_idxs.append(o["idx"])
+        out.append(ParsedSegment(**p, outer_indices=tuple(outer_idxs)))
+    return tuple(out)
+
+
+def _load_archive(project_dir: Path) -> Archive:
+    routine_data_keys: set[str] = set()
+    routines_data_dir = project_dir / "_data" / "routines"
+    if routines_data_dir.is_dir():
+        for rp in sorted(routines_data_dir.glob("*.y*ml")):
+            routine_data_keys.add(rp.stem)
+
+    entities: dict[str, EntityRecord] = {}
+    by_col: dict[str, list[EntityRecord]] = {c: [] for c in ENTITY_COLLECTIONS}
+    people_by_pid: dict[str, EntityRecord] = {}
+    person_alias: dict[str, str] = {}
+    col_lookup: dict[str, dict[str, EntityRecord]] = {c: {} for c in TAG_COLLECTIONS}
+
+    for col in ENTITY_COLLECTIONS:
+        col_dir = project_dir / f"_{col}"
+        if not col_dir.is_dir():
+            continue
+        for p in sorted(col_dir.rglob("*.md")):
+            if "#" in p.name or "~" in p.name:
+                continue
+            fm, body = _load_doc(p)
+            if fm.get("published") is False:
+                continue
+            stem = p.stem
+            key = f"{col}/{stem}"
+            if key in entities:
+                raise ValueError(f"Duplicate entity stem '{key}' at {p}")
+
+            default_slug = re.sub(r"^\d{4}-\d{2}-\d{2}-", "", stem) if col == "posts" else stem
+            slug = str(fm.get("slug") or default_slug).strip()
+            rel_parts = p.relative_to(col_dir).parts
+            url = _resolve_doc_url(col, rel_parts, stem, fm)
+            title = str(fm.get("title") or _humanize_slug(stem)).strip()
+
+            if col == "people":
+                target_id = str(fm.get("person_id") or slug or stem).strip()
+            elif col == "events":
+                target_id = str(fm.get("crossref_id") or slug or stem).strip()
+            else:
+                target_id = stem
+
+            is_hist = False
+            cats: list[str] = []
+            cat_labels: list[str] = []
+            if col == "people":
+                if "historical_figure" in fm and isinstance(fm["historical_figure"], bool):
+                    is_hist = fm["historical_figure"]
+                else:
+                    is_hist = len(rel_parts) >= 2 and rel_parts[0] == "historical_figures"
+                seen_cats: set[str] = set()
+                for raw_cat in _as_list(fm.get("categories")):
+                    cnorm = str(raw_cat).strip().lower().replace(" ", "_").replace("-", "_")
+                    if cnorm in ("historical_figure", "historical_figures"):
+                        is_hist = True
+                    elif cnorm and cnorm not in seen_cats:
+                        seen_cats.add(cnorm)
+                        cats.append(cnorm)
+                        cat_labels.append(_humanize_slug(cnorm))
+                if not cats:
+                    cats = ["dancer"]
+                    cat_labels = ["Dancer"]
+
+            r_dkey = ""
+            if col == "routines":
+                cand_key = str(fm.get("routine_data") or slug or stem).strip()
+                r_dkey = cand_key if (cand_key in routine_data_keys or stem not in routine_data_keys) else stem
+
+            rec = EntityRecord(
+                key=key,
+                collection=col,
+                stem=stem,
+                slug=slug,
+                target_id=target_id,
+                title=title,
+                url=url,
+                rel_parts=rel_parts,
+                is_historical_figure=is_hist,
+                categories=tuple(cats),
+                category_labels=tuple(cat_labels),
+                routine_data_key=r_dkey,
+                fm=fm,
+                body=body,
+            )
+            entities[key] = rec
+            by_col[col].append(rec)
+
+            if col == "people":
+                if target_id in people_by_pid:
+                    raise ValueError(f"Duplicate person_id '{target_id}' at {p}")
+                people_by_pid[target_id] = rec
+                for alias in (target_id, slug, stem):
+                    if alias:
+                        person_alias[alias] = target_id
+            elif col in col_lookup:
+                for alias in (stem, slug, str(fm.get("crossref_id") or "").strip()):
+                    if alias and alias not in col_lookup[col]:
+                        col_lookup[col][alias] = rec
+
+    clips: list[ClipRecord] = []
+    clips_by_slug: dict[str, ClipRecord] = {}
+    clips_dir = project_dir / "_clips"
+    if clips_dir.is_dir():
+        for cp in sorted(clips_dir.glob("*.md")):
+            if "#" in cp.name or "~" in cp.name:
+                continue
+            fm, body = _load_doc(cp)
+            if fm.get("published") is False:
+                continue
+            stem = cp.stem
+            slug = str(fm.get("slug") or stem).strip()
+            clip_st = _parse_seconds(fm.get("start_time"), context=cp.name) or 0
+            clip_et = _parse_seconds(fm.get("end_time"), context=cp.name)
+            raw_segs = [s for s in _as_list(fm.get("segments") or fm.get("subclips")) if isinstance(s, dict)]
+            segments = _normalize_clip_segments(
+                cp.name, raw_segs, clip_st, clip_et, people_by_pid, person_alias, col_lookup
+            )
+            crec = ClipRecord(
+                stem=stem,
+                slug=slug,
+                url=f"/clips/{slug}/",
+                clip_st=clip_st,
+                clip_et=clip_et,
+                fm=fm,
+                body=body,
+                segments=segments,
+            )
+            clips.append(crec)
+            clips_by_slug[slug] = crec
+            if stem not in clips_by_slug:
+                clips_by_slug[stem] = crec
+
+    return Archive(
+        entities=entities,
+        by_col=by_col,
+        people_by_pid=people_by_pid,
+        person_alias=person_alias,
+        col_lookup=col_lookup,
+        clips=clips,
+        clips_by_slug=clips_by_slug,
+        routine_data_keys=routine_data_keys,
+    )
+
+
 def _write_data_json(out_dir: Path, filename: str, payload: Any) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     dest = out_dir / filename
@@ -113,120 +468,57 @@ def _write_data_json(out_dir: Path, filename: str, payload: Any) -> Path:
 def generate_person_partners(
     project_dir: Path = PROJECT_DIR,
     *,
+    archive: Optional[Archive] = None,
     out_dir: Optional[Path] = None,
 ) -> dict[str, list[dict[str, Any]]]:
+    arc = archive or _load_archive(project_dir)
     data_dir = out_dir if out_dir is not None else (project_dir / "_data")
-    people: dict[str, dict[str, str]] = {}
-    seen_stems: set[str] = set()
-    alias_to_pid: dict[str, str] = {}
-    pending_person_clips: list[tuple[str, list[Any]]] = []
-
-    people_dir = project_dir / "_people"
-    if people_dir.is_dir():
-        for p in sorted(people_dir.rglob("*.md")):
-            if "#" in p.name or "~" in p.name:
-                continue
-            fm, _ = _load_doc(p)
-            if fm.get("published") is False:
-                continue
-            stem = p.stem
-            if stem in seen_stems:
-                raise ValueError(f"Duplicate people stem '{stem}' at {p}")
-            seen_stems.add(stem)
-            slug = str(fm.get("slug") or stem).strip()
-            pid = str(fm.get("person_id") or slug or stem).strip()
-            rel_parts = p.relative_to(people_dir).parts
-            perm = str(fm.get("permalink") or "").strip()
-            if perm:
-                url = ("/" + perm.strip("/")) + ("/" if not perm.endswith(".html") else "")
-            elif len(rel_parts) >= 2 and rel_parts[0] == "historical_figures":
-                url = f"/historical_figures/{stem}/"
-            else:
-                url = f"/people/{stem}/"
-
-            people[pid] = {
-                "title": str(fm.get("title") or _humanize_slug(stem)).strip(),
-                "url": url,
-            }
-            for alias in (pid, slug, stem):
-                if alias:
-                    alias_to_pid[alias] = pid
-            if fm.get("clips"):
-                pending_person_clips.append((pid, _as_list(fm.get("clips"))))
-
-    clip_docs: list[tuple[Path, str, dict[str, Any]]] = []
-    valid_clip_slugs: set[str] = set()
-    clips_dir = project_dir / "_clips"
-    if clips_dir.is_dir():
-        for cp in sorted(clips_dir.glob("*.md")):
-            if "#" in cp.name or "~" in cp.name:
-                continue
-            fm, _ = _load_doc(cp)
-            if fm.get("published") is False:
-                continue
-            cid = str(fm.get("slug") or cp.stem).strip()
-            clip_docs.append((cp, cid, fm))
-            valid_clip_slugs.add(cid)
-            valid_clip_slugs.add(cp.stem)
+    people_by_pid = arc.people_by_pid
+    alias_to_pid = arc.person_alias
 
     clip_wide: defaultdict[str, set[str]] = defaultdict(set)
     clip_seg_explicit: defaultdict[str, defaultdict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
-    for pid, crefs in pending_person_clips:
-        for cref in crefs:
+
+    for prec in arc.by_col["people"]:
+        pid = prec.target_id
+        for cref in _as_list(prec.fm.get("clips")):
             cs = str(cref).strip()
             if "#" in cs:
                 base, sid = cs.split("#", 1)
-                if base in valid_clip_slugs and sid:
-                    clip_seg_explicit[base][sid].add(pid)
-            elif cs in valid_clip_slugs:
-                clip_wide[cs].add(pid)
+                if base in arc.clips_by_slug and sid:
+                    clip_seg_explicit[arc.clips_by_slug[base].slug][sid].add(pid)
+            elif cs in arc.clips_by_slug:
+                clip_wide[arc.clips_by_slug[cs].slug].add(pid)
 
     custom_names: dict[str, str] = {}
     seg_cooccur: defaultdict[str, defaultdict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
 
-    for cp, cid, fm in clip_docs:
-        clip_st = _parse_seconds(fm.get("start_time"), context=cp.name) or 0
-        clip_et = _parse_seconds(fm.get("end_time"), context=cp.name)
-
-        for entry in _as_list(fm.get("people")):
+    for crec in arc.clips:
+        cid = crec.slug
+        for entry in _as_list(crec.fm.get("people")):
             pref = _parse_person_ref(entry)
             if pref:
                 pid = alias_to_pid.get(pref.pid, pref.pid)
                 clip_wide[cid].add(pid)
-                if pref.custom_name and pid not in people:
+                if pref.custom_name and pid not in people_by_pid:
                     custom_names.setdefault(pid, pref.custom_name)
 
-        raw_segs = [s for s in _as_list(fm.get("segments") or fm.get("subclips")) if isinstance(s, dict)]
-        parsed_segs: list[tuple[bool, int, float, set[str]]] = []
-        for idx, seg in enumerate(raw_segs):
-            sid = str(seg.get("id") or f"seg_{idx + 1}").strip()
-            raw_st = _parse_seconds(seg.get("start_time", seg.get("start")), context=f"{cp.name}#{sid}")
-            raw_et = _parse_seconds(seg.get("end_time", seg.get("end")), context=f"{cp.name}#{sid}")
-            bounded = raw_st is not None or raw_et is not None
-            vst = max(clip_st, raw_st if raw_st is not None else clip_st)
-            if raw_et is not None:
-                vet: float = float(min(raw_et, clip_et) if clip_et is not None else raw_et)
-            elif clip_et is not None:
-                vet = float(clip_et)
-            else:
-                vet = math.inf
+        if not crec.segments:
+            continue
+        seg_pids: list[set[str]] = []
+        for pseg in crec.segments:
+            pids = set(clip_seg_explicit[cid].get(pseg.sid, ()))
+            for pref in pseg.direct_people:
+                pid = alias_to_pid.get(pref.pid, pref.pid)
+                pids.add(pid)
+                if pref.custom_name and pid not in people_by_pid:
+                    custom_names.setdefault(pid, pref.custom_name)
+            seg_pids.append(pids)
 
-            pids = set(clip_seg_explicit[cid].get(sid, ()))
-            for entry in _as_list(seg.get("people")):
-                pref = _parse_person_ref(entry)
-                if pref:
-                    pid = alias_to_pid.get(pref.pid, pref.pid)
-                    pids.add(pid)
-                    if pref.custom_name and pid not in people:
-                        custom_names.setdefault(pid, pref.custom_name)
-            parsed_segs.append((bounded, vst, vet, pids))
-
-        for ibnd, ist, iet, pids in parsed_segs:
-            eff = set(pids)
-            if ibnd:
-                for obnd, ost, oet, opids in parsed_segs:
-                    if _strictly_contains(obnd, ost, oet, ibnd, ist, iet):
-                        eff |= opids
+        for pseg in crec.segments:
+            eff = set(seg_pids[pseg.idx])
+            for oidx in pseg.outer_indices:
+                eff |= seg_pids[oidx]
             for a in eff:
                 for b in eff:
                     if a != b:
@@ -246,13 +538,13 @@ def generate_person_partners(
     for pid in sorted(partners):
         items = []
         for partner_id, cids in partners[pid].items():
-            pinfo = people.get(partner_id)
-            title = pinfo["title"] if pinfo else custom_names.get(partner_id, _humanize_slug(partner_id))
+            pinfo = people_by_pid.get(partner_id)
+            title = pinfo.title if pinfo else custom_names.get(partner_id, _humanize_slug(partner_id))
             items.append(
                 {
                     "id": partner_id,
                     "title": title,
-                    "url": pinfo["url"] if pinfo else "",
+                    "url": pinfo.url if pinfo else "",
                     "count": len(cids),
                     "clips": sorted(cids),
                 }
@@ -262,6 +554,287 @@ def generate_person_partners(
             output[pid] = items
 
     _write_data_json(data_dir, "person_partners.json", output)
+    return output
+
+
+def _build_category_filters(
+    arc: Archive,
+    entity_entries: dict[str, dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    filters: dict[str, dict[str, Any]] = {}
+    for gkey, docs in (
+        ("people", [r for r in arc.by_col["people"] if r.fm.get("layout") != "redirect"]),
+        ("historical_figures", [r for r in arc.by_col["people"] if r.is_historical_figure and r.fm.get("layout") != "redirect"]),
+    ):
+        cat_order: list[tuple[str, str]] = []
+        counts: defaultdict[str, int] = defaultdict(int)
+        for rec in docs:
+            for slug, label in zip(rec.categories, rec.category_labels):
+                if slug not in counts:
+                    cat_order.append((slug, label))
+                counts[slug] += 1
+        if len(cat_order) > 1:
+            filters[gkey] = {
+                "attr": "data-person-categories",
+                "total": len(docs),
+                "pills": [{"slug": s, "label": lbl, "count": counts[s]} for s, lbl in cat_order],
+            }
+
+    r_docs = [r for r in arc.by_col["routines"] if r.fm.get("layout") != "redirect"]
+    choreo_cnt = sum(1 for r in r_docs if entity_entries.get(r.key, {}).get("has_choreography"))
+    sync_cnt = sum(1 for r in r_docs if entity_entries.get(r.key, {}).get("has_sync"))
+    r_pills = []
+    if choreo_cnt > 0:
+        r_pills.append({"slug": "choreography", "label": "Choreography", "count": choreo_cnt})
+    if sync_cnt > 0:
+        r_pills.append({"slug": "synchronized_practice", "label": "Synchronized Practice", "count": sync_cnt})
+    if r_pills:
+        filters["routines"] = {"attr": "data-routine-features", "total": len(r_docs), "pills": r_pills}
+    return filters
+
+
+def generate_entity_index(
+    project_dir: Path = PROJECT_DIR,
+    *,
+    archive: Optional[Archive] = None,
+    out_dir: Optional[Path] = None,
+) -> dict[str, Any]:
+    arc = archive or _load_archive(project_dir)
+    data_dir = out_dir if out_dir is not None else (project_dir / "_data")
+    clips_by_slug = arc.clips_by_slug
+    routine_data_keys = arc.routine_data_keys
+
+    active_xref_fields = {
+        str(rec.fm["crossref"]).strip()
+        for rec in arc.entities.values()
+        if rec.fm.get("crossref") and rec.fm.get("crossref_id")
+    }
+    clips_by_xref: defaultdict[tuple[str, str], list[str]] = defaultdict(list)
+    clips_by_col_token: dict[str, defaultdict[str, list[str]]] = {
+        c: defaultdict(list) for c in ("people", *TAG_COLLECTIONS)
+    }
+    seg_clips_by_col_token: dict[str, defaultdict[str, list[ClipRecord]]] = {
+        c: defaultdict(list) for c in ("people", *TAG_COLLECTIONS)
+    }
+    clips_by_routine_sync: defaultdict[str, list[str]] = defaultdict(list)
+    valid_sync_clip_slugs: set[str] = set()
+
+    for crec in arc.clips:
+        fm = crec.fm
+        cslug = crec.slug
+
+        for xfield in active_xref_fields:
+            for xval in _as_list(fm.get(xfield)):
+                xtok = str(xval).strip()
+                if xtok:
+                    clips_by_xref[(xfield, xtok)].append(cslug)
+
+        for pe in _as_list(fm.get("people")):
+            pref = _parse_person_ref(pe)
+            if pref:
+                clips_by_col_token["people"][pref.pid].append(cslug)
+
+        for col in TAG_COLLECTIONS:
+            for item in _as_list(fm.get(col)):
+                tok = str(item).strip()
+                if tok:
+                    clips_by_col_token[col][tok].append(cslug)
+
+        rsync = fm.get("routine_sync")
+        if isinstance(rsync, dict) and rsync.get("routine"):
+            rid = str(rsync["routine"]).strip()
+            if rid:
+                clips_by_routine_sync[rid].append(cslug)
+                if str(fm.get("youtube_id") or "").strip() and rid in routine_data_keys:
+                    valid_sync_clip_slugs.add(cslug)
+
+        if crec.segments:
+            seen_seg_toks: defaultdict[str, set[str]] = defaultdict(set)
+            for pseg in crec.segments:
+                for col, fset in pseg.col_tokens.items():
+                    seen_seg_toks[col].update(fset)
+            for col, toks in seen_seg_toks.items():
+                for tok in toks:
+                    seg_clips_by_col_token[col][tok].append(crec)
+
+    output: dict[str, Any] = {}
+
+    for key, rec in arc.entities.items():
+        col = rec.collection
+        fm = rec.fm
+        ordered_clips: list[str] = []
+        seen_clips: set[str] = set()
+        explicit_segs: defaultdict[str, list[str]] = defaultdict(list)
+
+        def add_clip(cid: str) -> None:
+            if cid and cid not in seen_clips:
+                seen_clips.add(cid)
+                ordered_clips.append(cid)
+
+        for raw_c in _as_list(fm.get("clips")):
+            cs = str(raw_c).strip()
+            if not cs:
+                continue
+            if "#" in cs:
+                base_cid, ex_sid = cs.split("#", 1)
+                cobj = clips_by_slug.get(base_cid)
+                if cobj and ex_sid:
+                    explicit_segs[cobj.slug].append(ex_sid)
+                    add_clip(cobj.slug)
+            else:
+                cobj = clips_by_slug.get(cs)
+                if cobj:
+                    add_clip(cobj.slug)
+
+        xref_field = str(fm.get("crossref") or "").strip()
+        xref_id = str(fm.get("crossref_id") or "").strip()
+        if xref_field and xref_id:
+            for cslug in clips_by_xref.get((xref_field, xref_id), ()):
+                add_clip(cslug)
+
+        match_tokens = {t for t in (rec.target_id, rec.stem, rec.slug) if t}
+        if col in clips_by_col_token:
+            tok_map = clips_by_col_token[col]
+            if len(match_tokens) == 1:
+                for cslug in tok_map.get(next(iter(match_tokens)), ()):
+                    add_clip(cslug)
+            else:
+                matched_set: set[str] = set()
+                for t in match_tokens:
+                    matched_set.update(tok_map.get(t, ()))
+                for cslug in sorted(matched_set):
+                    add_clip(cslug)
+
+        if col == "routines":
+            r_tokens = match_tokens | ({rec.routine_data_key} if rec.routine_data_key else set())
+            matched_sync: set[str] = set()
+            for t in r_tokens:
+                matched_sync.update(clips_by_routine_sync.get(t, ()))
+            for cslug in sorted(matched_sync):
+                add_clip(cslug)
+
+        segments_by_clip: dict[str, list[dict[str, str]]] = {}
+        total_segs = 0
+        if col in ("people", *TAG_COLLECTIONS) and (match_tokens or explicit_segs):
+            cand_clips: dict[str, ClipRecord] = {}
+            for t in match_tokens:
+                for crec in seg_clips_by_col_token[col].get(t, ()):
+                    cand_clips[crec.slug] = crec
+            for ex_cslug in explicit_segs:
+                cobj = clips_by_slug.get(ex_cslug)
+                if cobj and cobj.segments:
+                    cand_clips[cobj.slug] = cobj
+
+            for scid in sorted(cand_clips):
+                crec = cand_clips[scid]
+                ex_list = explicit_segs.get(scid, [])
+                direct_indices = {
+                    ps.idx for ps in crec.segments if ps.col_tokens.get(col) and (ps.col_tokens[col] & match_tokens)
+                }
+                if not direct_indices and not ex_list:
+                    continue
+
+                matched_sids: list[str] = []
+                seen_sids: set[str] = set()
+                for esid in ex_list:
+                    if esid not in seen_sids:
+                        seen_sids.add(esid)
+                        matched_sids.append(esid)
+                if direct_indices:
+                    for ps in crec.segments:
+                        if (ps.idx in direct_indices or any(oi in direct_indices for oi in ps.outer_indices)) and ps.sid not in seen_sids:
+                            seen_sids.add(ps.sid)
+                            matched_sids.append(ps.sid)
+
+                if matched_sids:
+                    msid_set = set(matched_sids)
+                    matched_objs = sorted(
+                        (ps for ps in crec.segments if ps.sid in msid_set),
+                        key=lambda ps: (1 if ps.is_bounded else 0, ps.vst, ps.idx),
+                    )
+                    if matched_objs:
+                        add_clip(scid)
+                        total_segs += len(matched_objs)
+                        seg_items = []
+                        for ps in matched_objs:
+                            sitem = {"id": ps.sid, "label": ps.title}
+                            if ps.time_str:
+                                sitem["time_str"] = ps.time_str
+                            if ps.desc:
+                                sitem["desc"] = ps.desc
+                            seg_items.append(sitem)
+                        segments_by_clip[scid] = seg_items
+
+        thumb_featured_img = str(fm.get("featured-img") or "").strip()
+        thumb_youtube_id = ""
+        thumb_ig_type = ""
+        if not thumb_featured_img and ordered_clips:
+            for cid in ordered_clips:
+                cobj = clips_by_slug.get(cid)
+                if not cobj:
+                    continue
+                cfm = cobj.fm
+                c_fimg = str(cfm.get("featured-img") or "").strip()
+                c_yt = str(cfm.get("youtube_id") or "").strip()
+                c_ig = str(cfm.get("instagram_id") or "").strip()
+                if c_fimg:
+                    thumb_featured_img = c_fimg
+                    break
+                if c_yt:
+                    thumb_youtube_id = c_yt
+                    break
+                if not thumb_ig_type and c_ig:
+                    thumb_ig_type = str(cfm.get("instagram_type") or "p").strip() or "p"
+
+        entry: dict[str, Any] = {}
+        if ordered_clips:
+            entry["clips"] = ordered_clips
+            entry["clip_count"] = len(ordered_clips)
+        if total_segs > 0:
+            entry["segment_count"] = total_segs
+            entry["segments_by_clip"] = segments_by_clip
+        if thumb_featured_img:
+            entry["thumb_featured_img"] = thumb_featured_img
+        elif thumb_youtube_id:
+            entry["thumb_youtube_id"] = thumb_youtube_id
+        elif thumb_ig_type:
+            entry["thumb_ig_clip"] = {"instagram_type": thumb_ig_type}
+
+        excerpt = _strip_markdown_excerpt(str(fm.get("summary") or rec.body or ""), "", max_words=20)
+        if excerpt:
+            entry["excerpt"] = excerpt
+
+        if col == "people":
+            if rec.is_historical_figure:
+                entry["is_historical_figure"] = True
+            entry["categories"] = list(rec.categories)
+            entry["category_labels"] = list(rec.category_labels)
+        elif col == "routines":
+            has_choreo = bool(rec.routine_data_key in routine_data_keys or rec.stem in routine_data_keys)
+            sync_slugs: set[str] = set()
+            for r_tok in {rec.routine_data_key, rec.stem, rec.slug}:
+                if r_tok:
+                    for cslug in clips_by_routine_sync.get(r_tok, ()):
+                        if cslug in valid_sync_clip_slugs:
+                            sync_slugs.add(cslug)
+            for oc in ordered_clips:
+                if oc in valid_sync_clip_slugs:
+                    sync_slugs.add(oc)
+            ftoks = []
+            if has_choreo:
+                entry["has_choreography"] = True
+                ftoks.append("choreography")
+            if sync_slugs:
+                entry["has_sync"] = True
+                entry["sync_count"] = len(sync_slugs)
+                ftoks.append("synchronized_practice")
+            if ftoks:
+                entry["filter_tokens"] = " ".join(ftoks)
+
+        output[key] = entry
+
+    output["_category_filters"] = _build_category_filters(arc, output)
+    _write_data_json(data_dir, "entity_index.json", output)
     return output
 
 
@@ -284,7 +857,8 @@ def compile_css(project_dir: Path = PROJECT_DIR, *, dest_css: Optional[Path] = N
     out_css = dest_css if dest_css is not None else (project_dir / "_includes" / "main.css")
     out_css.parent.mkdir(parents=True, exist_ok=True)
     out_css.write_text(compiled_css, encoding="utf-8")
-    print(f"[CSS] Compiled {src_scss.name} -> {out_css.relative_to(project_dir) if out_css.is_relative_to(project_dir) else out_css} in {time.time() - start:.3f}s")
+    rel = out_css.relative_to(project_dir) if out_css.is_relative_to(project_dir) else out_css
+    print(f"[CSS] Compiled {src_scss.name} -> {rel} in {time.time() - start:.3f}s")
 
 
 def _build_arg_parser() -> argparse.ArgumentParser:
@@ -299,8 +873,13 @@ def main(argv: Optional[list[str]] = None) -> None:
     opts = _build_arg_parser().parse_args(argv)
     project_dir = opts.project_dir.resolve()
     start = time.time()
-    partners = generate_person_partners(project_dir, out_dir=opts.out_dir)
-    print(f"[DATA] Precomputed person_partners ({len(partners)}) in {time.time() - start:.3f}s.")
+    archive = _load_archive(project_dir)
+    partners = generate_person_partners(project_dir, archive=archive, out_dir=opts.out_dir)
+    entities = generate_entity_index(project_dir, archive=archive, out_dir=opts.out_dir)
+    print(
+        f"[DATA] Precomputed person_partners ({len(partners)}) and entity_index ({len(entities) - 1}) "
+        f"in {time.time() - start:.3f}s."
+    )
     if not opts.skip_css:
         compile_css(project_dir)
 

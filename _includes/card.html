@@ -1,15 +1,41 @@
+{% assign card_ent = nil %}
 {% unless post.collection == 'clips' %}
-  {% include person_clips_resolve.html person_doc=post clips_with_people=include.clips_with_people clips_with_segments=include.clips_with_segments %}
-  {% assign card_clips = resolved_person_clips %}
-  {% assign card_segment_count = resolved_segment_count %}
+  {% assign card_stem = post.path | split: "/" | last | replace: ".md", "" %}
+  {% assign card_ekey = post.collection | append: "/" | append: card_stem %}
+  {% if site.data.entity_index %}
+    {% assign card_ent = site.data.entity_index[card_ekey] %}
+  {% endif %}
+  {% if card_ent %}
+    {% assign card_clips = card_ent.clips %}
+    {% assign card_segment_count = card_ent.segment_count | default: 0 %}
+  {% else %}
+    {% assign card_clips = post.clips %}
+    {% assign card_segment_count = 0 %}
+  {% endif %}
 {% else %}
   {% assign card_clips = post.clips %}
   {% assign card_segment_count = 0 %}
 {% endunless %}
 {% if post.collection == 'people' %}
-  {% include person_categories_resolve.html person_doc=post %}
+  {% if card_ent %}
+    {% assign resolved_is_historical_figure = card_ent.is_historical_figure | default: false %}
+    {% assign resolved_person_categories = card_ent.categories %}
+    {% assign resolved_person_category_labels = card_ent.category_labels %}
+  {% else %}
+    {% assign resolved_is_historical_figure = post.historical_figure %}
+    {% assign resolved_person_categories = "dancer" | split: "," %}
+    {% assign resolved_person_category_labels = "Dancer" | split: "," %}
+  {% endif %}
 {% elsif post.collection == 'routines' %}
-  {% include routine_capabilities_resolve.html routine_doc=post ordered_clips=card_clips %}
+  {% if card_ent %}
+    {% assign resolved_routine_has_choreography = card_ent.has_choreography | default: false %}
+    {% assign resolved_routine_has_sync = card_ent.has_sync | default: false %}
+    {% assign resolved_routine_filter_tokens = card_ent.filter_tokens | default: "" %}
+  {% else %}
+    {% assign resolved_routine_has_choreography = false %}
+    {% assign resolved_routine_has_sync = false %}
+    {% assign resolved_routine_filter_tokens = "" %}
+  {% endif %}
 {% endif %}
 <a class="post-card"{% if post.collection == 'people' %} data-person-categories="{{ resolved_person_categories | join: ' ' }}"{% elsif post.collection == 'routines' %} data-routine-features="{{ resolved_routine_filter_tokens }}"{% endif %} href="{{ post.url | relative_url }}" itemprop="blogPosts" itemscope="" itemtype="https://schema.org/BlogPosting">
   {% if post.featured-img %}
@@ -30,22 +56,14 @@
     {% assign thumb_featured_img = nil %}
     {% assign thumb_clip_id = nil %}
     {% assign thumb_ig_clip = nil %}
-    {% if card_clips and card_clips.size > 0 %}
-      {% for clip_name in card_clips %}
-        {% assign base_clip_name = clip_name | split: "#" | first %}
-        {% assign cand_clip = site.clips | where: 'slug', base_clip_name | first %}
-        {% if cand_clip %}
-          {% if thumb_featured_img == nil and thumb_clip_id == nil and cand_clip.featured-img %}
-            {% assign thumb_featured_img = cand_clip.featured-img %}
-            {% break %}
-          {% elsif thumb_featured_img == nil and thumb_clip_id == nil and cand_clip.youtube_id and cand_clip.youtube_id != "" %}
-            {% assign thumb_clip_id = cand_clip.youtube_id %}
-            {% break %}
-          {% elsif thumb_ig_clip == nil and cand_clip.instagram_id and cand_clip.instagram_id != "" %}
-            {% assign thumb_ig_clip = cand_clip %}
-          {% endif %}
-        {% endif %}
-      {% endfor %}
+    {% if card_ent %}
+      {% if card_ent.thumb_featured_img and card_ent.thumb_featured_img != "" %}
+        {% assign thumb_featured_img = card_ent.thumb_featured_img %}
+      {% elsif card_ent.thumb_youtube_id and card_ent.thumb_youtube_id != "" %}
+        {% assign thumb_clip_id = card_ent.thumb_youtube_id %}
+      {% elsif card_ent.thumb_ig_clip %}
+        {% assign thumb_ig_clip = card_ent.thumb_ig_clip %}
+      {% endif %}
     {% endif %}
     {% if thumb_featured_img %}
     <figure class="post-card__thumb">
@@ -88,7 +106,6 @@
   <div class="post-card__inner">
     <div class="post-card__header">
       <h2>{{ post.title | strip_html | truncate: 50 }}</h2>
-      {% assign date_format = site.sleek.date_format | default: "%b %-d, %Y" %}
       <span class="post-card__meta">
         {% if post.collection == 'people' %}
           {% if resolved_is_historical_figure and page.filter_historical_figure != true %}
@@ -112,7 +129,6 @@
           {% assign clip_count = 0 %}
         {% endif %}
 
-
         {% if card_clips.size > 0 or post.clips or post.crossref %}
           <span class="post-card__stat">{{ clip_count }} {% if clip_count == 1 %}Clip{% else %}Clips{% endif %}</span>
         {% endif %}
@@ -121,8 +137,7 @@
         {% endif %}
 
         {% if post.collection == 'people' %}
-          {% assign c_bl_stem = post.path | split: "/" | last | replace: ".md", "" %}
-          {% assign c_bl_slug = post.slug | default: c_bl_stem %}
+          {% assign c_bl_slug = post.slug | default: card_stem %}
           {% assign c_hist_ref = "/historical_figures/" | append: c_bl_slug %}
           {% assign c_peop_ref = "/people/" | append: c_bl_slug %}
           {% assign c_bl_a = site.documents | where_exp: "doc", "doc.url != post.url" | where_exp: "doc", "doc.collection != 'clips'" | where_exp: "doc", "doc.content contains c_hist_ref" %}
@@ -142,8 +157,10 @@
 
       </span>
     </div>
-    {% if post.summary %}
-      <p>{{ post.summary | strip_html | truncatewords:20 }}</p>
+    {% if card_ent and card_ent.excerpt %}
+      <p>{{ card_ent.excerpt | escape }}</p>
+    {% elsif post.summary %}
+      <p>{{ post.summary | strip_html | truncatewords: 20 }}</p>
     {% else %}
       <p>{{ post.content | strip_html | truncatewords: 20 }}</p>
     {% endif %}
