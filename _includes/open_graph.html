@@ -51,10 +51,16 @@
 {% elsif page.clips and page.clips.size > 0 %}
   {% for clip_name in page.clips %}
     {% assign og_base_clip = clip_name | split: "#" | first %}
-    {% assign cand_clip = site.clips | where: 'slug', og_base_clip | first %}
+    {% assign cand_clip = nil %}
+    {% if site.data.clip_cards %}
+      {% assign cand_clip = site.data.clip_cards[og_base_clip] %}
+    {% else %}
+      {% assign cand_clip = site.clips | where: 'slug', og_base_clip | first %}
+    {% endif %}
     {% if cand_clip %}
-      {% if cand_clip.featured-img %}
-        {% assign featured_rel = "/assets/img/posts/" | append: cand_clip.featured-img | append: ".jpg" %}
+      {% assign cand_fimg = cand_clip.featured_img | default: cand_clip["featured-img"] %}
+      {% if cand_fimg and cand_fimg != "" %}
+        {% assign featured_rel = "/assets/img/posts/" | append: cand_fimg | append: ".jpg" %}
         {% assign og_image = featured_rel | absolute_url %}
         {% break %}
       {% elsif cand_clip.youtube_id and cand_clip.youtube_id != "" %}

@@ -1,0 +1,245 @@
+.clip-section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 24px;
+  margin-bottom: 8px;
+}
+
+.clip-section-heading {
+  margin: 0;
+}
+
+.btn.clip-suggest-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 14px;
+  border-radius: 6px;
+  background-color: #277cea;
+  color: #ffffff;
+  text-decoration: none;
+  font-size: 12px;
+  font-weight: bold;
+  letter-spacing: 0.05em;
+
+  &:hover,
+  &:focus,
+  &:active {
+    background-color: #1d68c9;
+    color: #ffffff;
+    border-bottom: 0;
+  }
+}
+
+.clip-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 20px;
+  margin-top: 16px;
+  margin-bottom: 32px;
+}
+
+.clip-card-error {
+  padding: 16px;
+  border: 1px solid #ffcccc;
+  background: #fff5f5;
+  border-radius: 8px;
+}
+
+.clip-preview-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #ffffff;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+}
+
+.clip-preview-card__media {
+  display: block;
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #000000;
+  overflow: hidden;
+  border-bottom: 0;
+
+  &:hover,
+  &:focus {
+    border-bottom: 0;
+  }
+}
+
+.clip-preview-card__img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.2s ease;
+}
+
+.clip-preview-card__play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 44px;
+  height: 44px;
+  background: rgba(0, 0, 0, 0.7);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  font-size: 18px;
+  pointer-events: none;
+}
+
+.clip-preview-card__no-preview {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #333333;
+  color: #ffffff;
+}
+
+.clip-preview-card__body {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  padding: 16px;
+}
+
+.clip-preview-card__title {
+  margin: 0 0 8px;
+  font-size: 1.1em;
+  line-height: 1.3;
+}
+
+.clip-preview-card__title-link {
+  color: #2b6cb0;
+  text-decoration: none;
+}
+
+.clip-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.clip-card-type-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  background: #edf2f7;
+  color: #4a5568;
+  font-size: 0.75em;
+  border-radius: 4px;
+  text-transform: uppercase;
+  font-weight: bold;
+}
+
+.clip-card-seg-count {
+  display: inline-block;
+  padding: 2px 8px;
+  background: #ccfbf1;
+  color: #115e59;
+  font-size: 0.75em;
+  border-radius: 4px;
+  font-weight: bold;
+}
+
+.clip-card-segments {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 2px 0 16px;
+}
+
+.clip-card-seg-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 10px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-left: 3px solid #2563eb;
+  border-radius: 6px;
+  text-decoration: none;
+  color: #1e293b;
+  font-size: 0.86em;
+  line-height: 1.3;
+
+  &:hover,
+  &:focus {
+    background: #eff6ff;
+    border-color: #93c5fd;
+    border-left-color: #2563eb;
+    color: #1e293b;
+  }
+}
+
+.clip-card-seg-item__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.clip-card-seg-item__label {
+  font-weight: 600;
+  color: #1d4ed8;
+}
+
+.clip-card-seg-item__time {
+  padding: 1px 6px;
+  background: #dbeafe;
+  color: #1e3a8a;
+  border-radius: 4px;
+  font-size: 0.85em;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.clip-card-seg-item__desc {
+  font-size: 0.92em;
+  color: #475569;
+}
+
+.clip-preview-card__excerpt {
+  margin: 0 0 16px;
+  font-size: 0.9em;
+  color: #4a5568;
+  line-height: 1.4;
+  flex-grow: 1;
+}
+
+.clip-preview-card__cta {
+  display: inline-block;
+  margin-top: auto;
+  padding: 8px 16px;
+  text-align: center;
+  background: #3182ce;
+  color: #ffffff;
+  text-decoration: none;
+  border-bottom: 0;
+  border-radius: 4px;
+  font-size: 0.9em;
+  font-weight: bold;
+
+  &:hover,
+  &:focus {
+    background: #2b6cb0;
+    color: #ffffff;
+    border-bottom: 0;
+  }
+}

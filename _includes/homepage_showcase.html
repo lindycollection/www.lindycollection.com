@@ -1,8 +1,5 @@
 {% assign hs = site.data.homepage_showcase %}
 {% if hs %}
-{% assign build_epoch = site.time | date: "%s" | plus: 0 %}
-{% assign build_year = site.time | date: "%Y" | plus: 0 %}
-{% assign build_month = site.time | date: "%-m" | plus: 0 %}
 {% assign fallback_pixel = "/assets/img/icons/apple-touch-icon.png" | relative_url %}
 
 <section class="home-spotlights" aria-label="Featured highlights">
@@ -14,13 +11,7 @@
           {% assign sp_items = hs.spotlights[sp_key] %}
           {% assign valid_count = sp_items | size %}
           {% if valid_count > 0 %}
-            {% if sp_key == "jazz" %}
-              {% assign init_idx = build_epoch | divided_by: 86400 | modulo: valid_count %}
-            {% elsif sp_key == "historical_figures" %}
-              {% assign init_idx = build_epoch | divided_by: 604800 | modulo: valid_count %}
-            {% else %}
-              {% assign init_idx = build_year | times: 12 | plus: build_month | modulo: valid_count %}
-            {% endif %}
+            {% assign init_idx = sp.initial_idx | default: 0 %}
             {% assign init_item = sp_items[init_idx] %}
             {% assign init_has_thumb = false %}
             {% assign init_thumb_src = fallback_pixel %}
@@ -38,7 +29,7 @@
             {% if init_item.excerpt and init_item.excerpt != "" %}
               {% assign init_has_excerpt = true %}
             {% endif %}
-            <a class="spotlight-card spotlight-card--{{ sp.theme }}" data-spotlight-card="{{ sp_key }}" href="{{ init_item.url | relative_url }}">
+            <a class="spotlight-card spotlight-card--{{ sp.theme }}" data-spotlight-card="{{ sp_key }}" data-spotlight-idx="{{ init_idx }}" href="{{ init_item.url | relative_url }}">
               <div class="spotlight-card__kicker">
                 <span aria-hidden="true">{% include collection_emoji.html collection=sp_key %}</span>
                 <span>{{ sp.label }}</span>
@@ -143,9 +134,9 @@
   };
 
   var now = new Date();
-  var dayNum = Math.floor(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86400000);
+  var dayNum = Math.floor(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) / 86400000);
   var weekNum = Math.floor((dayNum + 3) / 7);
-  var monthNum = now.getFullYear() * 12 + now.getMonth();
+  var monthNum = now.getUTCFullYear() * 12 + now.getUTCMonth();
 
   var schedule = [
     { key: "jazz", period: dayNum, salt: 3 },
@@ -163,7 +154,11 @@
     if (!card) {
       continue;
     }
-    var chosen = list[pickRotatingIndex(spec.period, list.length, spec.salt)];
+    var chosenIdx = pickRotatingIndex(spec.period, list.length, spec.salt);
+    if (String(chosenIdx) === card.getAttribute("data-spotlight-idx")) {
+      continue;
+    }
+    var chosen = list[chosenIdx];
     card.setAttribute("href", resolveUrl(chosen.url));
 
     var titleEl = card.querySelector("[data-spotlight-title]");

@@ -78,6 +78,7 @@ _data/backlinks.json
 _data/homepage_showcase.json
 _data/video_timelines.json
 _data/clip_segments.json
+_data/clip_cards.json
 _includes/main.css
 assets/css/main.css
 assets/css/maps/
