@@ -223,5 +223,57 @@ class TestPrecomputeVideoTimelines(unittest.TestCase):
             self.assertEqual(vtl["VID123"]["items"][1]["title"], "Part2")
 
 
+class TestPrecomputeClipSegments(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.real_arc = precompute_data._load_archive(REPO_ROOT)
+
+    def test_clip_segments_swimlanes_inheritance_and_untimed_isolation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "_people").mkdir()
+            (root / "_aerials").mkdir()
+            (root / "_clips").mkdir()
+            (root / "_people" / "alice.md").write_text("---\ntitle: Alice\n---\n", encoding="utf-8")
+            (root / "_people" / "bob.md").write_text("---\ntitle: Bob\n---\n", encoding="utf-8")
+            (root / "_people" / "carol.md").write_text("---\ntitle: Carol\n---\n", encoding="utf-8")
+            (root / "_aerials" / "pancake.md").write_text("---\ntitle: Pancake\n---\n", encoding="utf-8")
+            (root / "_clips" / "jam.md").write_text(
+                "---\ntitle: Finals Jam\nstart_time: 50\nend_time: 120\nsegments:\n"
+                "  - id: untimed_note\n    people: [carol]\n"
+                "  - id: spot1\n    start_time: '1:00'\n    end_time: '1:20'\n    people: [alice, bob]\n"
+                "  - id: inner_move\n    start_time: '1:05'\n    end_time: '1:10'\n    aerials: [pancake]\n"
+                "---\n",
+                encoding="utf-8",
+            )
+
+            cseg = precompute_data.generate_clip_segments(root)
+            jam = cseg["jam"]
+            self.assertEqual(jam["count"], 3)
+            self.assertEqual(jam["fixed_end"], 120)
+            self.assertEqual(jam["start_label"], "0% (0:50)")
+            self.assertEqual(jam["end_label"], "100% (2:00)")
+            inner = next(it for it in jam["items"] if it["id"] == "inner_move")
+            self.assertEqual(inner["title"], "Pancake")
+            self.assertNotIn("desc", inner)
+            # Inherits Alice & Bob from bounded spot1, NOT Carol from untimed_note
+            self.assertEqual(
+                inner["chips"],
+                [
+                    {"title": "Alice", "url": "/people/alice/", "emoji": "🧑"},
+                    {"title": "Bob", "url": "/people/bob/", "emoji": "🧑"},
+                    {"title": "Pancake", "url": "/aerials/pancake/", "emoji": "🤸"},
+                ],
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            real_cseg = precompute_data.generate_clip_segments(REPO_ROOT, archive=self.real_arc, out_dir=Path(tmp))
+        self.assertIn("ch_2024_olf", real_cseg)
+        olf_pancake = next(it for it in real_cseg["ch_2024_olf"]["items"] if it["id"] == "pancake")
+        olf_urls = {c.get("url") for c in olf_pancake["chips"]}
+        self.assertIn("/people/irina_amzashvili/", olf_urls)
+        self.assertIn("/aerials/pancake/", olf_urls)
+
+
 if __name__ == "__main__":
     unittest.main()
