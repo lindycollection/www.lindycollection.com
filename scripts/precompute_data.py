@@ -19,6 +19,13 @@ import yaml
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 TAG_COLLECTIONS = ("aerials", "routines", "jazz", "historical_clips", "events")
 ENTITY_COLLECTIONS = ("people", "aerials", "routines", "jazz", "historical_clips", "events", "posts")
+TIMELINE_PALETTE = ("#2563eb", "#059669", "#d97706", "#7c3aed", "#e11d48", "#0d9488", "#4f46e5", "#ea580c", "#0284c7", "#c026d3")
+GENERIC_CLIP_TITLES = frozenset({"", "YouTube", "YouTube Video", "Instagram", "Instagram Reel", "Instagram Post"})
+LANE_STEP_PX = 12
+LANE_TOP_PX = 8
+TRACK_PAD_PX = 12
+OPEN_SEGMENT_PAD_SEC = 15
+FALLBACK_SPAN_SEC = 100
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 _FM_RE = re.compile(r"\A---[ \t]*\r?\n(?:(.*?)\r?\n)??---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
 
@@ -1166,6 +1173,139 @@ def generate_homepage_showcase(
     return output
 
 
+@dataclass(frozen=True)
+class SwimlaneInput:
+    sort_key: tuple[Any, ...]
+    start_sec: int
+    end_sec: Optional[int]
+    payload: Any
+
+
+@dataclass(frozen=True)
+class PackedSwimlaneBar:
+    payload: Any
+    left_pct: float
+    width_pct: float
+    top_px: int
+    range_fmt: str
+    color: str
+    end_attr: Any
+
+
+def _pack_swimlanes(
+    bars: list[SwimlaneInput],
+    *,
+    axis_start: int,
+    axis_end: int,
+) -> tuple[list[PackedSwimlaneBar], int]:
+    axis_span = max(1, axis_end - axis_start)
+    sorted_bars = sorted(bars, key=lambda b: b.sort_key)
+    lane_ends: list[float] = []
+    packed: list[PackedSwimlaneBar] = []
+
+    for sidx, bar in enumerate(sorted_bars):
+        st = max(axis_start, bar.start_sec)
+        c_et: float = float(bar.end_sec) if bar.end_sec is not None else math.inf
+        if c_et <= st:
+            c_et = float(st + 1)
+
+        assigned = -1
+        for lidx, le in enumerate(lane_ends):
+            if le <= st:
+                assigned = lidx
+                lane_ends[lidx] = c_et
+                break
+        if assigned == -1:
+            assigned = len(lane_ends)
+            lane_ends.append(c_et)
+
+        et_bar = bar.end_sec if bar.end_sec is not None else axis_end
+        left_pct = round(max(0, st - axis_start) * 100.0 / axis_span, 3)
+        width_pct = round(max(0, et_bar - st) * 100.0 / axis_span, 3)
+        range_fmt = f"{_format_seconds(st)} – {_format_seconds(bar.end_sec) if bar.end_sec is not None else 'End'}"
+        packed.append(
+            PackedSwimlaneBar(
+                payload=bar.payload,
+                left_pct=left_pct,
+                width_pct=width_pct,
+                top_px=assigned * LANE_STEP_PX + LANE_TOP_PX,
+                range_fmt=range_fmt,
+                color=TIMELINE_PALETTE[sidx % len(TIMELINE_PALETTE)],
+                end_attr=bar.end_sec if bar.end_sec is not None else "",
+            )
+        )
+
+    track_height = max(1, len(lane_ends)) * LANE_STEP_PX + TRACK_PAD_PX
+    return packed, track_height
+
+
+def generate_video_timelines(
+    project_dir: Path = PROJECT_DIR,
+    *,
+    archive: Optional[Archive] = None,
+    out_dir: Optional[Path] = None,
+) -> dict[str, dict[str, Any]]:
+    arc = archive or _load_archive(project_dir)
+    data_dir = out_dir if out_dir is not None else (project_dir / "_data")
+    by_yt: defaultdict[str, list[ClipRecord]] = defaultdict(list)
+    for crec in arc.clips:
+        yt = str(crec.fm.get("youtube_id") or "").strip()
+        if yt:
+            by_yt[yt].append(crec)
+
+    output: dict[str, dict[str, Any]] = {}
+    for yt, group in sorted(by_yt.items()):
+        if len(group) < 2:
+            continue
+        max_sec = 0
+        bars: list[SwimlaneInput] = []
+        for idx, crec in enumerate(group):
+            has_st = crec.fm.get("start_time") is not None and _parse_seconds(crec.fm.get("start_time")) is not None
+            has_et = crec.clip_et is not None
+            st_num = crec.clip_st if has_st else 0
+            if has_st:
+                max_sec = max(max_sec, st_num)
+                if not has_et:
+                    max_sec = max(max_sec, st_num + OPEN_SEGMENT_PAD_SEC)
+            if has_et and crec.clip_et is not None:
+                max_sec = max(max_sec, crec.clip_et)
+
+            raw_title = str(crec.fm.get("title") or "").strip()
+            title = _humanize_slug(crec.slug, split_hyphens=False) if raw_title in GENERIC_CLIP_TITLES else raw_title
+            bars.append(
+                SwimlaneInput(
+                    sort_key=(1 if (has_st or has_et) else 0, st_num, title.lower(), crec.url, idx),
+                    start_sec=st_num,
+                    end_sec=crec.clip_et,
+                    payload={"url": crec.url, "title": title, "has_st": has_st, "has_et": has_et, "st_num": st_num},
+                )
+            )
+
+        init_dur = max_sec if max_sec > 0 else FALLBACK_SPAN_SEC
+        packed, track_height = _pack_swimlanes(bars, axis_start=0, axis_end=init_dur)
+        items = [
+            {
+                **p.payload,
+                "et_num": p.end_attr,
+                "left_pct": p.left_pct,
+                "width_pct": p.width_pct,
+                "top_px": p.top_px,
+                "range_fmt": p.range_fmt,
+                "color": p.color,
+            }
+            for p in packed
+        ]
+        output[yt] = {
+            "other_count": len(items) - 1,
+            "max_sec": max_sec,
+            "track_height": track_height,
+            "items": items,
+        }
+
+    _write_data_json(data_dir, "video_timelines.json", output)
+    return output
+
+
 def compile_css(project_dir: Path = PROJECT_DIR, *, dest_css: Optional[Path] = None) -> None:
     src_scss = project_dir / "_sass" / "main.scss"
     if not src_scss.exists():
@@ -1206,10 +1346,11 @@ def main(argv: Optional[list[str]] = None) -> None:
     entities = generate_entity_index(project_dir, archive=archive, out_dir=opts.out_dir)
     backlinks = generate_backlinks(project_dir, archive=archive, out_dir=opts.out_dir)
     showcase = generate_homepage_showcase(project_dir, archive=archive, entity_index=entities, out_dir=opts.out_dir)
+    vtimelines = generate_video_timelines(project_dir, archive=archive, out_dir=opts.out_dir)
     print(
         f"[DATA] Precomputed person_partners ({len(partners)}), entity_index ({len(entities) - 1}), "
-        f"backlinks ({len(backlinks)}), and homepage_showcase ({showcase['total_pages']} pages) "
-        f"in {time.time() - start:.3f}s."
+        f"backlinks ({len(backlinks)}), homepage_showcase ({showcase['total_pages']} pages), "
+        f"and video_timelines ({len(vtimelines)}) in {time.time() - start:.3f}s."
     )
     if not opts.skip_css:
         compile_css(project_dir)
