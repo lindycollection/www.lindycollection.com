@@ -1,161 +1,40 @@
-{% assign pt_clip = include.clip | default: page %}
 {% assign pt_palette = "#2563eb,#059669,#d97706,#7c3aed,#e11d48,#0d9488,#4f46e5,#ea580c,#0284c7,#c026d3" | split: "," %}
-
-{% assign pt_people_str = "" %}
-{% assign pt_seen_pids = "|" %}
-
-{% if pt_clip.people %}
-  {% for pt_entry in pt_clip.people %}
-    {% assign pt_e_json = pt_entry | jsonify %}
-    {% assign pt_e_fc = pt_e_json | slice: 0, 1 %}
-    {% assign pt_pid = "" %}
-    {% assign pt_cname = "" %}
-    {% assign pt_role = "" %}
-
-    {% if pt_e_fc == '"' %}
-      {% assign pt_pid = pt_entry | strip %}
-    {% elsif pt_e_fc == '{' %}
-      {% assign pt_pid = pt_entry["id"] | default: pt_entry["person"] | append: "" | strip %}
-      {% assign pt_cname = pt_entry["name"] | append: "" | strip | remove: "|||" | remove: "~~~" %}
-      {% assign pt_role = pt_entry["role"] | append: "" | strip | remove: "|||" | remove: "~~~" %}
-      {% if pt_pid == "" and pt_cname != "" %}
-        {% assign pt_pid = pt_cname | slugify | replace: "-", "_" %}
-      {% endif %}
-    {% endif %}
-
-    {% assign pt_pid_clean = pt_pid | remove: "|||" | remove: "~~~" | remove: "," %}
-    {% if pt_pid_clean != "" %}
-      {% assign pt_tok = "|" | append: pt_pid_clean | append: "|" %}
-      {% unless pt_seen_pids contains pt_tok %}
-        {% assign pt_seen_pids = pt_seen_pids | append: pt_pid_clean | append: "|" %}
-        {% assign pt_prec = pt_pid_clean | append: "|||" | append: pt_cname | append: "|||" | append: pt_role | append: "|||_" %}
-        {% if pt_people_str == "" %}
-          {% assign pt_people_str = pt_prec %}
-        {% else %}
-          {% assign pt_people_str = pt_people_str | append: "~~~" | append: pt_prec %}
-        {% endif %}
-      {% endunless %}
-    {% endif %}
-  {% endfor %}
+{% assign pt_people = include.clip_people %}
+{% if pt_people == nil and site.data.backlinks %}
+  {% assign pt_clip = include.clip | default: page %}
+  {% assign pt_cstem = pt_clip.path | split: "/" | last | replace: ".md", "" %}
+  {% assign pt_bkey = "clips/" | append: pt_cstem %}
+  {% if site.data.backlinks[pt_bkey] %}
+    {% assign pt_people = site.data.backlinks[pt_bkey].people %}
+  {% endif %}
 {% endif %}
-
-{% if include.backlink_docs %}
-  {% for pt_bdoc in include.backlink_docs %}
-    {% if pt_bdoc.collection == "people" %}
-      {% assign pt_bstem = pt_bdoc.path | split: "/" | last | replace: ".md", "" %}
-      {% assign pt_bpid = pt_bdoc.person_id | default: pt_bdoc.slug | default: pt_bstem | strip | remove: "|||" | remove: "~~~" | remove: "," %}
-      {% if pt_bpid != "" %}
-        {% assign pt_btok = "|" | append: pt_bpid | append: "|" %}
-        {% unless pt_seen_pids contains pt_btok %}
-          {% assign pt_seen_pids = pt_seen_pids | append: pt_bpid | append: "|" %}
-          {% assign pt_prec = pt_bpid | append: "|||||||||_" %}
-          {% if pt_people_str == "" %}
-            {% assign pt_people_str = pt_prec %}
-          {% else %}
-            {% assign pt_people_str = pt_people_str | append: "~~~" | append: pt_prec %}
-          {% endif %}
-        {% endunless %}
-      {% endif %}
-    {% endif %}
-  {% endfor %}
-{% endif %}
-
-{% assign pt_people_recs = pt_people_str | split: "~~~" %}
-{% assign pt_people_count = pt_people_recs | size %}
-
-{% if pt_people_count > 0 %}
+{% if pt_people and pt_people.size > 0 %}
 {% include timeline_styles.html %}
-
-{% assign pt_resolved_people_str = "" %}
-{% for pt_prec in pt_people_recs %}
-  {% assign pt_pp = pt_prec | split: "|||" %}
-  {% assign pt_pid = pt_pp[0] %}
-  {% assign pt_cname = pt_pp[1] %}
-  {% assign pt_role = pt_pp[2] %}
-
-  {% assign pt_doc = site.people | where: "person_id", pt_pid | first %}
-  {% unless pt_doc %}
-    {% assign pt_doc = site.people | where: "slug", pt_pid | first %}
-  {% endunless %}
-  {% unless pt_doc %}
-    {% for cand_p in site.people %}
-      {% assign cand_stem = cand_p.path | split: "/" | last | replace: ".md", "" %}
-      {% if cand_stem == pt_pid %}
-        {% assign pt_doc = cand_p %}
-        {% break %}
-      {% endif %}
-    {% endfor %}
-  {% endunless %}
-
-  {% assign pt_url = "" %}
-  {% assign pt_hist = "0" %}
-  {% if pt_doc %}
-    {% assign pt_url = pt_doc.url | remove: "|||" | remove: "~~~" %}
-    {% if pt_cname != "" %}
-      {% assign pt_title = pt_cname %}
-    {% else %}
-      {% assign pt_title = pt_doc.title | strip | remove: "|||" | remove: "~~~" %}
-    {% endif %}
-    {% if pt_doc.historical_figure == true %}
-      {% assign pt_hist = "1" %}
-    {% endif %}
-  {% else %}
-    {% if pt_cname != "" %}
-      {% assign pt_title = pt_cname %}
-    {% else %}
-      {% assign pt_words = pt_pid | replace: "_", " " | split: " " %}
-      {% assign pt_title = "" %}
-      {% for w in pt_words %}
-        {% assign w_cap = w | capitalize %}
-        {% if forloop.first %}
-          {% assign pt_title = w_cap %}
-        {% else %}
-          {% assign pt_title = pt_title | append: " " | append: w_cap %}
-        {% endif %}
-      {% endfor %}
-    {% endif %}
-  {% endif %}
-
-  {% assign pt_rrec = pt_pid | append: "|||" | append: pt_title | append: "|||" | append: pt_url | append: "|||" | append: pt_hist | append: "|||" | append: pt_role | append: "|||_" %}
-  {% if forloop.first %}
-    {% assign pt_resolved_people_str = pt_rrec %}
-  {% else %}
-    {% assign pt_resolved_people_str = pt_resolved_people_str | append: "~~~" | append: pt_rrec %}
-  {% endif %}
-{% endfor %}
-{% assign pt_resolved_people = pt_resolved_people_str | split: "~~~" %}
-
 <section class="video-timeline people-timeline people-timeline--chips-only" aria-label="People in this clip">
   <div class="video-timeline__header">
     <h4 class="video-timeline__heading">People in this clip</h4>
     <div class="video-timeline__meta">
-      <span>{{ pt_people_count }} {% if pt_people_count == 1 %}person{% else %}people{% endif %}</span>
+      <span>{{ pt_people.size }} {% if pt_people.size == 1 %}person{% else %}people{% endif %}</span>
     </div>
   </div>
   <div class="video-timeline__list">
-    {% for pt_rrec in pt_resolved_people %}
-      {% assign pt_rp = pt_rrec | split: "|||" %}
-      {% assign pt_title = pt_rp[1] %}
-      {% assign pt_url = pt_rp[2] %}
-      {% assign pt_hist = pt_rp[3] %}
-      {% assign pt_role = pt_rp[4] %}
+    {% for pt_p in pt_people %}
       {% assign pt_cidx = forloop.index0 | modulo: 10 %}
       {% assign pt_color = pt_palette[pt_cidx] %}
-
-      {% if pt_url != "" %}
+      {% if pt_p.url and pt_p.url != "" %}
       <a class="video-timeline__item"
-         href="{{ pt_url | relative_url }}"
+         href="{{ pt_p.url | relative_url }}"
          style="--clip-color: {{ pt_color }};">
-        <span aria-hidden="true">{% if pt_hist == "1" %}👤{% else %}🧑{% endif %}</span>
-        <span class="video-timeline__item-title">{{ pt_title | escape }}</span>
-        {% if pt_role != "" %}<span class="video-timeline__role">{{ pt_role | escape }}</span>{% endif %}
+        <span aria-hidden="true">{% if pt_p.historical_figure %}👤{% else %}🧑{% endif %}</span>
+        <span class="video-timeline__item-title">{{ pt_p.title | escape }}</span>
+        {% if pt_p.role and pt_p.role != "" %}<span class="video-timeline__role">{{ pt_p.role | escape }}</span>{% endif %}
       </a>
       {% else %}
       <span class="video-timeline__item video-timeline__item--static"
             style="--clip-color: {{ pt_color }};">
         <span aria-hidden="true">🧑</span>
-        <span class="video-timeline__item-title">{{ pt_title | escape }}</span>
-        {% if pt_role != "" %}<span class="video-timeline__role">{{ pt_role | escape }}</span>{% endif %}
+        <span class="video-timeline__item-title">{{ pt_p.title | escape }}</span>
+        {% if pt_p.role and pt_p.role != "" %}<span class="video-timeline__role">{{ pt_p.role | escape }}</span>{% endif %}
       </span>
       {% endif %}
     {% endfor %}

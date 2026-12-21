@@ -90,7 +90,9 @@ class Archive:
     col_lookup: dict[str, dict[str, EntityRecord]]
     clips: list[ClipRecord]
     clips_by_slug: dict[str, ClipRecord]
+    root_pages: list[dict[str, Any]]
     routine_data_keys: set[str]
+    routine_leaf_strings: dict[str, frozenset[str]]
 
 
 def _load_doc(path: Path) -> tuple[dict[str, Any], str]:
@@ -317,10 +319,25 @@ def _normalize_clip_segments(
 
 def _load_archive(project_dir: Path) -> Archive:
     routine_data_keys: set[str] = set()
+    routine_leaf_strings: dict[str, frozenset[str]] = {}
     routines_data_dir = project_dir / "_data" / "routines"
     if routines_data_dir.is_dir():
         for rp in sorted(routines_data_dir.glob("*.y*ml")):
             routine_data_keys.add(rp.stem)
+            robj = yaml.load(rp.read_text(encoding="utf-8", errors="replace"), Loader=_YAML_LOADER)
+            leaves: set[str] = set()
+            stack = [robj]
+            while stack:
+                cur = stack.pop()
+                if isinstance(cur, str):
+                    s_low = cur.strip().lower()
+                    if s_low:
+                        leaves.add(s_low)
+                elif isinstance(cur, list):
+                    stack.extend(cur)
+                elif isinstance(cur, dict):
+                    stack.extend(cur.values())
+            routine_leaf_strings[rp.stem] = frozenset(leaves)
 
     entities: dict[str, EntityRecord] = {}
     by_col: dict[str, list[EntityRecord]] = {c: [] for c in ENTITY_COLLECTIONS}
@@ -446,6 +463,23 @@ def _load_archive(project_dir: Path) -> Archive:
             if stem not in clips_by_slug:
                 clips_by_slug[stem] = crec
 
+    root_pages: list[dict[str, Any]] = []
+    for ext in ("*.md", "*.html"):
+        for rp in sorted(project_dir.glob(ext)):
+            if rp.name in ("README.md", "AGENTS.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "LICENSE.txt"):
+                continue
+            fm, _ = _load_doc(rp)
+            if fm.get("published") is False or not fm.get("clips"):
+                continue
+            stem = rp.stem
+            perm = str(fm.get("permalink") or "").strip()
+            url = (
+                (("/" + perm.strip("/")) + ("/" if not perm.endswith(".html") else ""))
+                if perm
+                else ("/" if stem == "index" else f"/{stem}/")
+            )
+            root_pages.append({"title": str(fm.get("title") or stem).strip(), "url": url, "fm": fm})
+
     return Archive(
         entities=entities,
         by_col=by_col,
@@ -454,7 +488,9 @@ def _load_archive(project_dir: Path) -> Archive:
         col_lookup=col_lookup,
         clips=clips,
         clips_by_slug=clips_by_slug,
+        root_pages=root_pages,
         routine_data_keys=routine_data_keys,
+        routine_leaf_strings=routine_leaf_strings,
     )
 
 
@@ -838,6 +874,183 @@ def generate_entity_index(
     return output
 
 
+def _ref_obj(rec: EntityRecord) -> dict[str, Any]:
+    obj: dict[str, Any] = {"url": rec.url, "title": rec.title, "collection": rec.collection}
+    if rec.is_historical_figure:
+        obj["historical_figure"] = True
+    return obj
+
+
+def generate_backlinks(
+    project_dir: Path = PROJECT_DIR,
+    *,
+    archive: Optional[Archive] = None,
+    out_dir: Optional[Path] = None,
+) -> dict[str, dict[str, Any]]:
+    arc = archive or _load_archive(project_dir)
+    data_dir = out_dir if out_dir is not None else (project_dir / "_data")
+
+    explicit_non_people_by_clip: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
+    explicit_people_by_clip: defaultdict[str, list[EntityRecord]] = defaultdict(list)
+    xref_by_field_val: defaultdict[tuple[str, str], list[EntityRecord]] = defaultdict(list)
+    active_xref_fields: set[str] = set()
+
+    for rec in arc.entities.values():
+        fm = rec.fm
+        xfield = str(fm.get("crossref") or "").strip()
+        xid = str(fm.get("crossref_id") or "").strip()
+        if xfield and xid:
+            active_xref_fields.add(xfield)
+            xref_by_field_val[(xfield, xid)].append(rec)
+        for raw_c in _as_list(fm.get("clips")):
+            cbase = str(raw_c).split("#", 1)[0].strip()
+            cobj = arc.clips_by_slug.get(cbase)
+            if not cobj:
+                continue
+            if rec.collection == "people":
+                explicit_people_by_clip[cobj.stem].append(rec)
+            else:
+                explicit_non_people_by_clip[cobj.stem].append(_ref_obj(rec))
+
+    for rpage in arc.root_pages:
+        for raw_c in _as_list(rpage["fm"].get("clips")):
+            cbase = str(raw_c).split("#", 1)[0].strip()
+            cobj = arc.clips_by_slug.get(cbase)
+            if cobj:
+                explicit_non_people_by_clip[cobj.stem].append(
+                    {"url": rpage["url"], "title": rpage["title"], "collection": ""}
+                )
+
+    routine_by_alias: dict[str, EntityRecord] = {}
+    for r_rec in arc.by_col["routines"]:
+        for alias in (r_rec.stem, r_rec.slug, r_rec.routine_data_key):
+            if alias and alias not in routine_by_alias:
+                routine_by_alias[alias] = r_rec
+
+    output: dict[str, dict[str, Any]] = {}
+
+    for crec in arc.clips:
+        cstem = crec.stem
+        cfm = crec.fm
+        refs: list[dict[str, Any]] = []
+        seen_urls: set[str] = {crec.url}
+
+        def add_ref(robj: dict[str, Any]) -> None:
+            u = robj["url"]
+            if u and u not in seen_urls:
+                seen_urls.add(u)
+                refs.append(robj)
+
+        for robj in explicit_non_people_by_clip.get(cstem, ()):
+            add_ref(robj)
+
+        for xfield in active_xref_fields:
+            for xval in _as_list(cfm.get(xfield)):
+                xtok = str(xval).strip()
+                if xtok:
+                    for xrec in xref_by_field_val.get((xfield, xtok), ()):
+                        add_ref(_ref_obj(xrec))
+
+        for ct_col in TAG_COLLECTIONS:
+            for raw_tid in _as_list(cfm.get(ct_col)):
+                target_rec = arc.col_lookup[ct_col].get(str(raw_tid).strip())
+                if target_rec:
+                    add_ref(_ref_obj(target_rec))
+
+        rsync = cfm.get("routine_sync")
+        if isinstance(rsync, dict) and rsync.get("routine"):
+            r_rec = routine_by_alias.get(str(rsync["routine"]).strip())
+            if r_rec:
+                add_ref(_ref_obj(r_rec))
+
+        clip_people: list[dict[str, Any]] = []
+        seen_pids: set[str] = set()
+
+        def add_clip_person(pref: PersonRef) -> None:
+            canon = arc.person_alias.get(pref.pid, pref.pid)
+            if canon in seen_pids:
+                return
+            seen_pids.add(canon)
+            pdoc = arc.people_by_pid.get(canon)
+            item: dict[str, Any] = {
+                "title": pref.custom_name or (pdoc.title if pdoc else _humanize_slug(pref.pid, split_hyphens=False))
+            }
+            if pdoc:
+                item["url"] = pdoc.url
+                if pdoc.is_historical_figure:
+                    item["historical_figure"] = True
+            if pref.role:
+                item["role"] = pref.role
+            clip_people.append(item)
+
+        for pe in _as_list(cfm.get("people")):
+            pref = _parse_person_ref(pe)
+            if pref:
+                add_clip_person(pref)
+
+        for pdoc in explicit_people_by_clip.get(cstem, ()):
+            add_clip_person(PersonRef(pid=pdoc.target_id))
+
+        clip_entry: dict[str, Any] = {}
+        if refs:
+            clip_entry["refs"] = refs
+        if clip_people:
+            clip_entry["people"] = clip_people
+        if clip_entry:
+            output[f"clips/{cstem}"] = clip_entry
+
+    link_re = re.compile(
+        r"/(people|historical_figures|routines|solo_jazz|jazz|aerials|events|historical_clips)/([a-zA-Z0-9_-]+)"
+    )
+    url_prefix_to_entity: dict[str, EntityRecord] = {}
+    for rec in arc.entities.values():
+        u_no_slash = rec.url.rstrip("/")
+        if u_no_slash:
+            url_prefix_to_entity[u_no_slash] = rec
+        if rec.collection == "people":
+            url_prefix_to_entity[f"/people/{rec.slug}"] = rec
+            url_prefix_to_entity[f"/historical_figures/{rec.slug}"] = rec
+        elif rec.collection == "jazz":
+            url_prefix_to_entity[f"/solo_jazz/{rec.slug}"] = rec
+
+    entity_backlinks: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
+    entity_seen: defaultdict[str, set[str]] = defaultdict(set)
+
+    def add_entity_bl(target_rec: EntityRecord, source_rec: EntityRecord) -> None:
+        if source_rec.url == target_rec.url:
+            return
+        if source_rec.url not in entity_seen[target_rec.key]:
+            entity_seen[target_rec.key].add(source_rec.url)
+            entity_backlinks[target_rec.key].append(_ref_obj(source_rec))
+
+    for source_rec in arc.entities.values():
+        if "/" in source_rec.body:
+            for m in link_re.finditer(source_rec.body):
+                target_rec = url_prefix_to_entity.get(f"/{m.group(1)}/{m.group(2)}")
+                if target_rec:
+                    add_entity_bl(target_rec, source_rec)
+
+    routine_leaves = [
+        (r_rec, arc.routine_leaf_strings[r_rec.routine_data_key])
+        for r_rec in arc.by_col["routines"]
+        if r_rec.routine_data_key in arc.routine_leaf_strings
+    ]
+    for move_col in ("jazz", "aerials"):
+        for mv_rec in arc.by_col[move_col]:
+            stem_low = mv_rec.stem.lower()
+            title_low = mv_rec.title.lower()
+            for r_rec, leaves in routine_leaves:
+                if stem_low in leaves or (title_low and title_low in leaves):
+                    add_entity_bl(mv_rec, r_rec)
+
+    for ekey, refs in entity_backlinks.items():
+        if refs:
+            output[ekey] = {"refs": refs}
+
+    _write_data_json(data_dir, "backlinks.json", output)
+    return output
+
+
 def compile_css(project_dir: Path = PROJECT_DIR, *, dest_css: Optional[Path] = None) -> None:
     src_scss = project_dir / "_sass" / "main.scss"
     if not src_scss.exists():
@@ -876,9 +1089,10 @@ def main(argv: Optional[list[str]] = None) -> None:
     archive = _load_archive(project_dir)
     partners = generate_person_partners(project_dir, archive=archive, out_dir=opts.out_dir)
     entities = generate_entity_index(project_dir, archive=archive, out_dir=opts.out_dir)
+    backlinks = generate_backlinks(project_dir, archive=archive, out_dir=opts.out_dir)
     print(
-        f"[DATA] Precomputed person_partners ({len(partners)}) and entity_index ({len(entities) - 1}) "
-        f"in {time.time() - start:.3f}s."
+        f"[DATA] Precomputed person_partners ({len(partners)}), entity_index ({len(entities) - 1}), "
+        f"and backlinks ({len(backlinks)}) in {time.time() - start:.3f}s."
     )
     if not opts.skip_css:
         compile_css(project_dir)

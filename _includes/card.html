@@ -136,23 +136,19 @@
           <span class="post-card__stat">{{ card_segment_count }} {% if card_segment_count == 1 %}Segment{% else %}Segments{% endif %}</span>
         {% endif %}
 
-        {% if post.collection == 'people' %}
-          {% assign c_bl_slug = post.slug | default: card_stem %}
-          {% assign c_hist_ref = "/historical_figures/" | append: c_bl_slug %}
-          {% assign c_peop_ref = "/people/" | append: c_bl_slug %}
-          {% assign c_bl_a = site.documents | where_exp: "doc", "doc.url != post.url" | where_exp: "doc", "doc.collection != 'clips'" | where_exp: "doc", "doc.content contains c_hist_ref" %}
-          {% assign c_bl_b = site.documents | where_exp: "doc", "doc.url != post.url" | where_exp: "doc", "doc.collection != 'clips'" | where_exp: "doc", "doc.content contains c_peop_ref" %}
-          {% assign backlinks = c_bl_a | concat: c_bl_b | uniq %}
-        {% else %}
-          {% if post.id %}
-            {% assign check_str = post.id %}
-          {% else %}
-            {% assign check_str = post.url %}
+        {% assign card_bl_refs = nil %}
+        {% if post.collection and site.data.backlinks %}
+          {% assign cbl_key = card_ekey %}
+          {% if post.collection == 'clips' %}
+            {% assign cbl_stem = post.path | split: "/" | last | replace: ".md", "" %}
+            {% assign cbl_key = "clips/" | append: cbl_stem %}
           {% endif %}
-          {% assign backlinks = site.documents | where_exp: "doc", "doc.url != post.url" | where_exp: "doc", "doc.collection != 'clips'" | where_exp: "doc", "doc.content contains check_str" %}
+          {% if site.data.backlinks[cbl_key] %}
+            {% assign card_bl_refs = site.data.backlinks[cbl_key].refs %}
+          {% endif %}
         {% endif %}
-        {% if backlinks.size > 0 %}
-          <span class="post-card__stat">{{ backlinks.size }} {% if backlinks.size == 1 %}Cross Reference{% else %}Cross References{% endif %}</span>
+        {% if card_bl_refs and card_bl_refs.size > 0 %}
+          <span class="post-card__stat">{{ card_bl_refs.size }} {% if card_bl_refs.size == 1 %}Cross Reference{% else %}Cross References{% endif %}</span>
         {% endif %}
 
       </span>

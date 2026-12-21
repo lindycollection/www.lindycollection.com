@@ -74,6 +74,7 @@ __pycache__/
 _pr_screenshots/
 _data/person_partners.json
 _data/entity_index.json
+_data/backlinks.json
 _includes/main.css
 assets/css/main.css
 assets/css/maps/
