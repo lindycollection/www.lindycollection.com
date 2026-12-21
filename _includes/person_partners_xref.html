@@ -1,0 +1,95 @@
+{% if include.partners and include.partners.size > 0 %}
+<div class="people-subcat-bar people-subcat-bar--section" data-partner-xref role="group" aria-label="Filter clips by dance partner">
+  <span class="people-subcat-bar__label">{% if include.is_dancer == false %}Featured With:{% else %}Dance Partners:{% endif %}</span>
+  <button type="button" class="people-subcat-btn is-active" data-partner-id="all" data-partner-clips="all" aria-pressed="true">
+    <span>All</span>
+    <span class="people-subcat-btn__count">{{ include.total_clips | default: 0 }}</span>
+  </button>
+  {% for p in include.partners %}
+  <span class="people-subcat-pill" data-partner-pill="{{ p.id | escape }}">
+    <button type="button"
+            class="people-subcat-btn"
+            data-partner-id="{{ p.id | escape }}"
+            data-partner-name="{{ p.title | escape }}"
+            data-partner-clips="{{ p.clips | join: ' ' | escape }}"
+            aria-pressed="false"
+            title="Filter clips with {{ p.title | escape }}">
+      <span>{{ p.title | escape }}</span>
+      <span class="people-subcat-btn__count">{{ p.count }}</span>
+    </button>
+    {% if p.url and p.url != "" %}
+    <a class="people-subcat-link" href="{{ p.url | relative_url }}" title="Visit {{ p.title | escape }}'s page" aria-label="Visit {{ p.title | escape }}'s page">↗</a>
+    {% endif %}
+  </span>
+  {% endfor %}
+</div>
+<script>
+(function() {
+  var bar = document.querySelector("[data-partner-xref]");
+  if (!bar) { return; }
+  var btns = bar.querySelectorAll("[data-partner-id]");
+  var pills = bar.querySelectorAll("[data-partner-pill]");
+  var cards = document.querySelectorAll(".clip-cards-grid .clip-preview-card[data-clip-slug]");
+  var subtitle = document.querySelector("[data-clips-filter-subtitle]");
+  var activeId = "all";
+  var btnById = {};
+  for (var i = 0; i < btns.length; i++) {
+    btnById[btns[i].getAttribute("data-partner-id")] = btns[i];
+  }
+
+  function updateQuery(search, val) {
+    var parts = (search || "").replace(/^\?/, "").split("&");
+    var kept = [];
+    for (var k = 0; k < parts.length; k++) {
+      if (parts[k] && decodeURIComponent(parts[k].split("=")[0]) !== "partner") {
+        kept.push(parts[k]);
+      }
+    }
+    if (val) { kept.push("partner=" + encodeURIComponent(val)); }
+    return kept.length ? "?" + kept.join("&") : "";
+  }
+
+  function apply(targetId, syncUrl) {
+    activeId = (targetId && targetId !== "all" && btnById[targetId]) ? targetId : "all";
+    var btn = btnById[activeId];
+    var allowed = activeId === "all" ? null : (" " + (btn.getAttribute("data-partner-clips") || "") + " ");
+    var shown = 0;
+    for (var b = 0; b < btns.length; b++) {
+      var on = btns[b].getAttribute("data-partner-id") === activeId;
+      btns[b].classList.toggle("is-active", on);
+      btns[b].setAttribute("aria-pressed", on ? "true" : "false");
+    }
+    for (var p = 0; p < pills.length; p++) {
+      pills[p].classList.toggle("is-active", pills[p].getAttribute("data-partner-pill") === activeId);
+    }
+    for (var c = 0; c < cards.length; c++) {
+      var slug = cards[c].getAttribute("data-clip-slug") || "";
+      var vis = !allowed || allowed.indexOf(" " + slug + " ") !== -1;
+      cards[c].hidden = !vis;
+      if (vis) { shown++; }
+    }
+    if (subtitle) {
+      var name = btn ? (btn.getAttribute("data-partner-name") || activeId) : "";
+      subtitle.hidden = activeId === "all";
+      subtitle.textContent = activeId === "all" ? "" : "with " + name + " (" + shown + ")";
+    }
+    if (syncUrl && window.history && window.history.replaceState) {
+      var qs = updateQuery(window.location.search, activeId === "all" ? "" : activeId);
+      window.history.replaceState(null, "", window.location.pathname + qs + (window.location.hash || ""));
+    }
+  }
+
+  for (var j = 0; j < btns.length; j++) {
+    btns[j].addEventListener("click", function() {
+      var id = this.getAttribute("data-partner-id") || "all";
+      apply(id !== "all" && id === activeId ? "all" : id, true);
+    });
+  }
+
+  var m = (window.location && window.location.search || "").match(/(?:^\?|&)partner=([^&]*)/);
+  if (m && m[1]) {
+    apply(decodeURIComponent(m[1]), false);
+  }
+})();
+</script>
+{% endif %}

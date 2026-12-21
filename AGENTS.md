@@ -50,11 +50,13 @@ pip install ghrocker
 
 - **Build / Test Site (Non-Interactive / CI Mode)**:
   ```bash
+  python3 scripts/precompute_data.py
   ghrocker . --build-only --mode non-interactive
   ```
 
 - **Serve Site Locally (Interactive Mode)**:
   ```bash
+  python3 scripts/precompute_data.py
   ghrocker .
   ```
   *(Serves website preview at http://localhost:4000)*

@@ -128,16 +128,6 @@ layout: compress
               {% endif %}
 
               {% if show_cat_filter_bar %}
-              <style>
-                .people-subcat-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 20px 0; }
-                .people-subcat-bar__label { font-size: 0.85em; font-weight: 600; color: #475569; margin-right: 4px; }
-                .people-subcat-btn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; font-family: inherit; font-size: 0.85em; font-weight: 600; cursor: pointer; transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease; }
-                .people-subcat-btn:hover, .people-subcat-btn:focus { background: #eff6ff; border-color: #93c5fd; color: #1e3a8a; outline: none; }
-                .people-subcat-btn.is-active { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
-                .people-subcat-btn__count { display: inline-block; padding: 0 6px; border-radius: 999px; background: rgba(15, 23, 42, 0.08); font-size: 0.85em; }
-                .people-subcat-btn.is-active .people-subcat-btn__count { background: rgba(255, 255, 255, 0.22); color: #fff; }
-                .post-card[hidden] { display: none !important; }
-              </style>
               <div class="people-subcat-bar" role="group" aria-label="Filter items">
                 <span class="people-subcat-bar__label">Filter:</span>
                 <button type="button" class="people-subcat-btn is-active" data-subcat-filter="all" aria-pressed="true">
