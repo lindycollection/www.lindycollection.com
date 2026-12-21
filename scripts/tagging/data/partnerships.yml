@@ -1,12 +1,15 @@
 schema_version: 1
 partnerships:
+  aaron_jones|eloisa_pino: 1
   aaron_nunn|meredith_cooper: 1
   adam_brozowski|hyunjung_choi: 2
-  adam_brozowski|mate_csike: 3
+  adam_brozowski|mate_csike: 4
   adam_brozowski|moe_sakan: 1
   adam_brozowski|rafal_pustelny: 1
+  adam_brozowski|theresa_manney: 1
   aidan_nunn|klara_johnson: 2
-  al_minns|leon_james: 1
+  aj_howard|natasha_shevchenko: 1
+  al_minns|leon_james: 4
   albert_ferran_toll|neus_castells: 1
   albert_ferran|annabel_quisao: 1
   alex_parker|anaelle_perez: 1
@@ -14,15 +17,17 @@ partnerships:
   alexey_kazennov|cassandra_hargrave: 1
   alexis_davila|cyle_dixon: 3
   alexis_davila|victor_lopez: 1
-  alice_bourgasser|michel_campeau: 1
+  alice_bourgasser|hussain_jaffery: 1
+  alice_bourgasser|michel_campeau: 3
   alice_mei|felipe_braga: 2
   alice_mei|mikey_pedroza: 1
-  alice_mei|remy_kouame: 3
+  alice_mei|remy_kouame: 4
   amanda_collins|aurelien_darbellay: 1
   amber_busse|vaughn_owens: 1
   amber_hoffman|nick_hughes: 1
   an_su_jeong|moon_junsuk: 1
   ana_lisa_sutherland|joshua_mclean: 1
+  ana_lisa_sutherland|mikey_pedroza: 1
   ana_umnova|tadas_vasiliauskas: 2
   anders_sihlberg|marie_ndiaye: 1
   andreas_olsson|carla_crowen: 1
@@ -30,9 +35,11 @@ partnerships:
   andreas_olsson|olga_marina: 1
   andrew_hsi|diana_geisler: 1
   andrew_hsi|hyunjung_choi: 1
+  andrew_hsi|marie_ndiaye: 1
   andrew_hsi|pamela_gaizutyte: 1
   andrew_jose|jo_hoffberg: 2
-  aniya_correa|jermaine_trevon_donald: 1
+  andrew_jose|michelle_stokes: 1
+  aniya_correa|jermaine_trevon_donald: 2
   aniyah_correa|jonathan_stewart: 1
   ann_mony|ryan_calloway: 1
   anna_forss|jakob_bergelin: 4
@@ -43,30 +50,36 @@ partnerships:
   annabelle_hale|nial_bruce: 1
   anne_helene_cavasa|bernard_cavasa: 1
   anne_helene_cavasa|blake_thiessen: 1
-  anthony_chen|irina_amzashvili: 3
+  anthony_chen|dee_locke: 1
+  anthony_chen|irina_amzashvili: 4
   anthony_chen|sarah_winch: 1
   antoine_simard|coralie_bazinet: 3
   anya_wallach|milo_saidl: 1
-  ariadna_beltran|simon_bressanelli: 2
+  ariadna_beltran|simon_bressanelli: 6
   ariel_goh|benoit_mouzin: 1
   arnas_jasiunas|egle_stasiulyte: 1
   ashley_cohen_conner|sydney_conner: 2
-  ashley_de_haas|mohammad_hajikhani: 1
-  audrey_ho|paul_csonka: 1
-  aurelien_darbellay|maria_ferrer: 5
+  ashley_de_haas|mohammad_hajikhani: 2
+  audrey_ho|kim_nahyun: 1
+  audrey_ho|paul_csonka: 3
+  aurelien_darbellay|maria_ferrer: 6
   aurore_alauze|thomas_latter: 1
   austin_neverman|kall_henson: 1
-  barbara_billups|sugar_sullivan: 1
+  barbara_billups|sugar_sullivan: 2
   benjamin_cook|cat_foley: 1
   benjamin_cook|michaela_delmonte: 1
+  benoit_mouzin|coralie_bazinet: 1
+  benoit_mouzin|helene_bouthillier_mouzin: 1
   beomsup_kim|yeonjeong_you: 1
   bernard_cavasa|cami_asher: 1
   bernard_cavasa|lisa_clarke: 1
   bianca_locatelli|felipe_braga: 1
-  bianca_locatelli|nils_andren: 6
+  bianca_locatelli|felix_berghall: 1
+  bianca_locatelli|nils_andren: 12
   big_bea|shorty_george: 1
   blake_thiessen|heather_ballew: 1
   brandon_barker|evita_arce: 1
+  brandon_barker|jessica_miltenberger: 1
   breonna_jordan|gabriel_cavallini_united_states: 1
   brian_kile|melanie_herrman: 1
   briana_ayers|james_yeh: 1
@@ -76,6 +89,7 @@ partnerships:
   cajsa_weinemo|joshua_mclean: 1
   cajsa_weinemo|matej_dujakovic: 1
   caleb_teicher|nathan_bugh: 1
+  cami_asher|david_barry: 1
   cami_asher|oscar_hampton: 1
   celeste_plaza|mariano_ballesteros: 1
   celia_ung_hoi|jean_philippe_delort: 1
@@ -94,8 +108,10 @@ partnerships:
   chloe_hong|sep_vermeersch: 1
   chloe_iveson|james_iveson: 1
   christian_frommelt|jenny_shirar: 1
+  christian_frommelt|sarah_jones: 1
   christopher_baker|janice_campbell: 1
   claire_chen|kevin_st_laurent: 2
+  claire_holtz|jeremy_lizardo: 1
   claudia_fonte|remy_kouame: 1
   claudia_fonte|viktor_edlund: 1
   cole_weaver|laura_glaess: 1
@@ -111,6 +127,7 @@ partnerships:
   dax_hock|sara_breck: 1
   dax_hock|sarah_breck: 1
   dee_locke|joshua_mclean: 1
+  dee_locke|laurel_fischer: 1
   dee_locke|michael_brafford: 1
   dee_locke|mike_grosser: 1
   delilah_williams|kenny_nelson: 2
@@ -134,7 +151,7 @@ partnerships:
   ella_kim|huey_lee: 1
   elsa_bentz|tristen_dykstra: 1
   elze_visnevskyte|gustav_jakobsson: 1
-  elze_visnevskyte|peter_kertz: 2
+  elze_visnevskyte|peter_kertz: 4
   emelie_decavita|rebecka_decavita: 1
   emily_boehmer|patrick_wallace: 1
   emily_planck|malena_depersis: 1
@@ -150,12 +167,20 @@ partnerships:
   evita_arce|latasha_barnes: 1
   evita_arce|nathan_bugh: 2
   evita_arce|nick_williams: 1
+  evita_arce|remy_kouame: 1
   evita_arce|rikard_ekstrand: 1
   evita_arce|viktor_lillard: 1
-  fabien_vrillon|lisa_clarke: 5
+  fabien_vrillon|lisa_clarke: 7
+  fabien_vrillon|luciano_pescatore: 1
+  fabien_vrillon|melanie_ohl: 1
   farooq_khan|theresa_manney: 1
-  felipe_braga|jo_hoffberg: 1
-  felix_berghall|naomi_uyama: 1
+  felipe_braga|hyunjung_choi: 1
+  felipe_braga|jo_hoffberg: 2
+  felipe_braga|laura_glaess: 1
+  felipe_braga|stephanie_oconnor: 1
+  felix_berghall|latasha_barnes: 1
+  felix_berghall|marie_ndiaye: 1
+  felix_berghall|naomi_uyama: 2
   felix_berghall|nils_andren: 1
   felix_berghall|pamela_gaizutyte: 1
   felix_berghall|wilma_edlund: 1
@@ -164,17 +189,18 @@ partnerships:
   frankie_manning|norma_miller: 1
   frankie_manning|ramona_staffeld: 1
   frida_segerdahl|sakarias_larsson: 1
-  frida_segerdahl|skye_humphries: 1
+  frida_segerdahl|skye_humphries: 3
   frida_segerdahl|vincenzo_fesi: 1
-  gabby_gross|mario_mitchell: 1
+  gabby_gross|mario_mitchell: 2
   gabby_gross|mario_mitchell_jr: 1
   gabey_ruiz|richard_galli: 1
   gabi_gross|mario_mitchell_jr: 1
   garrett_cooper|jenna_laplante: 1
   garrett_cooper|raena_hainline: 1
+  george_sullivan|sugar_sullivan: 1
   giorgio_finello|lisa_clarke: 2
   giulia_agostini|tommaso_dainelli: 1
-  gustav_jakobsson|laia_puig: 3
+  gustav_jakobsson|laia_puig: 5
   gustav_jakobsson|laia_puig_azagra: 1
   hannah_palmer|oscar_johnson: 1
   heather_ballew|matt_richey: 1
@@ -182,7 +208,7 @@ partnerships:
   heidi_rosenau|joe_mcglynn: 1
   heiko_heckendorn|larissa_conrad: 1
   horim_lee|jiyoung_heo: 1
-  hugo_marty|melanie_ohl: 2
+  hugo_marty|melanie_ohl: 3
   hung_jie_hsu|liu_jia_ming: 1
   hunter_krikac|karine_hermes: 1
   hyunjong_park|mihwa_jang: 1
@@ -194,6 +220,8 @@ partnerships:
   ilkyu_kang|youngkyeong_jeong: 1
   ireyonna_lane|tyler_fullwood: 1
   irina_amzashvili|james_bianco: 1
+  irina_amzashvili|nick_williams: 1
+  irina_amzashvili|peter_strom: 1
   irina_amzashvili|rasmus_holmqvist: 1
   irina_amzashvili|todd_yannacone: 3
   irina_amzashvili|tyler_gillett: 1
@@ -202,12 +230,14 @@ partnerships:
   jakob_bergelin|latasha_barnes: 1
   james_star|suzie_braumann: 1
   jana_mechurova|peter_kepic: 1
-  jean_philippe_delort|margaux_dours: 1
+  jean_philippe_delort|lisa_clarke: 1
+  jean_philippe_delort|margaux_dours: 2
   jennifer_lee|nick_williams: 1
   jeremy_lizardo|shara_bialosky: 1
+  jeremy_otth|natalia_eristavi: 1
   jermaine_donald|mariana_mitchell: 2
   jerry_almonte|ryan_swift: 1
-  jerry_foote|robin_carlson: 1
+  jerry_foote|robin_carlson: 2
   jerry_jeon|nanassi_jieun_yang: 1
   jessica_miltenberger|rafal_pustelny: 3
   jinews_han|raon_lee: 1
@@ -215,54 +245,71 @@ partnerships:
   jingyi_chiew|willie_lin: 1
   jinup_jung|seolan_park: 1
   jo_hoffberg|joe_pace: 2
-  jo_hoffberg|jonathan_gillett: 1
+  jo_hoffberg|jonathan_gillett: 2
+  jo_hoffberg|jonathan_ng: 1
   jo_hoffberg|kevin_st_laurent: 1
   jo_hoffberg|marcus_nutzinger: 1
   jo_hoffberg|remy_kouame: 1
-  jo_hoffberg|skye_humphries: 1
+  jo_hoffberg|skye_humphries: 2
   johan_selander|margaux_dours: 1
   jonathan_dyer|krystin_larson: 1
-  jonathan_stewart|mariana_mitchell: 1
+  jonathan_gillett|laura_glaess: 1
+  jonathan_stewart|mariana_mitchell: 2
   joy_intae_yeo|yuyu_yeonjeong_you: 1
   julie_roman|kate_ramsey: 1
   jung_gilsu|pak_ipsae: 1
   justin_noh|natalia_eristavi: 1
   karine_hermes|stephen_sayer: 1
+  katie_cobalt|mike_sonder: 1
   kelly_arsenault|mickey_fortanasce: 1
+  kevin_st_laurent|latasha_barnes: 1
   kevin_st_laurent|lee_meidan: 1
   kevin_st_laurent|maren_merian: 2
   kevin_st_laurent|pamela_gaizutyte: 1
   kirsten_lee|yoon_hyuk_lee: 2
   kyle_hankins|shauna_marble: 1
   laia_puig|nils_andren: 1
+  latasha_barnes|nick_williams: 1
   laura_akcasu|patrick_kierkegaard: 2
+  laura_evans|paul_csonka: 1
+  laura_glaess|mikey_pedroza: 1
   laura_glaess|nick_williams: 1
-  laura_glaess|remy_kouame: 1
+  laura_glaess|remy_kouame: 2
   laura_glaess|vincenzo_fesi: 1
   laura_hong|youngbo_shim: 3
+  malik_derin_kucumen|zihni_deniz_kucumen: 1
   maren_merian|milan_hurban: 1
+  maren_merian|travis_matte: 1
   maria_ferrer|peter_kertz: 1
-  marion_quesne|sylvain_guiheneuc: 1
+  marie_ndiaye|nils_andren: 2
+  marion_quesne|sylvain_guiheneuc: 2
   matt_richey|natalia_eristavi: 5
   melanie_ohl|rija_rakotondrainibe: 1
   michael_dangelo|star_urmston: 1
+  michael_jagger|sarah_spoon: 1
   michael_mooney|milo_saidl: 1
   michael_tan|natasha_shevchenko: 1
   mike_grosser|ruth_evelyn: 1
+  mikey_pedroza|nikki_marvin: 1
   mindaugas_bikauskas|simona_pogosian: 1
   moe_sakan|peter_strom: 2
-  moe_sakan|vincenzo_fesi: 5
-  mona_reithmeier|rasmus_holmqvist: 4
+  moe_sakan|vincenzo_fesi: 6
+  mona_reithmeier|rasmus_holmqvist: 5
+  moon_junsuk|solji_kim: 1
   naomi_uyama|nick_williams: 1
   nick_williams|nikki_marvin: 3
   nick_williams|victoria_chan: 1
   olga_parshina|rafal_pustelny: 1
   olivia_taylor|pj_ryan: 1
-  pamela_gaizutyte|rikard_ekstrand: 1
+  pamela_gaizutyte|rikard_ekstrand: 2
   pamela_gaizutyte|skye_humphries: 1
-  pamela_gaizutyte|tadas_vasiliauskas: 1
+  pamela_gaizutyte|tadas_vasiliauskas: 3
+  pamela_gaizutyte|todd_yannacone: 1
   pamela_sosa|reuben_sosa: 2
   pol_prats|sara_planas: 1
+  ramona_staffeld|remy_kouame: 1
+  ramona_staffeld|rikard_ekstrand: 1
+  ramona_staffeld|tyedric_hill: 1
   remy_kouame|tine_gatchalian: 1
   renata_wlaczyga|tyedric_hill: 1
   rivital_englender|tomer_bernard: 1
@@ -270,7 +317,7 @@ partnerships:
   solji_kim|youngjin_kim: 2
   stephanie_shapiro|steven_plummer: 1
   travis_matte|vicki_grenier: 1
-  viktor_edlund|wilma_edlund: 3
+  viktor_edlund|wilma_edlund: 6
   ye_jun_choi|youngkyeong_jeong: 2
 event_rosters:
   camp_hollywood_2007:
@@ -702,9 +749,79 @@ event_rosters:
   - willie_lin
   - wilma_edlund
   ilhc_2019:
+  - adam_brozowski
+  - alice_bourgasser
+  - ana_lisa_sutherland
+  - andrew_hsi
+  - andrew_jose
+  - aniya_correa
+  - ariadna_beltran
+  - audrey_ho
+  - benoit_mouzin
+  - bianca_locatelli
+  - cami_asher
+  - christian_frommelt
+  - claire_holtz
+  - coralie_bazinet
+  - david_barry
+  - elze_visnevskyte
+  - evita_arce
+  - fabien_vrillon
+  - felipe_braga
+  - felix_berghall
+  - gabby_gross
+  - gustav_jakobsson
+  - hugo_marty
+  - hyunjung_choi
   - irina_amzashvili
+  - jean_philippe_delort
+  - jeremy_lizardo
+  - jermaine_trevon_donald
+  - jo_hoffberg
+  - jonathan_gillett
+  - jonathan_stewart
+  - katie_cobalt
+  - kevin_st_laurent
+  - kim_nahyun
+  - laia_puig
+  - latasha_barnes
+  - laura_evans
+  - laura_glaess
+  - lisa_clarke
+  - maren_merian
+  - mariana_mitchell
+  - marie_ndiaye
+  - mario_mitchell
+  - mate_csike
+  - melanie_ohl
+  - michael_jagger
+  - michel_campeau
+  - michelle_stokes
+  - mike_sonder
+  - mikey_pedroza
+  - mona_reithmeier
+  - moon_junsuk
+  - naomi_uyama
+  - nick_williams
+  - nikki_marvin
+  - nils_andren
+  - pamela_gaizutyte
+  - paul_csonka
+  - peter_kertz
+  - peter_strom
+  - ramona_staffeld
+  - rasmus_holmqvist
+  - remy_kouame
   - renata_wlaczyga
+  - rikard_ekstrand
+  - sarah_jones
+  - sarah_spoon
+  - simon_bressanelli
+  - skye_humphries
+  - solji_kim
+  - stephanie_oconnor
   - todd_yannacone
+  - travis_matte
   - tyedric_hill
   - tyler_fullwood
   - yiyi_yang
@@ -791,34 +908,55 @@ event_rosters:
   - yuyu_yeonjeong_you
   ilhc_2021:
   - alice_bourgasser
+  - alice_mei
+  - ariadna_beltran
+  - audrey_ho
+  - benoit_mouzin
   - cheol_woo_park
   - dongchul_kim
   - eloisa_pino
   - eungyeong_park
+  - fabien_vrillon
   - farooq_khan
+  - gustav_jakobsson
   - hammer_lu
+  - helene_bouthillier_mouzin
   - hussain_jaffery
   - hyeonjeong_kim
   - hyunjong_park
   - irene_ragusini
+  - irina_amzashvili
+  - jeremy_otth
+  - jerry_foote
   - jinup_jung
   - joy_intae_yeo
   - kirsten_lee
+  - laia_puig
   - laia_puig_azagra
   - laura_hong
   - leo_kotsiuk
+  - lisa_clarke
+  - luciano_pescatore
   - malik_derin_kucumen
+  - marion_quesne
   - meghan_manning
   - meti_cho
   - mihwa_jang
   - milana_shishkina
   - mulindwa_patrick
   - nakayiza_daniella
+  - natalia_eristavi
+  - nick_williams
+  - pamela_gaizutyte
+  - paul_csonka
   - paula_lopez
   - perle_kouakou_kouame
   - qi_ge_qi
+  - remy_kouame
+  - robin_carlson
   - sanchih_tang
   - seolan_park
+  - simon_bressanelli
   - sofia_contreras
   - solji_kim
   - sunny_park
@@ -840,56 +978,95 @@ event_rosters:
   - zhang_zi_yan
   - zihni_deniz_kucumen
   ilhc_2022:
+  - aaron_jones
+  - adam_brozowski
   - alice_bourgasser
   - andy_lee
+  - anthony_chen
+  - ariadna_beltran
+  - ashley_de_haas
+  - audrey_ho
+  - aurelien_darbellay
+  - bianca_locatelli
   - brandon_barker
   - can_hidir
   - caterina_gentili
   - chen_wei_ling
   - corinne_larson
   - cy_yang
+  - dee_locke
   - dongchul_kim
   - donghyun_yoo
   - egle_stasiulyte
+  - eloisa_pino
+  - elze_visnevskyte
   - eun_gyeong_park
   - eunjin_choi
+  - fabien_vrillon
+  - felipe_braga
+  - felix_berghall
   - flavia_ciaranfi
   - hammer_lu
   - hung_jie_hsu
   - hussain_jaffery
   - ilkyu_kang
   - irene_ragusini
+  - irina_amzashvili
   - itzel_coatl
+  - jean_philippe_delort
   - jerry_jeon
+  - jessica_miltenberger
   - jihee_baek
   - jinews_han
   - jingyi_chiew
+  - jo_hoffberg
+  - jonathan_gillett
   - katie_piselli
   - kirsten_lee
+  - laura_glaess
   - laura_hong
   - lee_meng_chieh
+  - lisa_clarke
   - liu_jia_ming
   - luciano_pescatore
   - malik_derin_kucumen
+  - margaux_dours
+  - maria_ferrer
+  - marie_ndiaye
   - mark_ray
   - meti_cho
   - michel_campeau
+  - moe_sakan
+  - mohammad_hajikhani
   - mulindwa_patrick
   - nakayiza_jane
   - nanassi_jieun_yang
   - nika_jin
+  - nils_andren
+  - pamela_gaizutyte
+  - paul_csonka
   - pedro_vieira
   - perle_kouakou_kouame
+  - peter_kertz
+  - ramona_staffeld
   - raon_lee
+  - remy_kouame
   - rylee_chalifoux
   - serpil_yildirim
+  - simon_bressanelli
   - sofya_shaposhnikova
   - solji_kim
   - spela_premelc
   - sunny_park
   - suyeon_oh
+  - tadas_vasiliauskas
+  - theresa_manney
+  - tyedric_hill
   - vana_kefiridi
+  - viktor_edlund
+  - vincenzo_fesi
   - willie_lin
+  - wilma_edlund
   - ye_jun_choi
   - yejun_choi
   - yoon_hyuk_lee
@@ -899,3 +1076,19 @@ event_rosters:
   - yunho_gwak
   - yuyu_yeonjeong_you
   - zihni_deniz_kucumen
+  ilhc_2023:
+  - aj_howard
+  - ariadna_beltran
+  - bianca_locatelli
+  - dee_locke
+  - frida_segerdahl
+  - jo_hoffberg
+  - jonathan_ng
+  - laurel_fischer
+  - marie_ndiaye
+  - natasha_shevchenko
+  - nils_andren
+  - simon_bressanelli
+  - skye_humphries
+  - viktor_edlund
+  - wilma_edlund
