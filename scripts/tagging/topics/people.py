@@ -1,4 +1,4 @@
-"""People topic proposer (title/description parser, cross-archive partnership graph, and Gemini escalation)."""
+"""People topic proposer (title/description parser, corpus partial-matcher, partnership graph, and Gemini escalation)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import re
 from typing import Any
 
 from scripts.tagging.gemini import GeminiValidator
-from scripts.tagging.knowledge import KnowledgeStore, normalize_ascii, slugify_id
+from scripts.tagging.knowledge import KnowledgeStore, NICKNAME_EQUIV, normalize_ascii, slugify_id
 from scripts.tagging.topics import ProposalDraft
 
 COMPOUND_NON_PERSON_PHRASES = (
@@ -26,28 +26,39 @@ COMPOUND_NON_PERSON_PHRASES = (
     r"pro\s*(?:&|and)\s*am",
     r"rock\s*(?:&|and)\s*roll",
     r"rhythm\s*(?:&|and)\s*blues",
+    r"round\s*\d+\s*(?:&|and)\s*\d+",
+    r"\d+\s*(?:&|and)\s*(?:over|under)",
     r"q\s*&\s*a",
 )
 
 TEAM_KEYWORDS_RE = re.compile(
     r"\b(open\s+team|student\s+team|solo\s+team|solo\s+jazz\s+team|jazz\s+team|lindy\s+hop\s+team|"
-    r"team\s+finals?|team\s+division|chorus\s+line|troupe)\b"
+    r"youth\s+team|juniors?\s+team|team\s+showcase|team\s+finals?|team\s+division|team\s+\d+|"
+    r"chorus\s+line|troupe)\b"
     r"|(?:[-:]|\s{2,})\s*team\s*(?:[-:]|\s{2,})",
     re.IGNORECASE,
 )
 
 MULTI_COUPLE_KEYWORDS_RE = re.compile(
     r"\b(all[- ]?skates?|full\s+contest|complete\s+contest|prelims?|preliminaries|semi[- ]?finals?|"
-    r"phrase\s+battle|spotlights?\b|jam\s+circle|awards)\b",
+    r"phrase\s+battle|top\s+\d+\s+battles?|spotlights?\b|jam\s+circle|awards)\b",
     re.IGNORECASE,
 )
 
 EVENT_AND_DIVISION_NOISE_RE = re.compile(
     r"\b(ilhc|alhc|ulhs|njc|camp\s+hollywood(?:\s+xxv)?|national\s+jitterbug\s+championships?|"
-    r"winter\s+jump|beantown(?:\s+camp)?|spring\s+lindy\s+weekend|houston\s+lindyfest|"
-    r"invitational|all[- ]?star|advanced|open|amateur|am|novice|pro[- ]?am|pro|masters|juniors|leaders?|followers?|"
-    r"classic|showcase|strictly|draw|lindy\s+hop|lindy|balboa|bal|shag(?:\s+jam)?|solo\s+jazz|charleston|"
+    r"winter\s+jump|beantown(?:\s+camp)?|spring\s+lindy\s+weekend|houston\s+lindyfest|virtual|"
+    r"invitational|all[- ]?star|advanced|open|amateur|am|novice|pro[- ]?am|pro|masters|juniors|youth|leaders?|followers?|"
+    r"switch|fluid\s+role|"
+    r"classic|showcase|strictly|draw|throwdown|lindy\s+hop|lindy|balboa|bal|shag(?:\s+jam)?|solo\s+jazz|charleston|"
     r"world\s+finals?|finals?|final|division|contest|single\s+angle|no\s+edits|live(?:\s+stream)?)\b",
+    re.IGNORECASE,
+)
+
+_TRAILING_DIVISION_TAIL_RE = re.compile(
+    r"(?:\s+(?:invitational|all[- ]?star|advanced|open|amateur|novice|pro[- ]?am|pro|masters|juniors|youth|"
+    r"classic|showcase|strictly|draw|lindy\s+hop|lindy|balboa|shag|solo\s+jazz|charleston|"
+    r"world|finals?|division|contest|championships?|lindyfest))+\s*$",
     re.IGNORECASE,
 )
 
@@ -64,9 +75,11 @@ NON_NAME_WORDS = {
     "showcase", "classic", "strictly", "invitational", "amateur", "advanced", "novice", "open",
     "lindy", "balboa", "shag", "solo", "jazz", "team", "teams", "routine", "demo", "class",
     "lesson", "level", "week", "part", "tribute", "interview", "history", "documentary",
-    "archive", "colorized", "scene", "party", "awards", "masters", "juniors", "teen",
+    "archive", "colorized", "scene", "party", "awards", "masters", "juniors", "teen", "youth",
+    "virtual", "switch", "fluid", "role", "swing", "dance", "vernacular", "explanations",
     "band", "orchestra", "trio", "quartet", "quintet", "brothers", "sisters",
-    "his", "her", "their", "the", "performing", "dancing", "teaching",
+    "singer", "bandleader", "choreographer", "historian", "maestro", "movement",
+    "his", "her", "their", "the", "for", "from", "with", "performing", "dancing", "teaching", "set", "stream",
 }
 
 
@@ -77,11 +90,27 @@ def _strip_compound_divisions(text: str) -> str:
     return out
 
 
+def is_full_person_name_token(raw_token: str) -> bool:
+    """
+    Return True when `raw_token` has at least two whitespace-separated name words (excluding Jr/Sr/II/III).
+    Single hyphenated given names like 'Jean-Philippe' have 1 whitespace token and return False so they
+    are matched as partial given-name prefixes against the `_people` corpus.
+    """
+    s = re.sub(r",\s*(jr\.?|sr\.?|ii|iii)\b", r" \1", str(raw_token or "").strip(), flags=re.IGNORECASE)
+    ws_words = [w for w in s.split() if normalize_ascii(w) and normalize_ascii(w) not in NAME_SUFFIXES]
+    return len(ws_words) >= 2
+
+
 def clean_candidate_person_name(raw_chunk: str) -> str:
-    s = PAREN_CLEAN_RE.sub(" ", raw_chunk)
+    s = PAREN_CLEAN_RE.sub(" ", str(raw_chunk or ""))
+    s = re.sub(r",\s*(jr\.?|sr\.?|ii|iii)\b", r" \1", s, flags=re.IGNORECASE)
+    # Never collapse arbitrary comma-separated lists into a single 4-word Frankenstein person name
+    if "," in s:
+        return ""
     s = re.sub(r"^\s*(?:with|by|feat\.?|featuring)\s+", "", s, flags=re.IGNORECASE)
     s = re.split(
-        r"\b(?:at|in\s+the|to\s+the|feat\.?|featuring|with\s+music|performing|dancing|social\s+dancing)\b",
+        r"\b(?:at|in\s+the|in\s+(?:19|20)\d{2}|to\s+the|feat\.?|featuring|with\s+music|"
+        r"performing|dancing|social\s+dancing|owning|demo|interview|lesson|class)\b",
         s,
         maxsplit=1,
         flags=re.IGNORECASE,
@@ -89,8 +118,14 @@ def clean_candidate_person_name(raw_chunk: str) -> str:
     # Strip 3+ uppercase acronyms ("SEAJam", "ALHC", "WNH") while keeping 2-letter initials ("AJ", "PJ")
     s = re.sub(r"\b[A-Z]{3,}[A-Za-z0-9]*\b", " ", s)
     s = re.sub(r"\b(19|20)\d{2}\b", " ", s)
-    s = s.replace(",", " ").strip(" -–—:|/•\t")
+    s = s.strip(" -–—:|/•\t")
     s = re.sub(r"\s+", " ", s).strip()
+    # Strip trailing division words when missing a dash separator (e.g. "Jeremy Invitational Classic")
+    trimmed = _TRAILING_DIVISION_TAIL_RE.sub("", s).strip(" -–—:|/•\t")
+    if trimmed:
+        s = trimmed
+    elif EVENT_AND_DIVISION_NOISE_RE.fullmatch(s):
+        return ""
     if not s:
         return ""
     words = s.split()
@@ -109,7 +144,7 @@ def clean_candidate_person_name(raw_chunk: str) -> str:
 
 
 def parse_clip_title_structure(title: str) -> dict[str, Any]:
-    """Classify clip title into 'two_dancer', 'solo_dancer', 'multi_couple', 'team', or 'other'."""
+    """Classify clip title into 'two_dancer', 'solo_dancer', 'multi_dancer_named', 'multi_couple', 'team', or 'other'."""
     raw_title = str(title or "").strip()
     if not raw_title:
         return {"bucket": "other", "raw_names": [], "shared_surname_candidate": False}
@@ -135,16 +170,33 @@ def parse_clip_title_structure(title: str) -> dict[str, Any]:
             continue
         pair_parts = re.split(r"\s*(?:&|\band\b|\+)\s*", seg, flags=re.IGNORECASE)
         if len(pair_parts) == 2:
-            left = clean_candidate_person_name(pair_parts[0])
-            right = clean_candidate_person_name(pair_parts[1])
+            raw_left, raw_right = pair_parts[0], pair_parts[1]
+            right = clean_candidate_person_name(raw_right)
+            if not right:
+                continue
+            if "," in raw_left:
+                comma_parts = [p.strip() for p in raw_left.split(",") if p.strip()]
+                cleaned_comma = [clean_candidate_person_name(p) for p in comma_parts]
+                # 3+ named dancers ("Joshua Welter, Kelly Porter & Mike Faltesek")
+                if len(cleaned_comma) >= 2 and all(cleaned_comma):
+                    return {
+                        "bucket": "multi_dancer_named",
+                        "raw_names": [*cleaned_comma, right],
+                        "shared_surname_candidate": False,
+                    }
+                # Event/title prefix before comma ("1955 Harvest Moon Ball Jitterbug Champion, Ruth Sugar Sulivan & George Sullivan")
+                left = clean_candidate_person_name(comma_parts[-1]) if comma_parts else ""
+            else:
+                left = clean_candidate_person_name(raw_left)
+
             if left and right:
-                shared = len(left.split()) == 1 and len(right.split()) == 2
+                shared = (not is_full_person_name_token(left)) and is_full_person_name_token(right)
                 return {"bucket": "two_dancer", "raw_names": [left, right], "shared_surname_candidate": shared}
 
     if re.search(r"\b(solo|juniors)\b", raw_title, re.IGNORECASE):
         for seg in segments:
             cand = clean_candidate_person_name(seg)
-            if cand and len(cand.split()) >= 2:
+            if cand and (is_full_person_name_token(cand) or len(normalize_ascii(cand)) >= 3):
                 return {"bucket": "solo_dancer", "raw_names": [cand], "shared_surname_candidate": False}
 
     if re.search(r"\b(finals?|jack\s*&\s*jill|j\s*&\s*j|mix\s*&\s*match|strictly\s+lindy)\b", raw_title, re.IGNORECASE):
@@ -153,22 +205,23 @@ def parse_clip_title_structure(title: str) -> dict[str, Any]:
     return {"bucket": "other", "raw_names": [], "shared_surname_candidate": False}
 
 
-def extract_full_names_from_description(description: str, first_names: list[str]) -> dict[str, str]:
-    if not description or not first_names:
+def extract_full_names_from_description(description: str, partial_names: list[str]) -> dict[str, str]:
+    if not description or not partial_names:
         return {}
     found: dict[str, str] = {}
     lines = [ln.strip() for ln in description.splitlines() if ln.strip()]
-    for first_raw in first_names:
+    for first_raw in partial_names:
         fn_norm = normalize_ascii(first_raw)
-        if not fn_norm:
+        fn_words = fn_norm.split()
+        if not fn_words:
             continue
         for ln in lines:
             for m in re.finditer(r"\b([A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ'.-]+(?:\s+[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ'.-]+){1,2})\b", ln):
                 cand = clean_candidate_person_name(m.group(1).strip())
-                if not cand:
+                if not cand or not is_full_person_name_token(cand):
                     continue
                 toks = normalize_ascii(cand).split()
-                if toks and toks[0] == fn_norm and len(toks) >= 2:
+                if len(toks) > len(fn_words) and toks[: len(fn_words)] == fn_words:
                     found[fn_norm] = cand
                     break
             if fn_norm in found:
@@ -182,12 +235,11 @@ def bootstrap_archive_people(all_clips: list[dict[str, Any]], ks: KnowledgeStore
     added_pairs = 0
     for clip in all_clips:
         parsed = parse_clip_title_structure(clip.get("title") or "")
-        if parsed["bucket"] not in ("two_dancer", "solo_dancer"):
+        if parsed["bucket"] not in ("two_dancer", "solo_dancer", "multi_dancer_named"):
             continue
         slugs: list[str] = []
         for raw_nm in parsed["raw_names"]:
-            words = [w for w in raw_nm.split() if normalize_ascii(w) not in NAME_SUFFIXES]
-            if len(words) >= 2:
+            if is_full_person_name_token(raw_nm):
                 slug = ks.aliases.get(normalize_ascii(raw_nm)) or slugify_id(raw_nm, "_")
                 was_known = slug in ks.people
                 ks.register_person(slug, raw_nm, source="bootstrap")
@@ -224,6 +276,53 @@ def find_fuzzy_typo_warning(slug: str, full_name: str, ks: KnowledgeStore) -> di
     return None
 
 
+def _build_stubs_and_warnings(
+    chosen: list[str],
+    fallback_names: list[str],
+    ks: KnowledgeStore,
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    new_stubs: list[dict[str, str]] = []
+    typo_warnings: list[dict[str, str]] = []
+    seen_stubs: set[str] = set()
+    for idx, slug in enumerate(chosen):
+        if not slug or slug in seen_stubs:
+            continue
+        disp = ks.people[slug].title if slug in ks.people else (fallback_names[idx] if idx < len(fallback_names) else slug)
+        if not ks.is_in_catalog("people", slug):
+            seen_stubs.add(slug)
+            new_stubs.append({"collection": "people", "id": slug, "title": disp})
+            warn = find_fuzzy_typo_warning(slug, disp, ks)
+            if warn:
+                warn["proposed_slug"] = slug
+                warn["proposed_title"] = disp
+                typo_warnings.append(warn)
+    return new_stubs, typo_warnings
+
+
+def _name_matches_raw_token(full_name: str, raw_token: str, ks: KnowledgeStore) -> bool:
+    """Verify a Gemini-returned full name is consistent with a raw first-name/partial token."""
+    fn_words = normalize_ascii(full_name).split()
+    rt_words = normalize_ascii(raw_token).split()
+    if not fn_words or not rt_words:
+        return False
+    if len(rt_words) >= 2:
+        return fn_words[: len(rt_words)] == rt_words or all(w in fn_words for w in rt_words)
+    q = rt_words[0]
+    if q in fn_words:
+        return True
+    if fn_words[0] in NICKNAME_EQUIV.get(q, set()):
+        return True
+    if len(q) >= 4 and (
+        fn_words[0].startswith(q)
+        or q.startswith(fn_words[0])
+        or SequenceMatcher(None, q, fn_words[0]).ratio() >= 0.82
+    ):
+        return True
+    # Also accept if `raw_token` maps via aliases to the same slug
+    full_slug = ks.aliases.get(normalize_ascii(full_name)) or slugify_id(full_name, "_")
+    return any(m["id"] == full_slug for m in ks.find_partial_person_matches(raw_token, limit=12))
+
+
 def resolve_couple_tokens(
     raw_names: list[str],
     description: str,
@@ -231,111 +330,152 @@ def resolve_couple_tokens(
     shared_surname_candidate: bool,
     ks: KnowledgeStore,
 ) -> dict[str, Any]:
-    single_firsts = [nm for nm in raw_names if len(nm.split()) == 1]
-    desc_map = extract_full_names_from_description(description, single_firsts)
+    partial_tokens = [nm for nm in raw_names if not is_full_person_name_token(nm)]
+    desc_map = extract_full_names_from_description(description, partial_tokens)
 
     effective_names: list[str] = []
     used_desc = False
     for nm in raw_names:
-        if len(nm.split()) == 1 and normalize_ascii(nm) in desc_map:
-            effective_names.append(desc_map[normalize_ascii(nm)])
+        norm_nm = normalize_ascii(nm)
+        if not is_full_person_name_token(nm) and norm_nm in desc_map:
+            effective_names.append(desc_map[norm_nm])
             used_desc = True
         else:
             effective_names.append(nm)
 
-    slot_cands: list[list[str]] = []
+    slot_matches: list[list[dict[str, Any]]] = []
     slot_is_full: list[bool] = []
-    for nm in effective_names:
+    unmatched_tokens: list[str] = []
+
+    for idx, nm in enumerate(effective_names):
         norm = normalize_ascii(nm)
-        words = [w for w in norm.split() if w not in NAME_SUFFIXES]
-        if len(words) >= 2:
+        if is_full_person_name_token(nm):
             slot_is_full.append(True)
             slug = ks.aliases.get(norm) or slugify_id(nm, "_")
             ks.register_person(slug, nm, source="bootstrap")
-            slot_cands.append([slug])
+            slot_matches.append(
+                [
+                    {
+                        "id": slug,
+                        "title": ks.people[slug].title if slug in ks.people else nm,
+                        "score": 220,
+                        "match_kind": "full_name",
+                        "in_catalog": ks.is_in_catalog("people", slug),
+                        "at_event": bool(event_id and slug in ks.event_rosters.get(event_id, set())),
+                        "in_series": False,
+                        "clip_count": int(ks.clip_counts.get(slug, 0)),
+                    }
+                ]
+            )
         else:
             slot_is_full.append(False)
-            fn = words[0] if words else ""
-            slot_cands.append(list(ks.by_first_name.get(fn, [])))
+            matches = ks.find_partial_person_matches(nm, event_id=event_id, include_bootstrap=True, limit=8)
+            slot_matches.append(matches)
+            if not matches:
+                unmatched_tokens.append(raw_names[idx])
 
-    if all(slot_is_full) and len(slot_cands) == 2:
-        chosen = [slot_cands[0][0], slot_cands[1][0]]
+    if all(slot_is_full) and len(slot_matches) == 2:
+        chosen = [slot_matches[0][0]["id"], slot_matches[1][0]["id"]]
         tier = "high_confidence"
         conf = 0.93 if used_desc else 0.96
         method = "full_names_in_description" if used_desc else "full_names_in_title"
     else:
-        c0 = slot_cands[0] or [""]
-        c1 = slot_cands[1] or [""]
-        scored: list[tuple[int, str, str]] = []
-        for s0 in c0:
-            for s1 in c1:
+        c0 = slot_matches[0] or [None]
+        c1 = slot_matches[1] or [None]
+        scored: list[tuple[int, int, str, str]] = []
+        for m0 in c0:
+            for m1 in c1:
+                s0 = str(m0["id"]) if m0 else ""
+                s1 = str(m1["id"]) if m1 else ""
                 if s0 and s1 and s0 == s1:
                     continue
-                p_score = ks.partnership_score(s0, s1) * 100
-                ev_b = 0
-                if event_id:
-                    if s0 in ks.event_rosters.get(event_id, set()):
-                        ev_b += 15
-                    if s1 in ks.event_rosters.get(event_id, set()):
-                        ev_b += 15
-                cat_b = (10 if ks.is_in_catalog("people", s0) else 0) + (10 if ks.is_in_catalog("people", s1) else 0)
-                scored.append((p_score + ev_b + cat_b, s0, s1))
+                p_weight = ks.partnership_score(s0, s1)
+                p_bonus = p_weight * 120
+                sc0 = int(m0["score"]) if m0 else 0
+                sc1 = int(m1["score"]) if m1 else 0
+                scored.append((sc0 + sc1 + p_bonus, p_weight, s0, s1))
         scored.sort(key=lambda x: x[0], reverse=True)
-        best_sc, best_a, best_b = scored[0] if scored else (0, "", "")
+        best_sc, best_pw, best_a, best_b = scored[0] if scored else (0, 0, "", "")
         second_sc = scored[1][0] if len(scored) > 1 else -1
 
-        if best_a and best_b and best_sc >= 100 and (best_sc - second_sc >= 50):
+        cat_c0 = [m for m in slot_matches[0] if m.get("in_catalog")]
+        cat_c1 = [m for m in slot_matches[1] if m.get("in_catalog")]
+        strong_0 = bool(slot_matches[0]) and int(slot_matches[0][0].get("base_score", 0)) >= 80
+        strong_1 = bool(slot_matches[1]) and int(slot_matches[1][0].get("base_score", 0)) >= 80
+
+        right_words = effective_names[1].split() if len(effective_names) > 1 else []
+        valid_shared_surname = (
+            shared_surname_candidate
+            and not slot_matches[0]
+            and len(right_words) == 2
+            and normalize_ascii(right_words[0]) != normalize_ascii(right_words[1])
+        )
+
+        if best_a and best_b and best_pw >= 1 and (best_sc - second_sc >= 50):
             chosen = [best_a, best_b]
             tier = "partnership_inferred"
-            conf = 0.89
+            conf = 0.90
             method = "partnership_graph"
-        elif best_a and best_b and len(slot_cands[0]) == 1 and len(slot_cands[1]) == 1:
+        elif (
+            strong_0
+            and strong_1
+            and (
+                (best_a and best_b and len(slot_matches[0]) == 1 and len(slot_matches[1]) == 1)
+                or (
+                    best_a
+                    and best_b
+                    and len(cat_c0) == 1
+                    and len(cat_c1) == 1
+                    and best_a == cat_c0[0]["id"]
+                    and best_b == cat_c1[0]["id"]
+                )
+            )
+        ):
             chosen = [best_a, best_b]
             tier = "partnership_inferred"
-            conf = 0.78
+            conf = 0.80
             method = "unique_first_name_in_archive"
-        elif shared_surname_candidate and len(effective_names[1].split()) == 2:
-            surname = effective_names[1].split()[1]
+        elif valid_shared_surname:
+            surname = right_words[1]
             inferred = f"{effective_names[0]} {surname}"
             s_a = ks.aliases.get(normalize_ascii(inferred)) or slugify_id(inferred, "_")
             ks.register_person(s_a, inferred, source="bootstrap")
-            chosen = [s_a, slot_cands[1][0]]
+            chosen = [s_a, slot_matches[1][0]["id"]]
+            unmatched_tokens = []
             tier = "needs_escalation"
             conf = 0.70
             method = "shared_surname_candidate"
-        else:
+        elif best_a or best_b:
             chosen = [s for s in (best_a, best_b) if s]
             tier = "needs_escalation"
-            conf = 0.45
-            method = "ambiguous_first_names"
+            conf = 0.66 if (best_a and best_b) else 0.48
+            method = "corpus_partial_match"
+        else:
+            chosen = []
+            tier = "needs_escalation"
+            conf = 0.35
+            method = "unmatched_first_names"
 
-    new_stubs: list[dict[str, str]] = []
-    typo_warnings: list[dict[str, str]] = []
-    for idx, slug in enumerate(chosen):
-        if not slug:
-            continue
-        disp = ks.people[slug].title if slug in ks.people else effective_names[idx]
-        if not ks.is_in_catalog("people", slug):
-            new_stubs.append({"collection": "people", "id": slug, "title": disp})
-            warn = find_fuzzy_typo_warning(slug, disp, ks)
-            if warn:
-                warn["proposed_slug"] = slug
-                warn["proposed_title"] = disp
-                typo_warnings.append(warn)
+    new_stubs, typo_warnings = _build_stubs_and_warnings(chosen, effective_names, ks)
 
     slot_details = [
         {
             "raw_token": raw_names[idx],
+            "matched": bool(m_list),
             "options": [
                 {
-                    "id": s,
-                    "title": ks.people[s].title if s in ks.people else s,
-                    "in_catalog": ks.is_in_catalog("people", s),
+                    "id": m["id"],
+                    "title": m["title"],
+                    "in_catalog": bool(m.get("in_catalog")),
+                    "at_event": bool(m.get("at_event")),
+                    "in_series": bool(m.get("in_series")),
+                    "match_kind": str(m.get("match_kind") or ""),
+                    "clip_count": int(m.get("clip_count") or 0),
                 }
-                for s in c_list[:8]
+                for m in m_list[:8]
             ],
         }
-        for idx, c_list in enumerate(slot_cands)
+        for idx, m_list in enumerate(slot_matches)
     ]
 
     prop_status = "complete" if len(chosen) == 2 else ("partial" if len(chosen) == 1 else "unreviewed")
@@ -346,9 +486,137 @@ def resolve_couple_tokens(
         "confidence": conf,
         "method": method,
         "slot_candidates": slot_details,
+        "unmatched_tokens": unmatched_tokens,
         "typo_warnings": typo_warnings,
         "proposed_review_status": prop_status,
     }
+
+
+def resolve_solo_or_multi_tokens(
+    raw_names: list[str],
+    description: str,
+    event_id: str | None,
+    ks: KnowledgeStore,
+) -> dict[str, Any]:
+    """Resolve 1-dancer solo or 3+-dancer named titles against descriptions and the `_people` corpus."""
+    partial_tokens = [nm for nm in raw_names if not is_full_person_name_token(nm)]
+    desc_map = extract_full_names_from_description(description, partial_tokens)
+
+    effective_names = [
+        desc_map[normalize_ascii(nm)] if (not is_full_person_name_token(nm) and normalize_ascii(nm) in desc_map) else nm
+        for nm in raw_names
+    ]
+    used_desc = effective_names != raw_names
+
+    chosen: list[str] = []
+    slot_details: list[dict[str, Any]] = []
+    unmatched_tokens: list[str] = []
+    all_full = True
+    all_unique_corpus = True
+
+    for idx, nm in enumerate(effective_names):
+        norm = normalize_ascii(nm)
+        if is_full_person_name_token(nm):
+            slug = ks.aliases.get(norm) or slugify_id(nm, "_")
+            ks.register_person(slug, nm, source="bootstrap")
+            chosen.append(slug)
+            slot_details.append(
+                {
+                    "raw_token": raw_names[idx],
+                    "matched": True,
+                    "options": [
+                        {
+                            "id": slug,
+                            "title": ks.people[slug].title if slug in ks.people else nm,
+                            "in_catalog": ks.is_in_catalog("people", slug),
+                            "at_event": bool(event_id and slug in ks.event_rosters.get(event_id, set())),
+                            "in_series": False,
+                            "match_kind": "full_name",
+                            "clip_count": int(ks.clip_counts.get(slug, 0)),
+                        }
+                    ],
+                }
+            )
+        else:
+            all_full = False
+            matches = ks.find_partial_person_matches(nm, event_id=event_id, include_bootstrap=True, limit=8)
+            cat_matches = [m for m in matches if m.get("in_catalog")]
+            if matches:
+                chosen.append(str(matches[0]["id"]))
+                if not (len(matches) == 1 or len(cat_matches) == 1):
+                    all_unique_corpus = False
+            else:
+                all_unique_corpus = False
+                unmatched_tokens.append(raw_names[idx])
+            slot_details.append(
+                {
+                    "raw_token": raw_names[idx],
+                    "matched": bool(matches),
+                    "options": [
+                        {
+                            "id": m["id"],
+                            "title": m["title"],
+                            "in_catalog": bool(m.get("in_catalog")),
+                            "at_event": bool(m.get("at_event")),
+                            "in_series": bool(m.get("in_series")),
+                            "match_kind": str(m.get("match_kind") or ""),
+                            "clip_count": int(m.get("clip_count") or 0),
+                        }
+                        for m in matches[:8]
+                    ],
+                }
+            )
+
+    if all_full and len(chosen) == len(raw_names):
+        tier = "high_confidence"
+        conf = 0.92 if used_desc else 0.94
+        method = "full_names_in_description" if used_desc else (
+            "solo_full_name_in_title" if len(raw_names) == 1 else "multi_full_names_in_title"
+        )
+    elif len(chosen) == len(raw_names) and all_unique_corpus:
+        tier = "partnership_inferred"
+        conf = 0.79
+        method = "unique_first_name_in_archive"
+    elif chosen:
+        tier = "needs_escalation"
+        conf = 0.65 if len(chosen) == len(raw_names) else 0.48
+        method = "corpus_partial_match"
+    else:
+        tier = "needs_escalation"
+        conf = 0.35
+        method = "unmatched_first_names"
+
+    new_stubs, typo_warnings = _build_stubs_and_warnings(chosen, effective_names, ks)
+    prop_status = (
+        "complete"
+        if len(chosen) == len(raw_names) and len(chosen) > 0
+        else ("partial" if chosen else "unreviewed")
+    )
+    return {
+        "chosen_people": chosen,
+        "new_stubs": new_stubs,
+        "tier": tier,
+        "confidence": conf,
+        "method": method,
+        "slot_candidates": slot_details,
+        "unmatched_tokens": unmatched_tokens,
+        "typo_warnings": typo_warnings,
+        "proposed_review_status": prop_status,
+    }
+
+
+def _format_candidate_hint(slot_candidates: list[dict[str, Any]]) -> str:
+    hint_lines: list[str] = []
+    for sc in slot_candidates:
+        opts = ", ".join(
+            f"{o['title']} ({o['id']}{', at event' if o.get('at_event') else ''})"
+            for o in (sc.get("options") or [])[:6]
+        )
+        if opts:
+            hint_lines.append(f"- {sc['raw_token']}: {opts}")
+        else:
+            hint_lines.append(f"- {sc['raw_token']}: (no existing match in _people corpus)")
+    return "\n".join(hint_lines)
 
 
 def propose_people_for_clip(
@@ -369,55 +637,35 @@ def propose_people_for_clip(
     bucket = parsed["bucket"]
 
     if bucket == "team":
-        return [
-            ProposalDraft(
-                proposal_key=f"{clip_id}:people:whole",
-                clip_id=clip_id,
-                topic="people",
-                scope_kind="verify_empty",
-                tier="high_confidence",
-                rung_used=1,
-                confidence=0.92,
-                proposed_payload={"review_status": {"people": "complete"}},
-                signals={"bucket": "team", "resolution_method": "team_division_no_individual_tags"},
-                proposed_review_status="complete",
-            )
-        ]
+        # Defer team performances (leave untagged & unreviewed rather than proposing None/complete)
+        return []
 
-    if bucket not in ("two_dancer", "solo_dancer"):
+    if bucket not in ("two_dancer", "solo_dancer", "multi_dancer_named"):
         return []
 
     rung_used = 1
-    signals: dict[str, Any] = {"bucket": bucket, "raw_name_tokens": parsed["raw_names"]}
+    raw_tokens: list[str] = parsed["raw_names"]
+    signals: dict[str, Any] = {"bucket": bucket, "raw_name_tokens": raw_tokens}
 
     if bucket == "two_dancer":
-        res = resolve_couple_tokens(parsed["raw_names"], desc, ev_id, parsed["shared_surname_candidate"], ks)
-        chosen = res["chosen_people"]
-        new_stubs = res["new_stubs"]
-        tier = res["tier"]
-        conf = res["confidence"]
-        prop_rs = res["proposed_review_status"]
-        signals["resolution_method"] = res["method"]
-        signals["slot_candidates"] = res["slot_candidates"]
-        if res["typo_warnings"]:
-            signals["typo_warnings"] = res["typo_warnings"]
+        res = resolve_couple_tokens(raw_tokens, desc, ev_id, parsed["shared_surname_candidate"], ks)
     else:
-        raw_solo = parsed["raw_names"][0]
-        slug = ks.aliases.get(normalize_ascii(raw_solo)) or slugify_id(raw_solo, "_")
-        ks.register_person(slug, raw_solo, source="bootstrap")
-        chosen = [slug]
-        new_stubs = (
-            []
-            if ks.is_in_catalog("people", slug)
-            else [{"collection": "people", "id": slug, "title": ks.people[slug].title}]
-        )
-        tier = "high_confidence"
-        conf = 0.94
-        prop_rs = "complete"
-        signals["resolution_method"] = "solo_full_name_in_title"
-        signals["slot_candidates"] = [{"raw_token": raw_solo, "options": [{"id": slug, "title": raw_solo}]}]
+        res = resolve_solo_or_multi_tokens(raw_tokens, desc, ev_id, ks)
+
+    chosen = res["chosen_people"]
+    new_stubs = res["new_stubs"]
+    tier = res["tier"]
+    conf = res["confidence"]
+    prop_rs = res["proposed_review_status"]
+    signals["resolution_method"] = res["method"]
+    signals["slot_candidates"] = res["slot_candidates"]
+    if res.get("unmatched_tokens"):
+        signals["unmatched_tokens"] = res["unmatched_tokens"]
+    if res["typo_warnings"]:
+        signals["typo_warnings"] = res["typo_warnings"]
 
     local_vid = (repo_root / clip_row["local_backup_relpath"]) if clip_row.get("local_backup_relpath") else None
+    ev_title = (ks.catalog.get("events", {}).get(ev_id or "") or {}).get("title") if ev_id else None
 
     if gemini is not None:
         if escalate == "decisions" and local_vid and local_vid.is_file() and chosen:
@@ -437,12 +685,43 @@ def propose_people_for_clip(
                 tier = "gemini_verified"
                 conf = round(min(0.99, (conf + dec["p_names_consistent"]) / 2.0), 3)
 
-        elif escalate == "video" and tier == "needs_escalation" and (clip_row.get("youtube_id") or local_vid):
-            hint_lines = []
-            for sc in signals.get("slot_candidates") or []:
-                opts = ", ".join(f"{o['title']} ({o['id']})" for o in sc.get("options") or [])
-                if opts:
-                    hint_lines.append(f"- {sc['raw_token']}: {opts}")
+        elif escalate == "web" and tier != "high_confidence":
+            cand_hint = _format_candidate_hint(signals.get("slot_candidates") or [])
+            web_res = gemini.lookup_people_via_event_results(
+                clip_id=clip_id,
+                title=title,
+                description=desc,
+                event_id=ev_id,
+                event_title=ev_title,
+                raw_name_tokens=raw_tokens,
+                candidate_hint=cand_hint,
+                model=model,
+            )
+            rung_used = 2
+            signals["gemini_web_results"] = web_res
+            full_w = [clean_candidate_person_name(n) for n in (web_res.get("identified_full_names") or [])]
+            full_w = [n for n in full_w if is_full_person_name_token(n)]
+            if (
+                web_res.get("matched_in_results")
+                and len(full_w) == len(raw_tokens)
+                and all(_name_matches_raw_token(fn, rt, ks) for fn, rt in zip(full_w, raw_tokens))
+            ):
+                chosen = []
+                for nm in full_w:
+                    slug = ks.aliases.get(normalize_ascii(nm)) or slugify_id(nm, "_")
+                    ks.register_person(slug, nm, source="bootstrap")
+                    chosen.append(slug)
+                new_stubs, typo_warnings = _build_stubs_and_warnings(chosen, full_w, ks)
+                if typo_warnings:
+                    signals["typo_warnings"] = typo_warnings
+                signals.pop("unmatched_tokens", None)
+                signals["resolution_method"] = "event_competition_results_web"
+                tier = "gemini_verified"
+                conf = 0.90
+                prop_rs = "complete"
+
+        elif escalate == "video" and tier != "high_confidence" and (clip_row.get("youtube_id") or local_vid):
+            cand_hint = _format_candidate_hint(signals.get("slot_candidates") or [])
             intro = gemini.inspect_people_intro_video(
                 clip_id=clip_id,
                 youtube_id=clip_row.get("youtube_id"),
@@ -450,21 +729,26 @@ def propose_people_for_clip(
                 title=title,
                 description=desc,
                 event_id=ev_id,
-                candidate_hint="\n".join(hint_lines),
+                event_title=ev_title,
+                candidate_hint=cand_hint,
                 model=model,
             )
             rung_used = 3
             signals["gemini_intro"] = intro
             full_v = [clean_candidate_person_name(n) for n in (intro.get("identified_full_names") or [])]
-            full_v = [n for n in full_v if len(n.split()) >= 2]
-            if intro.get("dancer_arrangement") == "two_dancers" and len(full_v) == 2:
-                chosen, new_stubs = [], []
+            full_v = [n for n in full_v if is_full_person_name_token(n)]
+            expected_arr = "solo_dancer" if bucket == "solo_dancer" else "two_dancers"
+            if intro.get("dancer_arrangement") in (expected_arr, "two_dancers") and len(full_v) == len(raw_tokens):
+                chosen = []
                 for nm in full_v:
                     slug = ks.aliases.get(normalize_ascii(nm)) or slugify_id(nm, "_")
                     ks.register_person(slug, nm, source="bootstrap")
                     chosen.append(slug)
-                    if not ks.is_in_catalog("people", slug):
-                        new_stubs.append({"collection": "people", "id": slug, "title": ks.people[slug].title})
+                new_stubs, typo_warnings = _build_stubs_and_warnings(chosen, full_v, ks)
+                if typo_warnings:
+                    signals["typo_warnings"] = typo_warnings
+                signals.pop("unmatched_tokens", None)
+                signals["resolution_method"] = "gemini_video_and_results"
                 tier = "gemini_verified"
                 conf = 0.91
                 prop_rs = "complete"

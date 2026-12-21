@@ -85,6 +85,66 @@ def extract_interaction_text(resp_obj: dict[str, Any]) -> str:
     return "".join(chunks).strip()
 
 
+def extract_interaction_citations(resp_obj: dict[str, Any]) -> list[dict[str, str]]:
+    """Extract deduplicated web grounding URL citations from Interactions API steps."""
+    seen_urls: set[str] = set()
+    citations: list[dict[str, str]] = []
+    for step in resp_obj.get("steps") or []:
+        if not isinstance(step, dict):
+            continue
+        if step.get("type") == "model_output":
+            for part in step.get("content") or []:
+                if not isinstance(part, dict):
+                    continue
+                for ann in part.get("annotations") or []:
+                    if not isinstance(ann, dict):
+                        continue
+                    url = str(ann.get("url") or ann.get("uri") or "").strip()
+                    if url and url not in seen_urls:
+                        seen_urls.add(url)
+                        citations.append({"title": str(ann.get("title") or url).strip(), "url": url})
+        elif step.get("type") == "google_search_result":
+            for item in step.get("results") or step.get("content") or []:
+                if isinstance(item, dict):
+                    url = str(item.get("url") or item.get("uri") or "").strip()
+                    if url and url not in seen_urls:
+                        seen_urls.add(url)
+                        citations.append({"title": str(item.get("title") or url).strip(), "url": url})
+    return citations[:6]
+
+
+EVENT_RESULTS_SEARCH_HINTS: tuple[tuple[str, str], ...] = (
+    (
+        "ilhc",
+        "International Lindy Hop Championships (ILHC) — search official posted competition results on ilhc.com "
+        "and swing dance results archives (swungover.wordpress.com, yehoodi.com).",
+    ),
+    (
+        "camp_hollywood",
+        "Camp Hollywood / National Jitterbug Championships (NJC) — search official posted contest results on "
+        "camphollywood.net and swing dance results archives (swungover.wordpress.com, yehoodi.com).",
+    ),
+    ("alhc", "American Lindy Hop Championships (ALHC) — search posted competition results."),
+    ("ulhs", "Ultimate Lindy Hop Showdown (ULHS) — search posted competition results."),
+    ("beantown", "Beantown Lindy Hop Camp (beantowncamp.com) — search posted contest/performance listings."),
+    ("winter_jump", "Winter Jump swing dance festival (winterjump.com) — search instructor/performer listings."),
+    ("houston_lindyfest", "Houston Lindyfest / Lone Star Championships — search posted contest results."),
+)
+
+
+def get_event_results_search_hint(event_id: str | None, event_title: str | None = None) -> str:
+    ev = str(event_id or "").strip().lower()
+    for prefix, hint in EVENT_RESULTS_SEARCH_HINTS:
+        if ev.startswith(prefix):
+            return f"{event_title or event_id}: {hint}"
+    if event_title or event_id:
+        return (
+            f"{event_title or event_id}: Search the official event website and posted swing dance competition "
+            "results/finalist lists for full dancer names matching the division and placement."
+        )
+    return "Search posted swing dance event websites and competition results for full dancer names."
+
+
 class GeminiValidator:
     """Resumable Gemini client storing all completed responses and 48h File URIs in SQLite."""
 
@@ -322,6 +382,97 @@ class GeminiValidator:
             self.conn.execute("UPDATE clips SET p_has_aerials = ? WHERE clip_id = ?", (out["p_has_aerials"], clip_id))
         return out
 
+    def lookup_people_via_event_results(
+        self,
+        *,
+        clip_id: str,
+        title: str,
+        description: str,
+        event_id: str | None,
+        event_title: str | None = None,
+        raw_name_tokens: list[str] | None = None,
+        candidate_hint: str = "",
+        model: str = "gemini-4-hydrogen",
+    ) -> dict[str, Any]:
+        """Search official event websites & posted competition results via Google Search grounding for full dancer names."""
+        toks_key = ",".join(raw_name_tokens or [])
+        ck = hashlib.sha256(
+            f"{clip_id}|people|web_results_v1|{model}|{event_id}|{toks_key}|{candidate_hint}".encode("utf-8")
+        ).hexdigest()
+        cached = self._lookup_cache(ck)
+        if cached is not None:
+            return cached
+
+        ev_hint = get_event_results_search_hint(event_id, event_title)
+        schema = {
+            "type": "object",
+            "properties": {
+                "matched_in_results": {"type": "boolean"},
+                "identified_full_names": {"type": "array", "items": {"type": "string"}},
+                "unresolved_first_names": {"type": "array", "items": {"type": "string"}},
+                "matched_result_entry": {"type": "string"},
+                "source_url": {"type": "string"},
+                "evidence": {"type": "string"},
+            },
+            "required": [
+                "matched_in_results",
+                "identified_full_names",
+                "unresolved_first_names",
+                "matched_result_entry",
+                "source_url",
+                "evidence",
+            ],
+        }
+        prompt = (
+            "You are resolving full dancer names (First and Last name) for a Lindy Hop / swing dance competition clip "
+            "whose title only lists first names or partial names.\n"
+            "Use Google Search to look up the official posted competition results on the event website "
+            "(or reputable swing dance competition result archives) for the exact event year, division, and placement "
+            "(e.g. 1st Place, 2nd Place, 3rd Place, Finals) shown in the clip title.\n\n"
+            "STRICT RULES:\n"
+            "1. NEVER fabricate or guess a dancer's surname.\n"
+            "2. Only include a full name in `identified_full_names` if it is explicitly confirmed by posted competition "
+            "results for that event/division/placement, official event schedule/roster pages, or the YouTube description.\n"
+            "3. Cross-check against the Existing Archive Corpus Partial Matches below—if a posted result matches an "
+            "existing corpus person, use their canonical spelling.\n"
+            "4. Quote the matching placement/result line in `matched_result_entry` and include the webpage URL in `source_url`.\n\n"
+            f"Clip Title: {title}\n"
+            f"Event ID: {event_id or '(unknown)'}\n"
+            f"Event Search Guidance: {ev_hint}\n"
+            f"Parsed Name Tokens from Title: {', '.join(raw_name_tokens or []) or '(none)'}\n"
+            f"YouTube Description: {description[:700] or '(none)'}\n"
+            f"Existing Archive Corpus Partial Matches:\n{candidate_hint or '(none)'}\n"
+        )
+        resp = self._rest_json(
+            "POST",
+            f"{GEMINI_API_BASE}/v1beta/interactions",
+            payload={
+                "model": model,
+                "input": prompt,
+                "tools": [{"type": "google_search"}, {"type": "url_context"}],
+                "response_format": {"type": "text", "mime_type": "application/json", "schema": schema},
+                "store": False,
+            },
+            timeout=120,
+        )
+        parsed = parse_json_from_model_text(extract_interaction_text(resp))
+        citations = extract_interaction_citations(resp)
+        if citations and not parsed.get("source_url"):
+            parsed["source_url"] = citations[0]["url"]
+        parsed["citations"] = citations
+        tokens = int((resp.get("usage") or {}).get("total_tokens", 0))
+        parsed["tokens_used"] = tokens
+        self._store_cache(
+            cache_key=ck,
+            clip_id=clip_id,
+            topic="people",
+            rung=2,
+            model=model,
+            response_obj=parsed,
+            tokens_used=tokens,
+        )
+        return parsed
+
     def inspect_people_intro_video(
         self,
         *,
@@ -332,10 +483,11 @@ class GeminiValidator:
         description: str,
         event_id: str | None,
         candidate_hint: str,
+        event_title: str | None = None,
         model: str = "gemini-4-hydrogen",
     ) -> dict[str, Any]:
-        """Inspect opening 0-35s (when local backup present) or YouTube URL via gemini-4-hydrogen for MC/lower-thirds."""
-        ck = hashlib.sha256(f"{clip_id}|people|r3|{model}|{candidate_hint}".encode("utf-8")).hexdigest()
+        """Inspect opening 0-35s (or YouTube URL) + Google Search posted competition results via gemini-4-hydrogen."""
+        ck = hashlib.sha256(f"{clip_id}|people|r3_v2|{model}|{candidate_hint}".encode("utf-8")).hexdigest()
         cached = self._lookup_cache(ck)
         if cached is not None:
             return cached
@@ -346,6 +498,7 @@ class GeminiValidator:
             local_video_path=local_video_path,
             processing={"type": "static", "start_offset": "0s", "end_offset": "35s", "fps": 1.0} if has_local else None,
         )
+        ev_hint = get_event_results_search_hint(event_id, event_title)
         schema = {
             "type": "object",
             "properties": {
@@ -355,6 +508,8 @@ class GeminiValidator:
                 },
                 "on_screen_text": {"type": "string"},
                 "mc_announced_names": {"type": "string"},
+                "competition_results_match": {"type": "string"},
+                "source_url": {"type": "string"},
                 "visual_cue": {"type": "string"},
                 "identified_full_names": {"type": "array", "items": {"type": "string"}},
                 "unresolved_first_names": {"type": "array", "items": {"type": "string"}},
@@ -364,6 +519,8 @@ class GeminiValidator:
                 "dancer_arrangement",
                 "on_screen_text",
                 "mc_announced_names",
+                "competition_results_match",
+                "source_url",
                 "visual_cue",
                 "identified_full_names",
                 "unresolved_first_names",
@@ -373,25 +530,50 @@ class GeminiValidator:
         prompt = (
             "You are verifying dancer identities for a Lindy Hop archive video clip.\n"
             "STRICT RULE: NEVER guess a dancer's surname from facial appearance alone.\n"
-            "Only include a full name in `identified_full_names` when explicitly supported by visible on-screen text, "
-            "clear MC audio announcement, video title/description, or exact match to the candidate roster below.\n\n"
+            "Identify full dancer names using ANY of these verifiable sources:\n"
+            "1. Visible on-screen lower-third graphics, title cards, or bib/placard text in the video.\n"
+            "2. Clear MC audio announcements introducing the competitors.\n"
+            "3. Posted competition results on the official event website (or swing dance competition result archives) "
+            "matching this event year, division, placement (e.g. 1st/2nd/3rd Place, Finals), and first names—use Google Search "
+            "when the title only gives first names and record any matching entry in `competition_results_match` + `source_url`.\n"
+            "4. Video title/description or an unambiguous match in the Existing Archive Corpus Partial Matches below.\n\n"
             f"Title: {title}\n"
             f"Event: {event_id or '(unknown)'}\n"
+            f"Event Competition Results Guidance: {ev_hint}\n"
             f"Description: {description[:700] or '(none)'}\n"
-            f"Candidate Roster Hints:\n{candidate_hint or '(none)'}\n"
+            f"Existing Archive Corpus Partial Matches:\n{candidate_hint or '(none)'}\n"
         )
-        resp = self._rest_json(
-            "POST",
-            f"{GEMINI_API_BASE}/v1beta/interactions",
-            payload={
-                "model": model,
-                "input": [v_block, {"type": "text", "text": prompt}],
-                "response_format": {"type": "text", "mime_type": "application/json", "schema": schema},
-                "store": False,
-            },
-            timeout=180,
-        )
+        base_payload: dict[str, Any] = {
+            "model": model,
+            "input": [v_block, {"type": "text", "text": prompt}],
+            "tools": [{"type": "google_search"}, {"type": "url_context"}],
+            "response_format": {"type": "text", "mime_type": "application/json", "schema": schema},
+            "store": False,
+        }
+        try:
+            resp = self._rest_json(
+                "POST",
+                f"{GEMINI_API_BASE}/v1beta/interactions",
+                payload=base_payload,
+                timeout=180,
+            )
+        except RuntimeError as exc:
+            # Graceful fallback if video + built-in search tools are rejected on a given model/input variant
+            if "HTTP 400" in str(exc):
+                fallback_payload = {k: v for k, v in base_payload.items() if k != "tools"}
+                resp = self._rest_json(
+                    "POST",
+                    f"{GEMINI_API_BASE}/v1beta/interactions",
+                    payload=fallback_payload,
+                    timeout=180,
+                )
+            else:
+                raise
         parsed = parse_json_from_model_text(extract_interaction_text(resp))
+        citations = extract_interaction_citations(resp)
+        if citations and not parsed.get("source_url"):
+            parsed["source_url"] = citations[0]["url"]
+        parsed["citations"] = citations
         tokens = int((resp.get("usage") or {}).get("total_tokens", 0))
         parsed["tokens_used"] = tokens
         self._store_cache(

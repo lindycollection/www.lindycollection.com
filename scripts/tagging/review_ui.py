@@ -22,8 +22,16 @@ import webbrowser
 
 from scripts.tagging import DEFAULT_SQLITE_PATH, DEFAULT_WORKSPACE_DIR, REPO_ROOT, TOPIC_META, TOPICS
 from scripts.tagging.applier import apply_approved_proposals
-from scripts.tagging.db import get_status_dashboard, now_utc_iso, open_workspace_db, sync_workspace, upsert_proposal
-from scripts.tagging.gemini import GeminiValidator, resolve_gemini_api_key
+from scripts.tagging.db import (
+    fetch_yt_description,
+    get_status_dashboard,
+    now_utc_iso,
+    open_workspace_db,
+    resolve_yt_cookies_path,
+    sync_workspace,
+    upsert_proposal,
+)
+from scripts.tagging.gemini import GeminiValidator, guess_video_mime_type, resolve_gemini_api_key
 from scripts.tagging.knowledge import load_knowledge_store, normalize_ascii, persist_feedback_learning, slugify_id
 from scripts.tagging.topics import format_mmss, run_proposer_for_topic
 from scripts.tagging.topics.people import bootstrap_archive_people, resolve_couple_tokens
@@ -131,6 +139,8 @@ STUDIO_HTML = r"""<!DOCTYPE html>
       <option value="other">Other</option>
     </select>
     <button type="button" id="btnRunPropose" class="btn-primary">⚡ Propose Missing</button>
+    <button type="button" id="btnFetchYtDesc" title="Fetch missing YouTube descriptions via server-side yt-dlp (uses ~/yt-cookies.txt when present)">📥 YT Desc (15)</button>
+    <button type="button" id="btnWebPropose" class="btn-gemini" title="Search official event websites &amp; posted competition results for up to 15 unresolved clips">🌐 Web Results (15)</button>
     <input type="password" id="inpApiKey" placeholder="Optional GEMINI_API_KEY" style="width:165px;">
     <button type="button" id="btnBulkGreen" class="btn-accept">✓ Complete Visible Green</button>
     <button type="button" id="btnApply" class="btn-primary">💾 Apply Approved (0)</button>
@@ -159,10 +169,18 @@ STUDIO_HTML = r"""<!DOCTYPE html>
 
   <aside class="player-dock">
     <div class="row-flex" style="justify-content:space-between;margin-bottom:7px;">
-      <strong id="dockTitle" style="font-size:12.8px;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Select a clip or press Space</strong>
-      <a id="dockYtLink" href="#" target="_blank" rel="noopener" hidden style="color:var(--accent);font-size:11.5px;">YouTube ↗</a>
+      <strong id="dockTitle" style="font-size:12.8px;max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Select a clip or press Space</strong>
+      <div class="row-flex">
+        <button type="button" id="btnToggleSource" hidden style="font-size:11px;padding:2px 7px;"></button>
+        <a id="dockYtLink" href="#" target="_blank" rel="noopener" hidden style="color:var(--accent);font-size:11.5px;">YouTube ↗</a>
+      </div>
     </div>
-    <div id="ytPlayerWrap"><div id="ytPlayerTarget">Click any thumbnail or press Space to load YouTube embed</div></div>
+    <div id="ytPlayerWrap">
+      <video id="localVideoPlayer" controls playsinline style="width:100%;height:100%;background:#000;" hidden></video>
+      <div id="ytMountWrap" style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;">
+        <div id="ytPlayerTarget">Click any thumbnail or press Space to load player</div>
+      </div>
+    </div>
     <div class="row-flex" style="justify-content:space-between;margin-top:8px;">
       <div class="row-flex">
         <button type="button" id="btnPlayReplay">↺ Replay</button>
@@ -190,7 +208,9 @@ let state = {
   topic: "people", event: "", scope: "", view: "pending",
   topicsMeta: {}, events: [], catalogByTopic: {}, queuedStubs: {}, items: [],
   approvedUnappliedTotal: 0, focusIdx: 0, editingKey: null,
-  ytPlayer: null, ytReady: false, activeVideoId: "", loopBounds: null, pollTimer: null
+  ytPlayer: null, ytReady: false, activeVideoId: "", activeClipItem: null,
+  playerMode: "none", activeLocalClipId: "", unsupportedLocalExts: new Set(),
+  loopBounds: null, pollTimer: null
 };
 
 window.onYouTubeIframeAPIReady = function() { state.ytReady = true; };
@@ -223,22 +243,147 @@ function parseSec(str) {
   return parseFloat(str) || 0;
 }
 
-function loadInYtDock(it) {
-  if (!it || !it.youtube_id) return;
+function updateSourceToggleButton(it) {
+  const btn = document.getElementById("btnToggleSource");
+  if (!it || !it.has_local_backup || !it.youtube_id) {
+    btn.hidden = true;
+    return;
+  }
+  btn.hidden = false;
+  if (state.playerMode === "local") {
+    btn.textContent = "💾 Local ⇄ YT";
+    btn.title = "Playing local ./backup/ file — click to switch to YouTube embed";
+  } else {
+    btn.textContent = "▶ YT ⇄ Local";
+    btn.title = "Playing YouTube embed — click to switch to local ./backup/ file";
+  }
+}
+
+document.getElementById("btnToggleSource").onclick = () => {
+  if (!state.activeClipItem) return;
+  const nextMode = state.playerMode === "local" ? "youtube" : "local";
+  loadInYtDock(state.activeClipItem, nextMode);
+};
+
+function getCurrentPlayerTime() {
+  if (state.playerMode === "local") {
+    const v = document.getElementById("localVideoPlayer");
+    return (v && !isNaN(v.currentTime)) ? v.currentTime : 0;
+  }
+  if (state.ytPlayer && state.ytPlayer.getCurrentTime) {
+    return state.ytPlayer.getCurrentTime() || 0;
+  }
+  return 0;
+}
+
+function getCurrentPlayerRate() {
+  if (state.playerMode === "local") {
+    const v = document.getElementById("localVideoPlayer");
+    return (v && v.playbackRate) ? v.playbackRate : 1;
+  }
+  return (state.ytPlayer && state.ytPlayer.getPlaybackRate && state.ytPlayer.getPlaybackRate()) || 1;
+}
+
+function setPlayerRate(rate) {
+  if (state.playerMode === "local") {
+    const v = document.getElementById("localVideoPlayer");
+    if (v) v.playbackRate = rate;
+    return;
+  }
+  if (state.ytPlayer && state.ytPlayer.setPlaybackRate) {
+    state.ytPlayer.setPlaybackRate(rate);
+  }
+}
+
+function seekAndPlayPlayer(sec) {
+  if (state.playerMode === "local") {
+    const v = document.getElementById("localVideoPlayer");
+    if (v) {
+      v.currentTime = sec;
+      v.play().catch(() => {});
+    }
+    return;
+  }
+  if (state.ytPlayer && state.ytPlayer.seekTo) {
+    state.ytPlayer.seekTo(sec, true);
+    state.ytPlayer.playVideo();
+  }
+}
+
+function loadInYtDock(it, forcedMode = null) {
+  if (!it || (!it.youtube_id && !it.has_local_backup)) return;
+  state.activeClipItem = it;
   document.getElementById("dockTitle").textContent = it.title;
   const lnk = document.getElementById("dockYtLink");
-  lnk.href = `https://www.youtube.com/watch?v=${encodeURIComponent(it.youtube_id)}`;
-  lnk.hidden = false;
+  if (it.youtube_id) {
+    lnk.href = `https://www.youtube.com/watch?v=${encodeURIComponent(it.youtube_id)}`;
+    lnk.hidden = false;
+  } else {
+    lnk.hidden = true;
+  }
 
   const hasWin = it.window_start_sec !== null && it.window_start_sec !== undefined;
   state.loopBounds = hasWin ? [Math.max(0, it.window_start_sec - 0.5), (it.window_end_sec || (it.window_start_sec + 5)) + 0.5] : null;
   const startAt = state.loopBounds ? state.loopBounds[0] : 0;
   const defaultRate = (state.topic === "aerials" && hasWin) ? 0.5 : 1.0;
 
+  const canUseLocal = Boolean(it.has_local_backup) && (
+    forcedMode === "local" || !state.unsupportedLocalExts.has(it.local_backup_ext || "")
+  );
+  const targetMode = forcedMode ? forcedMode : (canUseLocal ? "local" : "youtube");
+
+  const localVid = document.getElementById("localVideoPlayer");
+  const ytMount = document.getElementById("ytMountWrap");
+
+  if (targetMode === "local" && it.has_local_backup) {
+    state.playerMode = "local";
+    if (state.ytPlayer && state.ytPlayer.pauseVideo) {
+      try { state.ytPlayer.pauseVideo(); } catch (_) {}
+    }
+    ytMount.hidden = true;
+    localVid.hidden = false;
+    updateSourceToggleButton(it);
+
+    const videoUrl = `/api/backup-video/${encodeURIComponent(it.clip_id)}`;
+    if (state.activeLocalClipId !== it.clip_id) {
+      state.activeLocalClipId = it.clip_id;
+      localVid.onerror = () => {
+        if (it.local_backup_ext) state.unsupportedLocalExts.add(it.local_backup_ext);
+        if (it.youtube_id) {
+          showBanner(`Browser could not decode local ${it.local_backup_ext || "backup"} container — falling back to YouTube embed.`);
+          loadInYtDock(it, "youtube");
+        } else {
+          showBanner(`Browser could not decode local ${it.local_backup_ext || "backup"} file.`);
+        }
+      };
+      localVid.onloadedmetadata = () => {
+        localVid.currentTime = startAt;
+        localVid.playbackRate = defaultRate;
+        localVid.play().catch(() => {});
+        startDockPolling();
+      };
+      localVid.src = videoUrl;
+      localVid.load();
+    } else {
+      localVid.currentTime = startAt;
+      localVid.playbackRate = defaultRate;
+      localVid.play().catch(() => {});
+      startDockPolling();
+    }
+    return;
+  }
+
+  if (!it.youtube_id) return;
+  state.playerMode = "youtube";
+  try { localVid.pause(); } catch (_) {}
+  localVid.hidden = true;
+  ytMount.hidden = false;
+  updateSourceToggleButton(it);
+
   if (!state.ytPlayer) {
     const pageOrigin = window.location.origin;
     if (!window.YT || !window.YT.Player) {
-      document.getElementById("ytPlayerWrap").innerHTML =
+      ytMount.innerHTML =
         `<iframe width="100%" height="255" referrerpolicy="strict-origin-when-cross-origin" src="https://www.youtube.com/embed/${encodeURIComponent(it.youtube_id)}?autoplay=1&start=${Math.floor(startAt)}&origin=${encodeURIComponent(pageOrigin)}" frameborder="0" allow="autoplay; encrypted-media" allowfullscreen></iframe>`;
       return;
     }
@@ -270,24 +415,24 @@ function loadInYtDock(it) {
 function startDockPolling() {
   if (state.pollTimer) clearInterval(state.pollTimer);
   state.pollTimer = setInterval(() => {
-    const p = state.ytPlayer;
-    if (!p || !p.getCurrentTime) return;
-    const t = p.getCurrentTime() || 0;
-    const rate = (p.getPlaybackRate && p.getPlaybackRate()) || 1;
-    document.getElementById("dockTimecode").textContent = `${formatMMSS(t)} (${t.toFixed(1)}s · ${rate}x)`;
+    if (state.playerMode === "none") return;
+    if (state.playerMode === "youtube" && (!state.ytPlayer || !state.ytPlayer.getCurrentTime)) return;
+    const t = getCurrentPlayerTime();
+    const rate = getCurrentPlayerRate();
+    const srcTag = state.playerMode === "local" ? "local" : "YT";
+    document.getElementById("dockTimecode").textContent = `${formatMMSS(t)} (${t.toFixed(1)}s · ${rate}x · ${srcTag})`;
     if (state.loopBounds && document.getElementById("chkLoop").checked && t >= state.loopBounds[1]) {
-      p.seekTo(state.loopBounds[0], true);
+      seekAndPlayPlayer(state.loopBounds[0]);
     }
   }, 150);
 }
 
 document.getElementById("btnPlayReplay").onclick = () => {
-  if (!state.ytPlayer || !state.ytPlayer.seekTo) return;
-  state.ytPlayer.seekTo(state.loopBounds ? state.loopBounds[0] : 0, true);
-  state.ytPlayer.playVideo();
+  if (state.playerMode === "none") return;
+  seekAndPlayPlayer(state.loopBounds ? state.loopBounds[0] : 0);
 };
 document.querySelectorAll("[data-rate]").forEach(b => {
-  b.onclick = () => { if (state.ytPlayer && state.ytPlayer.setPlaybackRate) state.ytPlayer.setPlaybackRate(parseFloat(b.dataset.rate)); };
+  b.onclick = () => setPlayerRate(parseFloat(b.dataset.rate));
 });
 
 document.getElementById("btnSetStartNow").onclick = () => nudgeFocusedInputTime("edStart");
@@ -295,7 +440,7 @@ document.getElementById("btnSetEndNow").onclick = () => nudgeFocusedInputTime("e
 document.getElementById("btnAddSegAtTime").onclick = () => {
   const cur = state.items[state.focusIdx];
   if (!cur) return;
-  const nowS = (state.ytPlayer && state.ytPlayer.getCurrentTime) ? state.ytPlayer.getCurrentTime() : 0;
+  const nowS = getCurrentPlayerTime();
   state.editingKey = cur.row_key;
   cur._draftSeg = { start_time: formatMMSS(Math.max(0, nowS - 1)), end_time: formatMMSS(nowS + 3), tag: "" };
   renderRows();
@@ -303,8 +448,8 @@ document.getElementById("btnAddSegAtTime").onclick = () => {
 
 function nudgeFocusedInputTime(inputId) {
   const cur = state.items[state.focusIdx];
-  if (!cur || !state.ytPlayer || !state.ytPlayer.getCurrentTime) return;
-  const t = formatMMSS(state.ytPlayer.getCurrentTime());
+  if (!cur || state.playerMode === "none") return;
+  const t = formatMMSS(getCurrentPlayerTime());
   if (state.editingKey !== cur.row_key) { state.editingKey = cur.row_key; renderRows(); }
   setTimeout(() => { const inp = document.getElementById(inputId); if (inp) inp.value = t; }, 20);
 }
@@ -401,7 +546,7 @@ function renderRows() {
     badge.className = "play-badge";
     badge.textContent = (it.window_start_sec !== null && it.window_start_sec !== undefined)
       ? `▶ ${formatMMSS(it.window_start_sec)}–${formatMMSS(it.window_end_sec)}`
-      : "▶ YouTube";
+      : (it.has_local_backup ? "▶ Local" : "▶ YouTube");
     tDiv.appendChild(badge);
     tDiv.onclick = (ev) => { ev.stopPropagation(); state.focusIdx = idx; highlightFocus(); loadInYtDock(it); };
 
@@ -420,6 +565,7 @@ function renderRows() {
       `<span><code>${it.clip_id}</code></span>` +
       (it.event_id ? `<span>📅 ${it.event_id}</span>` : "") +
       `<span>[${it.structural_scope}]</span>` +
+      (it.has_local_backup ? `<span title="Local ./backup/ video available">💾 backup</span>` : "") +
       `<span>frontmatter: <strong>${it.frontmatter_topic_status}</strong></span>` +
       `<span class="pill pill-tier-${it.tier}">${it.tier.replace(/_/g, " ")}${it.confidence ? " " + Math.round(it.confidence * 100) + "%" : ""}</span>` +
       (it.has_draft_edits && it.decision === "pending" ? `<span class="pill pill-draft">✎ Draft updated — click ✓ Complete to approve</span>` : "") +
@@ -518,32 +664,78 @@ function renderRows() {
       cDiv.appendChild(wb);
     });
 
+    if (sig.gemini_web_results) {
+      const gw = sig.gemini_web_results;
+      const wb = document.createElement("div");
+      wb.className = "cand-chips"; wb.style.color = "#93c5fd";
+      const matchTxt = gw.matched_result_entry || gw.evidence || (gw.matched_in_results ? "Matched in event results" : "No exact event results match found");
+      wb.textContent = `🌐 Web Results: ${matchTxt} `;
+      if (gw.source_url) {
+        const a = document.createElement("a");
+        a.href = gw.source_url; a.target = "_blank"; a.rel = "noopener";
+        a.style.color = "var(--accent)"; a.textContent = "Source ↗";
+        a.onclick = (ev) => ev.stopPropagation();
+        wb.appendChild(a);
+      }
+      cDiv.appendChild(wb);
+    }
+
     if (sig.gemini_intro) {
       const gi = sig.gemini_intro;
       const gb = document.createElement("div");
       gb.className = "cand-chips"; gb.style.color = "#c4b5fd";
-      gb.textContent = `✨ Gemini (${gi.dancer_arrangement}): screen="${gi.on_screen_text || 'none'}" | MC="${gi.mc_announced_names || 'none'}" | ${gi.visual_cue || ""}`;
+      const resPart = gi.competition_results_match ? ` | results="${gi.competition_results_match}"` : "";
+      gb.textContent = `✨ Gemini (${gi.dancer_arrangement}): screen="${gi.on_screen_text || 'none'}" | MC="${gi.mc_announced_names || 'none'}"${resPart} | ${gi.visual_cue || ""} `;
+      if (gi.source_url) {
+        const a = document.createElement("a");
+        a.href = gi.source_url; a.target = "_blank"; a.rel = "noopener";
+        a.style.color = "var(--accent)"; a.textContent = "Results Source ↗";
+        a.onclick = (ev) => ev.stopPropagation();
+        gb.appendChild(a);
+      }
       cDiv.appendChild(gb);
     }
 
+    if (state.topic === "people" && (sig.unmatched_tokens || []).length) {
+      const umDiv = document.createElement("div");
+      umDiv.className = "cand-chips"; umDiv.style.color = "#fdba74";
+      umDiv.textContent = `⚠️ No existing _people partial match for: ${sig.unmatched_tokens.join(", ")} — press E to type full name or click 🌐 Results`;
+      cDiv.appendChild(umDiv);
+    }
+
     // Candidate quick-swap chips (stage into draft without leaving pending list)
-    if (state.topic === "people" && (it.tier === "needs_escalation" || it.has_draft_edits) && (sig.slot_candidates || []).length) {
+    const showPeopleChips = state.topic === "people" && (sig.slot_candidates || []).length && (
+      it.tier === "needs_escalation" ||
+      it.has_draft_edits ||
+      sig.slot_candidates.some(sc => (sc.options || []).length > 1)
+    );
+    if (showPeopleChips) {
       const scRow = document.createElement("div"); scRow.className = "cand-chips";
       sig.slot_candidates.forEach((slot, sPos) => {
         if ((slot.options || []).length) {
           const sp = document.createElement("span"); sp.style.color = "var(--muted)"; sp.textContent = `${slot.raw_token}:`;
           scRow.appendChild(sp);
-          slot.options.slice(0, 4).forEach(opt => {
+          const slotOptIds = new Set((slot.options || []).map(o => o.id));
+          slot.options.slice(0, 6).forEach(opt => {
             const ch = document.createElement("span");
-            const isSel = globalTags[sPos] === opt.id || globalTags.includes(opt.id);
+            const isSel = globalTags.includes(opt.id);
             ch.className = "cand-chip" + (isSel ? " selected" : "");
-            ch.textContent = (isSel ? "✓ " : "") + opt.title;
+            const evBadge = opt.at_event ? " ★" : "";
+            ch.textContent = (isSel ? "✓ " : "") + opt.title + evBadge;
+            if (opt.at_event) ch.title = `${opt.title} (${opt.id}) — already tagged at this event`;
+            else ch.title = `${opt.title} (${opt.id})`;
             ch.onclick = (ev) => {
               ev.stopPropagation();
-              const cur = globalTags.map(s => tagTitle("people", s, eff));
-              while (cur.length <= sPos) cur.push("");
-              cur[sPos] = opt.title;
-              const cleaned = cur.filter(Boolean);
+              const curSlugs = [...globalTags];
+              const existingIdx = curSlugs.findIndex(s => slotOptIds.has(s));
+              if (existingIdx >= 0) {
+                curSlugs[existingIdx] = opt.id;
+              } else if (sPos <= curSlugs.length) {
+                curSlugs.splice(sPos, 0, opt.id);
+              } else {
+                curSlugs.push(opt.id);
+              }
+              const cleaned = [...new Set(curSlugs.filter(Boolean))].map(s => tagTitle("people", s, eff));
               saveEditWholeClip(it, cleaned, cleaned.length >= (sig.slot_candidates.length) ? "complete" : "partial", false);
             };
             scRow.appendChild(ch);
@@ -641,19 +833,41 @@ function renderRows() {
     bRej.className = "btn-reject"; bRej.textContent = "✕ Reject (R)";
     bRej.onclick = (ev) => { ev.stopPropagation(); decideRow(it, "rejected", "unreviewed", "false_positive_or_wrong"); };
 
+    let bWeb = null;
+    if (state.topic === "people") {
+      bWeb = document.createElement("button");
+      bWeb.className = "btn-gemini"; bWeb.style.fontSize = "11.5px"; bWeb.textContent = "🌐 Results";
+      bWeb.title = "Search official event website & posted competition results via Gemini Google Search";
+      bWeb.onclick = async (ev) => {
+        ev.stopPropagation();
+        bWeb.disabled = true; bWeb.textContent = "⏳…";
+        try {
+          const key = document.getElementById("inpApiKey").value.trim();
+          const res = await api("/api/escalate-clip", "POST", { clip_id: it.clip_id, topic: state.topic, escalate: "web", api_key: key });
+          showBanner(`Checked web competition results for ${it.clip_id} (${res.proposals_written} proposal updated).`);
+          await fetchItems();
+        } catch (err) {
+          showBanner("Web results lookup error: " + err.message);
+          bWeb.disabled = false; bWeb.textContent = "🌐 Results";
+        }
+      };
+    }
+
     const bGem = document.createElement("button");
-    bGem.className = "btn-gemini"; bGem.style.fontSize = "11.5px"; bGem.textContent = "✨ Gemini";
+    bGem.className = "btn-gemini"; bGem.style.fontSize = "11.5px";
+    bGem.textContent = state.topic === "people" ? "✨ Video" : "✨ Gemini";
+    bGem.title = state.topic === "people" ? "Inspect video intro (MC audio + lower-thirds) & web competition results via Gemini" : "Inspect video via Gemini";
     bGem.onclick = async (ev) => {
       ev.stopPropagation();
       bGem.disabled = true; bGem.textContent = "⏳…";
       try {
         const key = document.getElementById("inpApiKey").value.trim();
-        const res = await api("/api/escalate-clip", "POST", { clip_id: it.clip_id, topic: state.topic, api_key: key });
+        const res = await api("/api/escalate-clip", "POST", { clip_id: it.clip_id, topic: state.topic, escalate: "video", api_key: key });
         showBanner(`Gemini updated ${res.proposals_written} ${state.topic} proposal(s) on ${it.clip_id}.`);
         await fetchItems();
       } catch (err) {
         showBanner("Gemini error: " + err.message);
-        bGem.disabled = false; bGem.textContent = "✨ Gemini";
+        bGem.disabled = false; bGem.textContent = state.topic === "people" ? "✨ Video" : "✨ Gemini";
       }
     };
 
@@ -678,6 +892,7 @@ function renderRows() {
     } else {
       r2.appendChild(bRej);
     }
+    if (bWeb) r2.appendChild(bWeb);
     r2.appendChild(bGem);
     aDiv.appendChild(r1); aDiv.appendChild(r2);
 
@@ -750,6 +965,40 @@ document.getElementById("btnRunPropose").onclick = async () => {
   showBanner(`Proposed ${res.proposals_written} ${state.topic} item(s) across ${res.clips_processed} clip(s).`);
   state.view = "pending";
   await fetchItems();
+};
+
+document.getElementById("btnFetchYtDesc").onclick = async () => {
+  const btn = document.getElementById("btnFetchYtDesc");
+  btn.disabled = true; btn.textContent = "⏳ Fetching YT…";
+  try {
+    const res = await api("/api/fetch-yt", "POST", { event_id: state.event || null, limit: 15 });
+    const ckNote = res.cookies_used ? ` using ${res.cookies_used}` : "";
+    showBanner(`Cached ${res.fetched} YouTube description(s)${ckNote} (auto-upgraded ${res.auto_upgraded} clip(s)).`);
+    await fetchItems();
+  } catch (err) {
+    showBanner("YT description fetch error: " + err.message);
+  } finally {
+    btn.disabled = false; btn.textContent = "📥 YT Desc (15)";
+  }
+};
+
+document.getElementById("btnWebPropose").onclick = async () => {
+  const btn = document.getElementById("btnWebPropose");
+  btn.disabled = true; btn.textContent = "⏳ Searching Results…";
+  try {
+    const key = document.getElementById("inpApiKey").value.trim();
+    const res = await api("/api/propose", "POST", {
+      topic: state.topic, event_id: state.event || null, scope: state.scope || null,
+      escalate: "web", limit: 15, api_key: key
+    });
+    showBanner(`Checked event competition results across ${res.clips_processed} clip(s) (${res.proposals_written} updated).`);
+    state.view = "pending";
+    await fetchItems();
+  } catch (err) {
+    showBanner("Web results batch error: " + err.message);
+  } finally {
+    btn.disabled = false; btn.textContent = "🌐 Web Results (15)";
+  }
 };
 
 document.getElementById("btnBulkGreen").onclick = async () => {
@@ -924,12 +1173,13 @@ def _refresh_pending_people_siblings(conn: sqlite3.Connection, repo_root: Path) 
 
     pending_rows = conn.execute(
         """
-        SELECT p.proposal_key, p.clip_id, p.signals_json, c.event_id,
+        SELECT p.proposal_key, p.clip_id, p.proposed_payload_json, p.signals_json, c.event_id,
                COALESCE(ym.description, '') AS yt_description
         FROM proposals p
         JOIN clips c ON c.clip_id = p.clip_id
         LEFT JOIN yt_metadata ym ON ym.youtube_id = c.youtube_id
-        WHERE p.topic = 'people' AND p.decision = 'pending' AND p.tier = 'needs_escalation'
+        WHERE p.topic = 'people' AND p.decision = 'pending'
+          AND p.revised_payload_json IS NULL AND p.tier = 'needs_escalation'
         """
     ).fetchall()
 
@@ -938,22 +1188,32 @@ def _refresh_pending_people_siblings(conn: sqlite3.Connection, repo_root: Path) 
     with conn:
         for r in pending_rows:
             sig = json.loads(r["signals_json"])
+            old_payload = json.loads(r["proposed_payload_json"])
+            old_people = (old_payload.get("global") or {}).get("people") or []
             raw_tokens = sig.get("raw_name_tokens") or []
             if sig.get("bucket") == "two_dancer" and len(raw_tokens) == 2:
                 res = resolve_couple_tokens(raw_tokens, r["yt_description"], r["event_id"], False, ks)
-                if res["tier"] in ("high_confidence", "partnership_inferred") and len(res["chosen_people"]) == 2:
-                    payload = {
-                        "global": {"people": res["chosen_people"]},
-                        "new_stubs": res["new_stubs"],
-                        "review_status": {"people": "complete"},
-                    }
+                is_tier_upgrade = res["tier"] in ("high_confidence", "partnership_inferred") and len(res["chosen_people"]) == 2
+                gained_partial_match = bool(res["chosen_people"]) and (res["chosen_people"] != old_people)
+                if is_tier_upgrade or gained_partial_match:
+                    payload: dict[str, Any] = {}
+                    if res["chosen_people"]:
+                        payload["global"] = {"people": res["chosen_people"]}
+                    if res["new_stubs"]:
+                        payload["new_stubs"] = res["new_stubs"]
+                    if res["proposed_review_status"] != "unreviewed":
+                        payload["review_status"] = {"people": res["proposed_review_status"]}
                     sig["resolution_method"] = f"live_feedback_{res['method']}"
                     sig["slot_candidates"] = res["slot_candidates"]
+                    if res.get("unmatched_tokens"):
+                        sig["unmatched_tokens"] = res["unmatched_tokens"]
+                    else:
+                        sig.pop("unmatched_tokens", None)
                     conn.execute(
                         """
                         UPDATE proposals
                         SET tier = ?, confidence = ?, proposed_payload_json = ?, signals_json = ?,
-                            proposed_review_status = 'complete', updated_at = ?
+                            proposed_review_status = ?, updated_at = ?
                         WHERE proposal_key = ?
                         """,
                         (
@@ -961,11 +1221,13 @@ def _refresh_pending_people_siblings(conn: sqlite3.Connection, repo_root: Path) 
                             res["confidence"],
                             json.dumps(payload, ensure_ascii=False),
                             json.dumps(sig, ensure_ascii=False),
+                            res["proposed_review_status"],
                             now_iso,
                             r["proposal_key"],
                         ),
                     )
-                    upgraded += 1
+                    if is_tier_upgrade:
+                        upgraded += 1
     return upgraded
 
 
@@ -1168,6 +1430,8 @@ class StudioHandler(BaseHTTPRequestHandler):
     initial_topic: str = "people"
     initial_event: str = ""
     auth_token: str | None = None
+    cookies_path: Path | None = None
+    use_default_cookies: bool = True
 
     def log_message(self, fmt: str, *args: Any) -> None:
         pass
@@ -1217,6 +1481,97 @@ class StudioHandler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         return json.loads(self.rfile.read(n).decode("utf-8")) if n > 0 else {}
 
+    def _serve_backup_video(self, conn: sqlite3.Connection, clip_id: str, *, head_only: bool = False) -> None:
+        """Stream `./backup/<file>` with HTTP 206 Partial Content byte-range support."""
+        row = conn.execute("SELECT local_backup_relpath FROM clips WHERE clip_id = ?", (clip_id,)).fetchone()
+        rel_path = str(row["local_backup_relpath"] or "").strip() if row else ""
+        if not rel_path:
+            self._send_json({"error": f"No local ./backup/ file found for clip {clip_id!r}."}, status=404)
+            return
+
+        root_resolved = self.repo_root.resolve()
+        abs_file = (root_resolved / rel_path).resolve()
+        if not abs_file.is_relative_to(root_resolved) or not abs_file.is_file():
+            self._send_json({"error": f"Backup file missing on disk for {clip_id!r}."}, status=404)
+            return
+
+        total_size = abs_file.stat().st_size
+        mime_type = guess_video_mime_type(abs_file)
+        range_hdr = (self.headers.get("Range") or "").strip()
+
+        start = 0
+        end = total_size - 1
+        is_partial = False
+
+        if range_hdr.startswith("bytes=") and total_size > 0:
+            spec = range_hdr[len("bytes=") :].split(",", 1)[0].strip()
+            if "-" in spec:
+                raw_s, raw_e = spec.split("-", 1)
+                try:
+                    if raw_s == "":
+                        suffix_len = int(raw_e)
+                        start = max(0, total_size - suffix_len)
+                        end = total_size - 1
+                    else:
+                        start = int(raw_s)
+                        end = int(raw_e) if raw_e else (total_size - 1)
+                        end = min(end, total_size - 1)
+                    is_partial = True
+                except ValueError:
+                    is_partial = False
+
+        if total_size > 0 and (start < 0 or start >= total_size or start > end):
+            self.send_response(416)
+            self.send_header("Content-Range", f"bytes */{total_size}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
+        chunk_len = (end - start + 1) if total_size > 0 else 0
+        self.send_response(206 if is_partial else 200)
+        self.send_header("Content-Type", mime_type)
+        self.send_header("Accept-Ranges", "bytes")
+        if is_partial:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{total_size}")
+        self.send_header("Content-Length", str(chunk_len))
+        self.send_header("Cache-Control", "private, max-age=3600")
+        self.end_headers()
+
+        if head_only or chunk_len <= 0:
+            return
+
+        remaining = chunk_len
+        buf_size = 64 * 1024
+        try:
+            with abs_file.open("rb") as fh:
+                fh.seek(start)
+                while remaining > 0:
+                    data = fh.read(min(buf_size, remaining))
+                    if not data:
+                        break
+                    self.wfile.write(data)
+                    remaining -= len(data)
+        except (BrokenPipeError, ConnectionResetError):
+            # Normal when HTML5 <video> aborts an open byte-range request while scrubbing
+            return
+
+    def do_HEAD(self) -> None:
+        parsed = urlparse(self.path)
+        if not self._is_authenticated():
+            self.send_response(401)
+            self.end_headers()
+            return
+        if parsed.path.startswith("/api/backup-video/"):
+            clip_id = parsed.path[len("/api/backup-video/") :].strip("/")
+            conn = self._conn()
+            try:
+                self._serve_backup_video(conn, clip_id, head_only=True)
+            finally:
+                conn.close()
+            return
+        self.send_response(404)
+        self.end_headers()
+
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         qs = parse_qs(parsed.query)
@@ -1259,6 +1614,11 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
                 self.wfile.write(raw)
+                return
+
+            if parsed.path.startswith("/api/backup-video/"):
+                clip_id = parsed.path[len("/api/backup-video/") :].strip("/")
+                self._serve_backup_video(conn, clip_id, head_only=False)
                 return
 
             if parsed.path == "/api/init":
@@ -1371,12 +1731,16 @@ class StudioHandler(BaseHTTPRequestHandler):
                     for r in rows:
                         existing_tags = json.loads(r["whole_clip_tags_json"])
                         g_block = ({"event": existing_tags[0]} if (topic == "events" and existing_tags) else ({topic: existing_tags} if existing_tags else {}))
+                        b_rel = str(r["local_backup_relpath"] or "").strip()
+                        b_ok = bool(b_rel) and (self.repo_root / b_rel).is_file()
                         items.append(
                             {
                                 "row_key": f"direct:{r['clip_id']}:{topic}",
                                 "proposal_key": None,
                                 "clip_id": r["clip_id"],
                                 "youtube_id": r["youtube_id"],
+                                "has_local_backup": b_ok,
+                                "local_backup_ext": Path(b_rel).suffix.lower() if b_ok else "",
                                 "title": r["title"],
                                 "event_id": r["event_id"],
                                 "structural_scope": r["structural_scope"],
@@ -1405,7 +1769,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     rows = conn.execute(
                         f"""
                         SELECT p.*, c.youtube_id, c.title, c.event_id, c.structural_scope,
-                               cts.review_status AS fm_status
+                               c.local_backup_relpath, cts.review_status AS fm_status
                         FROM proposals p
                         JOIN clips c ON c.clip_id = p.clip_id
                         JOIN clip_topic_status cts ON cts.clip_id = c.clip_id AND cts.topic = p.topic
@@ -1420,12 +1784,16 @@ class StudioHandler(BaseHTTPRequestHandler):
                         sig = json.loads(r["signals_json"])
                         if r["decision"] == "pending":
                             sig = _augment_live_close_matches(eff, sig, ks, queued_stubs, topic)
+                        b_rel = str(r["local_backup_relpath"] or "").strip()
+                        b_ok = bool(b_rel) and (self.repo_root / b_rel).is_file()
                         items.append(
                             {
                                 "row_key": r["proposal_key"],
                                 "proposal_key": r["proposal_key"],
                                 "clip_id": r["clip_id"],
                                 "youtube_id": r["youtube_id"],
+                                "has_local_backup": b_ok,
+                                "local_backup_ext": Path(b_rel).suffix.lower() if b_ok else "",
                                 "title": r["title"],
                                 "event_id": r["event_id"],
                                 "structural_scope": r["structural_scope"],
@@ -1471,8 +1839,81 @@ class StudioHandler(BaseHTTPRequestHandler):
         try:
             body = self._read_json()
 
+            if parsed.path == "/api/fetch-yt":
+                ev_id = body.get("event_id") or None
+                lim = max(1, int(body.get("limit") or 15))
+                eff_cookies = resolve_yt_cookies_path(
+                    self.cookies_path,
+                    use_default=self.use_default_cookies,
+                )
+
+                sql = """
+                    SELECT DISTINCT c.youtube_id, c.clip_id
+                    FROM clips c
+                    LEFT JOIN yt_metadata ym ON ym.youtube_id = c.youtube_id
+                    WHERE c.youtube_id IS NOT NULL AND ym.youtube_id IS NULL
+                """
+                params_yt: list[Any] = []
+                if ev_id:
+                    sql += " AND c.event_id = ?"
+                    params_yt.append(ev_id)
+                targets = conn.execute(sql, params_yt).fetchall()[:lim]
+
+                fetched = 0
+                errors: list[str] = []
+                for row_yt in targets:
+                    info, err = fetch_yt_description(
+                        row_yt["youtube_id"],
+                        cookies_path=eff_cookies,
+                        repo_root=self.repo_root,
+                    )
+                    if err == "missing_yt_dlp":
+                        raise RuntimeError("yt-dlp not found on server (activate lcvenv or install yt-dlp).")
+                    if info is None:
+                        errors.append(f"{row_yt['clip_id']}: {err}")
+                        continue
+                    with conn:
+                        conn.execute(
+                            """
+                            INSERT OR REPLACE INTO yt_metadata (
+                                youtube_id, description, duration_sec, channel, chapters_json, fetched_at
+                            ) VALUES (?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                row_yt["youtube_id"],
+                                info["description"],
+                                info["duration_sec"],
+                                info["channel"],
+                                json.dumps(info["chapters"]),
+                                now_utc_iso(),
+                            ),
+                        )
+                    fetched += 1
+
+                upgraded = _refresh_pending_people_siblings(conn, self.repo_root) if fetched > 0 else 0
+                self._send_json(
+                    {
+                        "ok": True,
+                        "fetched": fetched,
+                        "remaining_checked": len(targets),
+                        "cookies_used": str(eff_cookies) if eff_cookies else None,
+                        "auto_upgraded": upgraded,
+                        "errors": errors[:5],
+                    }
+                )
+                return
+
             if parsed.path == "/api/propose":
                 topic = str(body.get("topic") or "people")
+                esc = str(body.get("escalate") or "none")
+                if esc not in ("none", "web", "decisions", "video"):
+                    esc = "none"
+                gem: GeminiValidator | None = None
+                if esc != "none":
+                    key = resolve_gemini_api_key(body.get("api_key"))
+                    if not key:
+                        raise ValueError("Provide GEMINI_API_KEY in the top bar or environment for Gemini escalation.")
+                    gem = GeminiValidator(conn, key)
                 ks = load_knowledge_store(self.repo_root)
                 res = run_proposer_for_topic(
                     conn,
@@ -1481,6 +1922,9 @@ class StudioHandler(BaseHTTPRequestHandler):
                     repo_root=self.repo_root,
                     event_id=body.get("event_id") or None,
                     scope_filter=body.get("scope") or None,
+                    escalate=esc,
+                    gemini=gem,
+                    limit=int(body.get("limit") or 0),
                 )
                 self._send_json(res)
                 return
@@ -1644,6 +2088,9 @@ class StudioHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/escalate-clip":
                 clip_id = str(body["clip_id"])
                 topic = str(body["topic"])
+                esc_mode = str(body.get("escalate") or "video")
+                if esc_mode not in ("web", "video", "decisions"):
+                    esc_mode = "video"
                 key = resolve_gemini_api_key(body.get("api_key"))
                 if not key:
                     raise ValueError("Provide GEMINI_API_KEY in the top bar or environment.")
@@ -1671,7 +2118,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 if topic == "people":
                     all_c = [dict(r) for r in conn.execute("SELECT clip_id, title, event_id FROM clips").fetchall()]
                     bootstrap_archive_people(all_c, ks)
-                    drafts = propose_people_for_clip(dict(row), ks, repo_root=self.repo_root, escalate="video", gemini=gem)
+                    drafts = propose_people_for_clip(dict(row), ks, repo_root=self.repo_root, escalate=esc_mode, gemini=gem)
                 elif topic == "aerials":
                     drafts = propose_aerials_for_clip(dict(row), ks, repo_root=self.repo_root, escalate="video", gemini=gem)
                 else:
@@ -1731,10 +2178,15 @@ def serve_review_studio(
     initial_topic: str = "people",
     initial_event: str | None = None,
     open_browser: bool = False,
+    cookies_path: Path | None = None,
+    use_default_cookies: bool = True,
 ) -> int:
     bind_host = "0.0.0.0" if (lan_mode and is_loopback_host(host)) else host
     use_auth = (not is_loopback_host(bind_host)) if require_auth is None else require_auth
     token = ensure_studio_token(db_path.parent, rotate=rotate_token) if use_auth else None
+    eff_cookies = cookies_path if cookies_path is not None else (
+        resolve_yt_cookies_path(None, use_default=True) if use_default_cookies else None
+    )
 
     conn = open_workspace_db(db_path)
     sync_workspace(conn, repo_root)
@@ -1748,6 +2200,8 @@ def serve_review_studio(
     BoundHandler.initial_topic = initial_topic if initial_topic in TOPICS else "people"
     BoundHandler.initial_event = initial_event or ""
     BoundHandler.auth_token = token
+    BoundHandler.cookies_path = eff_cookies
+    BoundHandler.use_default_cookies = use_default_cookies
 
     server = ThreadingHTTPServer((bind_host, port), BoundHandler)
     if use_auth:
@@ -1761,6 +2215,8 @@ def serve_review_studio(
         print(f"Lindy Collection Multi-Topic Tagging Studio running at: {url}")
         if open_browser:
             webbrowser.open(url)
+    if eff_cookies:
+        print(f"Server-side yt-dlp metadata cookies: {eff_cookies}")
     print("Every decision saves immediately to .tagging/workspace.sqlite3. Press Ctrl+C to stop.")
     try:
         server.serve_forever()
