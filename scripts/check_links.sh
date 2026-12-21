@@ -48,7 +48,8 @@ if curl -s -f -o /dev/null "${SITE_URL}"; then
 else
   # Ensure site is built before serving with --serve-only
   if [ "$BUILD_SITE" = true ] || [ ! -d "_site" ] || [ -z "$(ls -A _site 2>/dev/null)" ]; then
-    echo "Building site with ghrocker..."
+    echo "Precomputing site data and building site with ghrocker..."
+    python3 scripts/precompute_data.py
     ghrocker . --build-only --mode non-interactive
   fi
 

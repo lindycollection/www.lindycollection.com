@@ -2,7 +2,7 @@
 {% assign cv_tcols = "aerials,routines,jazz,historical_clips,events" | split: "," %}
 
 <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 24px; margin-bottom: 8px;">
-  <h2 style="margin: 0;">Clips</h2>
+  <h2 style="margin: 0;">Clips<span class="clips-filter-subtitle" data-clips-filter-subtitle hidden></span></h2>
   <a class="btn" style="padding: 8px 14px; border-radius: 6px; background-color: #277cea; color: #fff; text-decoration: none; font-size: 12px; font-weight: bold; letter-spacing: 0.05em; display: inline-flex; align-items: center; gap: 6px; margin: 0;" href="{{ '/suggest-new-clip/' | relative_url }}?page={{ page.url | url_encode }}">
     <span>+ Suggest a Clip</span>
   </a>
@@ -35,7 +35,7 @@
   {% endfor %}
 {% endif %}
 
-<div class="clip-preview-card" style="border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; background: #fff; box-shadow: 0 2px 4px rgba(0,0,0,0.05); display: flex; flex-direction: column;">
+<div class="clip-preview-card" data-clip-slug="{{ ci.slug | escape }}" style="border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; background: #fff; box-shadow: 0 2px 4px rgba(0,0,0,0.05); display: flex; flex-direction: column;">
   <a href="{{ ci.url | relative_url }}" style="display: block; position: relative; width: 100%; aspect-ratio: 16/9; background: #000; overflow: hidden;">
     {% if ci.featured-img %}
     <img src="{{ site.url }}/assets/img/posts/{{ ci.featured-img }}_thumb.jpg" alt="{{ clip_title | escape }}" width="480" height="360" loading="lazy" decoding="async" style="width: 100%; height: 100%; object-fit: cover; transition: transform 0.2s ease;" />

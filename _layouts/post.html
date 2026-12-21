@@ -119,11 +119,21 @@ layout: compress
   {% assign effective_page_clips = page.clips %}
   {% assign effective_clip_segments = "" %}
   {% assign effective_segment_count = 0 %}
+  {% assign effective_partner_count = 0 %}
+  {% assign effective_person_partners = nil %}
   {% unless page.collection == 'clips' %}
     {% include prefetch_tagged_clips.html %}
     {% include person_clips_resolve.html person_doc=page clips_with_people=pf_clips_people clips_with_segments=pf_clips_segments %}
     {% if page.collection == 'people' %}
       {% include person_categories_resolve.html person_doc=page %}
+      {% if site.data.person_partners %}
+        {% assign pp_stem = page.path | split: "/" | last | replace: ".md", "" %}
+        {% assign pp_key = page.person_id | default: page.slug | default: pp_stem | strip %}
+        {% assign effective_person_partners = site.data.person_partners[pp_key] %}
+        {% if effective_person_partners %}
+          {% assign effective_partner_count = effective_person_partners | size %}
+        {% endif %}
+      {% endif %}
     {% endif %}
     {% if resolved_person_clips.size > 0 %}
       {% assign effective_page_clips = resolved_person_clips %}
@@ -208,6 +218,11 @@ layout: compress
           {% if effective_segment_count > 0 %}
             <span>
               {{ effective_segment_count }} {% if effective_segment_count == 1 %}Segment{% else %}Segments{% endif %}
+            </span>
+          {% endif %}
+          {% if page.collection == 'people' and effective_partner_count > 0 %}
+            <span>
+              {{ effective_partner_count }} {% if resolved_person_categories contains "dancer" %}{% if effective_partner_count == 1 %}Dance Partner{% else %}Dance Partners{% endif %}{% else %}{% if effective_partner_count == 1 %}Co-Appearance{% else %}Co-Appearances{% endif %}{% endif %}
             </span>
           {% endif %}
         {% if backlinks.size > 0 %}
@@ -316,6 +331,12 @@ layout: compress
           {% endif %}
 
           {{ content }}
+
+          {% if page.collection == 'people' and effective_partner_count > 0 %}
+            {% assign pp_is_dancer = false %}
+            {% if resolved_person_categories contains "dancer" %}{% assign pp_is_dancer = true %}{% endif %}
+            {% include person_partners_xref.html partners=effective_person_partners total_clips=clip_count is_dancer=pp_is_dancer %}
+          {% endif %}
 
           {% if page.collection == 'routines' %}
             {% assign r_page_stem = page.path | split: "/" | last | replace: ".md", "" %}

@@ -170,7 +170,11 @@ def process_images():
     print(f"[IMG] Resized {processed_count} image(s), skipped {skipped_count} up-to-date image(s) in {elapsed:.3f}s")
 
 
+from precompute_data import main as precompute_site_data
+
+
 def main():
+    precompute_site_data()
     compile_css()
     process_images()
 

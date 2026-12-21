@@ -24,7 +24,9 @@ jobs:
     - name: Install Prerequisites
       run: sudo apt-get install python3-setuptools
     - name: Install ghrocker
-      run: pip install ghrocker
+      run: pip install ghrocker pyyaml
+    - name: Precompute derived site data
+      run: python3 scripts/precompute_data.py
     - name: Invoke ghrocker to test regular build
       run: ghrocker . --build --mode non-interactive
     - name: Upload site build artifact
@@ -261,3 +263,39 @@ jobs:
           --artifact-dir "${RUNNER_TEMP}/pr-screenshots" \
           --branch pr-screenshots \
           --retention-days 30
+
+  deploy_pages:
+    name: Deploy to GitHub Pages
+    if: >-
+      github.event_name != 'pull_request' &&
+      github.ref == 'refs/heads/gh-pages'
+    needs:
+      - build
+      - check_image_and_css_generation
+      - check_links
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+    - name: Download verified site build artifact
+      uses: actions/download-artifact@v4
+      with:
+        name: site-build
+        path: _site
+    - name: Setup Pages
+      uses: actions/configure-pages@v5
+    - name: Upload Pages artifact
+      uses: actions/upload-pages-artifact@v3
+      with:
+        path: _site
+    - name: Deploy to GitHub Pages
+      id: deployment
+      uses: actions/deploy-pages@v4
