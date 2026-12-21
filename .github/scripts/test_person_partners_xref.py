@@ -33,6 +33,7 @@ function makeEl(attrs, children) {{
   const clicks = [];
   const el = {{
     hidden: Object.prototype.hasOwnProperty.call(map, 'hidden'),
+    style: {{ display: 'flex' }},
     textContent: '',
     children: children || [],
     classList: {{
@@ -165,23 +166,64 @@ class TestPersonPartnersXref(unittest.TestCase):
                 const c2 = makeEl({ class: 'clip-preview-card', 'data-clip-slug': 'c2' });
                 const c3 = makeEl({ class: 'clip-preview-card', 'data-clip-slug': 'c3' });
                 const grid = makeEl({ class: 'clip-cards-grid' }, [c1, c2, c3]);
-                const body = makeEl({}, [bar, sub, grid]);
+                // Simulate real HTML top-to-bottom parsing: bar is parsed BEFORE clip_view.html (sub + grid)
+                const body = makeEl({}, [bar]);
+                const domReadyCbs = [];
                 const urls = [];
-                globalThis.document = { querySelector: s => body.querySelector(s), querySelectorAll: s => body.querySelectorAll(s) };
+                globalThis.document = {
+                  readyState: 'loading',
+                  addEventListener(ev, fn) { if (ev === 'DOMContentLoaded') domReadyCbs.push(fn); },
+                  querySelector: s => body.querySelector(s),
+                  querySelectorAll: s => body.querySelectorAll(s)
+                };
                 if (!globalThis.window) globalThis.window = globalThis;
-                window.location = { pathname: '/people/irina/', search: '', hash: '' };
+                window.location = { pathname: '/people/irina/', search: '?partner=anthony_chen', hash: '' };
                 window.history = { replaceState(_a, _b, u) { urls.push(u); const q = u.indexOf('?'); window.location.search = q === -1 ? '' : u.slice(q); } };
                 eval(SRC);
+                // Now clip_view.html finishes parsing below person_partners_xref.html
+                body.children.push(sub, grid);
+                document.readyState = 'interactive';
+                domReadyCbs.forEach(fn => fn());
+                const initUrlState = {
+                  vis: [!c1.hidden, !c2.hidden, !c3.hidden],
+                  disp: [c1.style.display, c2.style.display, c3.style.display],
+                  sub: sub.textContent
+                };
                 bAnt.click();
-                const onState = { vis: [!c1.hidden, !c2.hidden, !c3.hidden], sub: sub.textContent, url: urls[urls.length - 1] };
+                const offState = {
+                  vis: [!c1.hidden, !c2.hidden, !c3.hidden],
+                  disp: [c1.style.display, c2.style.display, c3.style.display],
+                  subHidden: sub.hidden,
+                  url: urls[urls.length - 1]
+                };
                 bAnt.click();
-                const offState = { vis: [!c1.hidden, !c2.hidden, !c3.hidden], subHidden: sub.hidden, url: urls[urls.length - 1] };
-                return { onState, offState };
+                const onState = {
+                  vis: [!c1.hidden, !c2.hidden, !c3.hidden],
+                  disp: [c1.style.display, c2.style.display, c3.style.display],
+                  sub: sub.textContent,
+                  url: urls[urls.length - 1]
+                };
+                return { initUrlState, offState, onState };
                 """,
                 collapse_ws=collapsed,
             )
-            self.assertEqual(res["onState"], {"vis": [True, True, False], "sub": "with Anthony Chen (2)", "url": "/people/irina/?partner=anthony_chen"})
-            self.assertEqual(res["offState"], {"vis": [True, True, True], "subHidden": True, "url": "/people/irina/"})
+            self.assertEqual(
+                res["initUrlState"],
+                {"vis": [True, True, False], "disp": ["flex", "flex", "none"], "sub": "with Anthony Chen (2)"},
+            )
+            self.assertEqual(
+                res["offState"],
+                {"vis": [True, True, True], "disp": ["flex", "flex", "flex"], "subHidden": True, "url": "/people/irina/"},
+            )
+            self.assertEqual(
+                res["onState"],
+                {
+                    "vis": [True, True, False],
+                    "disp": ["flex", "flex", "none"],
+                    "sub": "with Anthony Chen (2)",
+                    "url": "/people/irina/?partner=anthony_chen",
+                },
+            )
 
 
 if __name__ == "__main__":
