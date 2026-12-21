@@ -1,5 +1,5 @@
 .hero {
-  margin: 3.75rem auto 0;
+  margin: $header-height-mobile auto 0;
   min-height: 16.25rem;
   width: 100%;
   position: relative;
@@ -26,13 +26,14 @@
 }
 
 .hero--small {
-  margin: 3.75rem auto 0;
+  margin: $header-height-mobile auto 0;
   min-height: 8.75rem;
   width: 100%;
   position: relative;
   background-color: $dark-light;
 
   @include breakpoint($lg) {
+    margin: $header-height auto 0;
     height: 12.5em;
   }
 
