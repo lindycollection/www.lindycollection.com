@@ -36,21 +36,26 @@ cd ~/lindycollection
 # Create a virtual env and activate it
 python3 -m venv lc_venv
 . ~/lindycollection/lc_venv/bin/activate
-# install ghrocker 
-pip install ghrocker
-# Close the website
+# install ghrocker and precomputation dependencies
+pip install ghrocker pyyaml libsass
+# Clone the website and precompute derived data + CSS
 git clone https://github.com/lindycollection/www.lindycollection.com
-ghrocker ~/lindycollection/www.lindycollection.com
+cd ~/lindycollection/www.lindycollection.com
+python3 scripts/precompute_data.py
+ghrocker .
 ```
 
 The first run will take a little while to setup the environment. After it's built you can then browse to http://localhost:4000 to view the preview of the site.
 
 To run it again go to
-```
+```bash
 . ~/lindycollection/lc_venv/bin/activate
-ghrocker ~/lindycollection/www.lindycollection.com
-
+cd ~/lindycollection/www.lindycollection.com
+python3 scripts/precompute_data.py
+ghrocker .
 ```
+
+> **Note:** `_includes/main.css` and `_data/*.json` indices are generated at build time by `python3 scripts/precompute_data.py` (and ignored by git). If you edit `_sass/*.scss` or cross-reference frontmatter tags while `ghrocker .` is running, re-run `python3 scripts/precompute_data.py` so Jekyll picks up the updated CSS and `_data/*.json` files.
 
 ## Build Assets (CSS & Images)
 

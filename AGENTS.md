@@ -9,7 +9,7 @@ This document provides instructions and boundaries for AI agents working in this
 > [!CAUTION]
 > **Agents MUST NEVER create or generate site content.**
 >
-> - **Allowed Tasks**: Agents are permitted to make **structural changes**, refactor scripts, update build automations, modify layouts, refine SCSS/CSS styling, fix Gulp pipeline tasks, and update CI/CD workflows.
+> - **Allowed Tasks**: Agents are permitted to make **structural changes**, refactor scripts, update build automations, modify layouts, refine SCSS/CSS styling, update asset/precompute build scripts, and update CI/CD workflows.
 > - **Prohibited Tasks**: Agents must **NOT** author, generate, or hallucinate content (such as blog posts, historical clips, routine descriptions, dancer biographies, event listings, or external links/URLs).
 > - **Rationale**: Generative AI models are prone to hallucinating historical facts, inaccurate community attribution, and broken or fabricated links. Content must be authored directly by human contributors.
 
@@ -43,7 +43,7 @@ source ../lcvenv/bin/activate
 # Or if creating a fresh environment:
 python3 -m venv lcvenv
 source lcvenv/bin/activate
-pip install ghrocker
+pip install ghrocker pyyaml libsass
 ```
 
 ### 2. Standard `ghrocker` Usage Commands
@@ -59,14 +59,14 @@ pip install ghrocker
   python3 scripts/precompute_data.py
   ghrocker .
   ```
-  *(Serves website preview at http://localhost:4000)*
+  *(Serves website preview at http://localhost:4000; re-run `python3 scripts/precompute_data.py` after editing `_sass/*.scss` or cross-reference tags)*
 
 - **Debug / Interactive Shell**:
   ```bash
   ghrocker . --debug-inside
   ```
 
-- **Running Maintenance Scripts (Gulp / Image & CSS Rebuilding)**:
+- **Running Maintenance Scripts (Precomputed Data, CSS & Image Rebuilding)**:
   Always pass `--user` when using `rocker` directly:
   ```bash
   rocker --user --volume=$(pwd):/tmp/jekyll ubuntu:jammy /tmp/jekyll/rebuild_css_and_images.bash
@@ -94,7 +94,7 @@ If a naive `docker` invocation was accidentally executed and contaminated permis
 
 ## ⚠️ CRITICAL REQUIREMENT: GitHub Pages Liquid Compatibility (Jekyll 3.10 / Liquid 4.0)
 
-Production deployments on GitHub Pages use `actions/jekyll-build-pages` (`github-pages v232`), which runs **Jekyll 3.10.0** and **Liquid 4.0.4**—older than the Jekyll 4.x gem that may resolve in unpinned local environments. All Liquid templates in `_layouts/`, `_includes/`, and root `.html`/`.md` pages **MUST** strictly adhere to Jekyll 3.10 / Liquid 4.0 syntax:
+Production deployments in `.github/workflows/build_test.yaml` build with `ghrocker` (**Jekyll 3.10.0** and **Liquid 4.0.4**, matching `github-pages v232`) and deploy via `actions/deploy-pages`—older than the Jekyll 4.x gem that may resolve in unpinned local environments. All Liquid templates in `_layouts/`, `_includes/`, and root `.html`/`.md` pages **MUST** strictly adhere to Jekyll 3.10 / Liquid 4.0 syntax:
 
 1. **No `and` / `or` inside `where_exp:`**: Jekyll 3.10's `where_exp` filter (`parse_condition`) only supports a single comparison or truthy property check and fails with `Liquid syntax error: Expected end_of_string but found id` on compound expressions. Always chain separate `where_exp` filters instead:
    - ❌ `site.documents | where_exp: "doc", "doc.crossref and doc.crossref_id"`
@@ -109,6 +109,7 @@ Production deployments on GitHub Pages use `actions/jekyll-build-pages` (`github
      ```
    - Exact Jekyll 3.10.0 + Liquid 4.0.4 full build check via `rocker --user`:
      ```bash
+     python3 scripts/precompute_data.py
      rocker --mode non-interactive --user --volume=$(pwd):/tmp/jekyll -- ghcr.io/tfoote/ghrocker/ghrocker:latest jekyll _3.10.0_ build --source /tmp/jekyll --destination /tmp/site_out
      ```
 
@@ -118,5 +119,5 @@ Production deployments on GitHub Pages use `actions/jekyll-build-pages` (`github
 
 - **Jekyll Pages**: Site posts, clips, events, and pages are written in Markdown with YAML frontmatter.
 - **Clip Identifiers (`_clips/<clip_id>.md`)**: Clip IDs are derived directly from the lowercase filename stem (`^[a-z0-9][a-z0-9_-]*$`, never `YYYY-MM-DD-` prefixed so Jekyll's `doc.slug` matches the filename stem 1:1). Do **not** add a `clip_id:` or `slug:` key to `_clips/*.md` frontmatter; if renaming a clip, preserve the previous `/clips/<OldName>/` URL via `redirect_from:`. Enforced in CI by `validate_all_clips()` (`test_parse_submission.py`).
-- **Styles & Assets**: SCSS styles reside in `_sass/`. Compiled CSS and image variants are generated using Gulp via `rebuild_css_and_images.bash`.
-- **Pre-Commit Check**: Before committing changes, run `ghrocker . --build-only --mode non-interactive` to verify that Jekyll processes all files without permission or syntax errors.
+- **Styles, Derived Data & Assets**: SCSS styles reside in `_sass/`. `_includes/main.css` (`libsass`) and derived `_data/*.json` indices (`PyYAML`) are generated at build time via `python3 scripts/precompute_data.py`; responsive image variants (`Pillow`) are generated via `python3 scripts/build_assets.py` (or `./rebuild_css_and_images.bash`).
+- **Pre-Commit Check**: Before committing changes, run `python3 scripts/precompute_data.py && ghrocker . --build-only --mode non-interactive` to verify that Jekyll processes all files without permission or syntax errors.

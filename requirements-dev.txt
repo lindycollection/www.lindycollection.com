@@ -1,2 +1,4 @@
 ghrocker
+libsass>=0.23.0
 linkchecker>=10.4.0
+PyYAML>=6.0
