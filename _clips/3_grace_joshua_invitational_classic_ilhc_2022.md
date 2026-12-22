@@ -5,4 +5,9 @@ youtube_id: LZPvkXDYrmk
 clip_type: competition
 event: ilhc_2022
 upload_date: '2022-06-28T00:37:47+00:00'
+people:
+- grace_durant
+- joshua_mclean
+review_status:
+  people: complete
 ---
