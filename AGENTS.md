@@ -33,26 +33,58 @@ This causes Docker to write build artifacts into `.jekyll-cache/`, `_site/`, and
 > [!NOTE]
 > `ghrocker` now uses an up-to-date prebuilt container image with dynamic host UID:GID mapping layered automatically. The `--develop` flag is **no longer required** for standard builds. You may still pass `--develop` if you need to build the container image locally from scratch.
 
-### 1. Python Environment Setup
-Before invoking `ghrocker`, activate the virtual environment containing `ghrocker`:
+### 1. Host Setup & Environment Configuration
+
+#### One-Time Host Setup (For Human Maintainers)
+Install `ghrocker` and precomputation dependencies (`pyyaml`, `libsass`) in a virtual environment **outside** the repository workspace and symlink `ghrocker` (and `rocker`) into `~/.local/bin` (no `sudo` required):
 
 ```bash
-# Activate workspace virtual environment (relative to repository):
-source ../lcvenv/bin/activate
+# 1. Install ghrocker + precompute dependencies in an isolated venv outside the repository
+python3 -m venv ~/lindycollection/lc_venv
+~/lindycollection/lc_venv/bin/pip install ghrocker pyyaml libsass
 
-# Or if creating a fresh environment:
-python3 -m venv lcvenv
-source lcvenv/bin/activate
-pip install ghrocker pyyaml libsass
+# 2. Symlink binaries into ~/.local/bin (or use `uv tool install --with pyyaml --with libsass ghrocker` / `pipx install ghrocker`)
+mkdir -p ~/.local/bin
+ln -sf ~/lindycollection/lc_venv/bin/ghrocker ~/.local/bin/ghrocker
+ln -sf ~/lindycollection/lc_venv/bin/rocker ~/.local/bin/rocker
 ```
+
+*(Ensure `~/.local/bin` is added to `PATH` in `~/.profile`—not only `~/.bashrc`—so non-interactive agent subshells also inherit it on `PATH`.)*
+
+> [!IMPORTANT]
+> **Why `~/.local/bin` (and NEVER a workspace `.venv` or raw `docker` allowlist)?**
+> - **Works across Git worktrees**: Agents frequently run in isolated Git worktrees (e.g., `~/.gemini/antigravity-cli/worktrees/...`) where relative `../lcvenv` paths do not exist.
+> - **Preserves sandbox integrity**: `~/.local/bin` lives outside the repository workspace and is mounted **read-only** (`ro`) inside Linux agent sandboxes (such as Google Antigravity), so agents can verify `~/.local/bin/ghrocker` exists without being able to modify it. Never auto-allow unsandboxed execution of scripts/venvs inside the agent-writable workspace (e.g., `./.venv/bin/ghrocker`), and never grant broad `unsandboxed(docker)` permissions (which are root-equivalent on the host).
+
+To let sandboxed agents (e.g., Google Antigravity) run non-interactive build verification without manual prompts while keeping the terminal sandbox active, add a scoped `unsandboxed` allow rule (via `/permissions` or `~/.gemini/antigravity-cli/settings.json`):
+
+```json
+{
+  "enableTerminalSandbox": true,
+  "permissions": {
+    "allow": [
+      "unsandboxed(regex:^(~/.local/bin/)?ghrocker \\. --build-only --mode non-interactive$)"
+    ]
+  }
+}
+```
+
+#### Agent Execution Rules
+1. **Locate `ghrocker`**: Check `command -v ghrocker` first, then `~/.local/bin/ghrocker`. Do **not** create a `.venv` inside the workspace to install `ghrocker`; if neither binary exists, ask the user to complete the `~/.local/bin` host setup above.
+2. **Do not chain `source` or subshells**: Invoke `ghrocker` (or `~/.local/bin/ghrocker`) directly as a standalone command—never chain `source .../activate && ghrocker ...` or command substitutions (`$(pwd)`), which break prefix/regex permission matching.
+3. **Minimize what runs unsandboxed**: Keep Python prep and unit tests **inside** the sandbox, and request unsandboxed execution (`BypassSandbox: true`) **only** for the `ghrocker` command itself when `/var/run/docker.sock` is unavailable in the sandbox.
 
 ### 2. Standard `ghrocker` Usage Commands
 
-- **Build / Test Site (Non-Interactive / CI Mode)**:
+- **Build / Test Site (Non-Interactive / CI & Agent Mode)**:
+  Run data and CSS precomputation first (sandboxed; if system `python3` lacks `libsass`, use `~/.local/share/uv/tools/ghrocker/bin/python` or `~/.local/bin/uv run --offline --with pyyaml --with libsass python3`), then run `ghrocker` as its own standalone command (unsandboxed if `/var/run/docker.sock` is absent in the sandbox):
   ```bash
   python3 scripts/precompute_data.py
+  ```
+  ```bash
   ghrocker . --build-only --mode non-interactive
   ```
+  *(If `~/.local/bin` is not in the subshell `PATH`, invoke `~/.local/bin/ghrocker . --build-only --mode non-interactive`.)*
 
 - **Serve Site Locally (Interactive Mode)**:
   ```bash
@@ -120,4 +152,4 @@ Production deployments in `.github/workflows/build_test.yaml` build with `ghrock
 - **Jekyll Pages**: Site posts, clips, events, and pages are written in Markdown with YAML frontmatter.
 - **Clip Identifiers (`_clips/<clip_id>.md`)**: Clip IDs are derived directly from the lowercase filename stem (`^[a-z0-9][a-z0-9_-]*$`, never `YYYY-MM-DD-` prefixed so Jekyll's `doc.slug` matches the filename stem 1:1). Do **not** add a `clip_id:` or `slug:` key to `_clips/*.md` frontmatter; if renaming a clip, preserve the previous `/clips/<OldName>/` URL via `redirect_from:`. Enforced in CI by `validate_all_clips()` (`test_parse_submission.py`).
 - **Styles, Derived Data & Assets**: SCSS styles reside in `_sass/`. `_includes/main.css` (`libsass`) and derived `_data/*.json` indices (`PyYAML`) are generated at build time via `python3 scripts/precompute_data.py`; responsive image variants (`Pillow`) are generated via `python3 scripts/build_assets.py` (or `./rebuild_css_and_images.bash`).
-- **Pre-Commit Check**: Before committing changes, run `python3 scripts/precompute_data.py && ghrocker . --build-only --mode non-interactive` to verify that Jekyll processes all files without permission or syntax errors.
+- **Pre-Commit Check**: Before committing changes, run `python3 scripts/precompute_data.py` followed by `ghrocker . --build-only --mode non-interactive` to verify that Jekyll processes all files without permission or syntax errors.
