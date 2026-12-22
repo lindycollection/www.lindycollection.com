@@ -13,6 +13,8 @@ Please feel free to make suggestions I will do my best to accept things but cont
 
 If you are an AI agent working in this repository, please consult [`AGENTS.md`](AGENTS.md) for critical rules on using `ghrocker` to prevent file access permission contamination when running Jekyll.
 
+If you are configuring your workstation so sandboxed AI coding agents (such as Google Antigravity) can verify Jekyll builds locally across branches and Git worktrees, install or symlink `ghrocker` into `~/.local/bin` (outside the repository workspace) as shown in [Development](#development) and configure the scoped unsandboxed build permission documented in [`AGENTS.md`](AGENTS.md).
+
 ## Contributing
 
 Bug reports and pull requests are welcome on GitHub at https://github.com/lindycollection/www.lindycollection.com . This project is intended to be a safe, welcoming space for collaboration, and contributors are expected to adhere to the [Contributor Covenant](https://www.contributor-covenant.org) code of conduct.
@@ -30,28 +32,33 @@ Prerequisites will be to have [docker installed](https://docs.docker.com/install
 
 
 ```bash
-# create a workspace
-mkdir -p ~/lindycollection/lc_venv
+# Create a workspace and virtual environment outside the repository
+mkdir -p ~/lindycollection
 cd ~/lindycollection
-# Create a virtual env and activate it
 python3 -m venv lc_venv
-. ~/lindycollection/lc_venv/bin/activate
-# install ghrocker and precomputation dependencies
-pip install ghrocker pyyaml libsass
-# Clone the website and precompute derived data + CSS
+~/lindycollection/lc_venv/bin/pip install ghrocker pyyaml libsass
+
+# Symlink ghrocker (and rocker) into ~/.local/bin so they work in any shell,
+# Git worktree, or AI agent session without manually activating lc_venv
+mkdir -p ~/.local/bin
+ln -sf ~/lindycollection/lc_venv/bin/ghrocker ~/.local/bin/ghrocker
+ln -sf ~/lindycollection/lc_venv/bin/rocker ~/.local/bin/rocker
+
+# Clone the website, precompute derived data + CSS, and preview the site
 git clone https://github.com/lindycollection/www.lindycollection.com
 cd ~/lindycollection/www.lindycollection.com
-python3 scripts/precompute_data.py
-ghrocker .
+~/lindycollection/lc_venv/bin/python scripts/precompute_data.py
+~/.local/bin/ghrocker .
 ```
+
+*(Alternative: if you use `uv` or `pipx`, running `uv tool install --with pyyaml --with libsass ghrocker` or `pipx install ghrocker` automatically places `ghrocker` in `~/.local/bin`, and `uv run --with pyyaml --with libsass python3 scripts/precompute_data.py` runs the precompute step without activating a virtualenv. Make sure `~/.local/bin` is added to `PATH` in `~/.profile` so both interactive shells and non-interactive tools inherit it.)*
 
 The first run will take a little while to setup the environment. After it's built you can then browse to http://localhost:4000 to view the preview of the site.
 
-To run it again go to
+Once `~/.local/bin` is on your `PATH`, you can run it again from any checkout or Git worktree without activating the virtual environment:
 ```bash
-. ~/lindycollection/lc_venv/bin/activate
 cd ~/lindycollection/www.lindycollection.com
-python3 scripts/precompute_data.py
+~/lindycollection/lc_venv/bin/python scripts/precompute_data.py
 ghrocker .
 ```
 
