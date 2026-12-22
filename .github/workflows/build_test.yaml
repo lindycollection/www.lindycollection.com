@@ -12,6 +12,8 @@ jobs:
   build:
     name: Check Jekyll Build
     runs-on: ubuntu-latest
+    outputs:
+      pages_artifact_name: ${{ steps.pages_artifact.outputs.name }}
     strategy:
       matrix:
         python-version: [3.x]
@@ -35,6 +37,7 @@ jobs:
         name: site-build
         path: _site/
         retention-days: 1
+        overwrite: true
     - name: Save gh-pages site build for PR comparisons
       if: github.event_name != 'pull_request' && github.ref == 'refs/heads/gh-pages'
       uses: actions/upload-artifact@v4
@@ -42,6 +45,20 @@ jobs:
         name: gh-pages-site-build
         path: _site/
         retention-days: 90
+        overwrite: true
+    - name: Setup Pages
+      if: github.event_name != 'pull_request' && github.ref == 'refs/heads/gh-pages'
+      uses: actions/configure-pages@v6
+    - name: Record Pages artifact name for this build attempt
+      id: pages_artifact
+      if: github.event_name != 'pull_request' && github.ref == 'refs/heads/gh-pages'
+      run: echo "name=github-pages-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+    - name: Upload Pages artifact
+      if: github.event_name != 'pull_request' && github.ref == 'refs/heads/gh-pages'
+      uses: actions/upload-pages-artifact@v5
+      with:
+        name: ${{ steps.pages_artifact.outputs.name }}
+        path: _site/
 
   check_image_and_css_generation:
     name: Check Image and CSS Generation
@@ -285,17 +302,8 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-    - name: Download verified site build artifact
-      uses: actions/download-artifact@v4
-      with:
-        name: site-build
-        path: _site
-    - name: Setup Pages
-      uses: actions/configure-pages@v5
-    - name: Upload Pages artifact
-      uses: actions/upload-pages-artifact@v3
-      with:
-        path: _site
     - name: Deploy to GitHub Pages
       id: deployment
-      uses: actions/deploy-pages@v4
+      uses: actions/deploy-pages@v5
+      with:
+        artifact_name: ${{ needs.build.outputs.pages_artifact_name || 'github-pages' }}

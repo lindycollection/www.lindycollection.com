@@ -148,6 +148,12 @@ class TestPersonPartnersXref(unittest.TestCase):
         self.assertIn("site.data.person_partners", POST_LAYOUT.read_text(encoding="utf-8"))
 
         wf = yaml.safe_load(BUILD_WORKFLOW.read_text(encoding="utf-8"))
+        build_job = wf["jobs"]["build"]
+        build_uses = [s.get("uses", "") for s in build_job["steps"]]
+        self.assertIn("pages_artifact_name", build_job.get("outputs", {}))
+        self.assertTrue(any(u.startswith("actions/configure-pages@") for u in build_uses))
+        self.assertTrue(any(u.startswith("actions/upload-pages-artifact@") for u in build_uses))
+
         deploy_job = wf["jobs"]["deploy_pages"]
         self.assertEqual(
             set(deploy_job["needs"]),
@@ -156,7 +162,10 @@ class TestPersonPartnersXref(unittest.TestCase):
         self.assertEqual(deploy_job["permissions"]["pages"], "write")
         self.assertEqual(deploy_job["permissions"]["id-token"], "write")
         uses_list = [s.get("uses", "") for s in deploy_job["steps"]]
-        self.assertTrue(any(u.startswith("actions/upload-pages-artifact@") for u in uses_list))
+        # Pages artifact upload must live in `build`, not `deploy_pages`, so job
+        # re-runs do not upload duplicate `github-pages` artifacts or hit same-job
+        # REST eventual-consistency lag before `deploy-pages` runs.
+        self.assertFalse(any(u.startswith("actions/upload-pages-artifact@") for u in uses_list))
         self.assertTrue(any(u.startswith("actions/deploy-pages@") for u in uses_list))
 
     def test_client_filter_toggle_and_compressed_js(self):
