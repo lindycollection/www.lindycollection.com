@@ -892,7 +892,7 @@ class TestReEntrantMultiTopicWorkflow(unittest.TestCase):
         from unittest import mock
         import urllib.error
         import urllib.request
-        from scripts.tagging.db import resolve_yt_cookies_path
+        from scripts.tagging.db import open_workspace_db, resolve_yt_cookies_path
         from scripts.tagging.review_ui import StudioHandler
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -974,6 +974,50 @@ class TestReEntrantMultiTopicWorkflow(unittest.TestCase):
                     urllib.request.urlopen(f"http://127.0.0.1:{port}/api/backup-video/ambig_coline_tom", timeout=5)
                 self.assertEqual(ctx_404.exception.code, 404)
                 ctx_404.exception.close()
+
+                # 2b. Newly downloaded ./backup/ files added AFTER initial sync/propose (with unchanged .md SHA-256)
+                #     are detected live by /api/init, /api/items, /api/backup-video, and `tag_clips.py sync`
+                root_html = urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5).read().decode("utf-8")
+                self.assertIn("[hidden] { display: none !important; }", root_html)
+
+                late_mkv_bytes = b"\x1a\x45\xdf\xa3matroska-late-download"
+                (root / "backup" / "ccccccccccc.mkv").write_bytes(late_mkv_bytes)
+
+                init_live = json.loads(
+                    urllib.request.urlopen(f"http://127.0.0.1:{port}/api/init", timeout=5).read().decode("utf-8")
+                )
+                self.assertEqual(init_live["local_backups_count"], 2)
+
+                items_live = json.loads(
+                    urllib.request.urlopen(
+                        f"http://127.0.0.1:{port}/api/items?topic=people&view=pending", timeout=5
+                    ).read().decode("utf-8")
+                )
+                coline_live = next(x for x in items_live["items"] if x["clip_id"] == "ambig_coline_tom")
+                self.assertTrue(coline_live["has_local_backup"])
+                self.assertEqual(coline_live["local_backup_ext"], ".mkv")
+
+                with urllib.request.urlopen(
+                    f"http://127.0.0.1:{port}/api/backup-video/ambig_coline_tom", timeout=5
+                ) as late_r:
+                    self.assertEqual(late_r.status, 200)
+                    self.assertEqual(late_r.headers.get("Content-Type"), "video/x-matroska")
+                    self.assertEqual(late_r.read(), late_mkv_bytes)
+
+                # Also verify `sync` updates SQLite `local_backup_relpath` when .md SHA-256 has not changed
+                (root / "backup" / "aaaaaaaaaaa.webm").write_bytes(b"webm-late-sync")
+                self.assertEqual(
+                    tag_clips.main(["sync", "--db", str(db_path), "--root-dir", str(root)]),
+                    0,
+                )
+                check_conn = open_workspace_db(db_path)
+                try:
+                    fn_row = check_conn.execute(
+                        "SELECT local_backup_relpath FROM clips WHERE clip_id = 'full_name_couple'"
+                    ).fetchone()
+                    self.assertEqual(fn_row["local_backup_relpath"], "backup/aaaaaaaaaaa.webm")
+                finally:
+                    check_conn.close()
 
                 # 3. POST /api/fetch-yt passes cookies_path to fetch_yt_description and upgrades pending first-name clip
                 seen_cookies: list[Path | None] = []
