@@ -424,5 +424,303 @@ class TestPhase6ClipCardsAndSpotlightSSR(unittest.TestCase):
         self.assertEqual(int(proc.stdout.strip()), 0)
 
 
+class TestSearchCatalogAndLazyClient(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.real_arc = _get_real_archive()
+
+    def test_synthetic_two_tier_search_catalog_aliases_inheritance_and_exclusions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "_people" / "historical_figures").mkdir(parents=True)
+            (root / "_aerials").mkdir()
+            (root / "_routines").mkdir()
+            (root / "_events").mkdir()
+            (root / "_data" / "routines").mkdir(parents=True)
+            (root / "_clips").mkdir()
+
+            (root / "_people" / "alice.md").write_text("---\ntitle: Alice\n---\n", encoding="utf-8")
+            (root / "_people" / "bob.md").write_text("---\ntitle: Bob\n---\n", encoding="utf-8")
+            (root / "_people" / "redir_person.md").write_text(
+                "---\ntitle: Old Alias\nlayout: redirect\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_people" / "historical_figures" / "frankie.md").write_text(
+                "---\ntitle: Frankie Manning\nredirect_from:\n  - /people/frankie_m/\n---\nAmbassador of Lindy Hop.\n",
+                encoding="utf-8",
+            )
+            (root / "_aerials" / "pancake.md").write_text(
+                "---\ntitle: Pancake\nredirect_from:\n  - /aerials/flip_pancake/\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_events" / "ilhc_2024.md").write_text(
+                "---\ntitle: International Lindy Hop Championships 2024\ncrossref: event\ncrossref_id: ilhc_2024\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_routines" / "shim_sham.md").write_text("---\ntitle: The Shim Sham\n---\n", encoding="utf-8")
+            (root / "_data" / "routines" / "shim_sham.yml").write_text(
+                "sections:\n  - id: s1\n    bars:\n      - Tackie Annie\n      - T.O.B.A Break\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "finals_clip.md").write_text(
+                "---\ntitle: \"Mari\\u0301a & Bob Finals\"\nyoutube_id: YTFIN123456\nclip_type: competition\n"
+                "upload_date: '2024-08-15'\nevent: ilhc_2024\npeople: [frankie]\n"
+                "routine_sync:\n  routine: shim_sham\n"
+                "segments:\n"
+                "  - id: spot_alice\n    start_time: '1:00'\n    end_time: '1:30'\n    people: [alice]\n"
+                "  - id: inner_pancake\n    start_time: '1:10'\n    end_time: '1:15'\n    aerials: [pancake]\n"
+                "  - id: spot_bob\n    start_time: '2:00'\n    end_time: '2:20'\n    people: [bob]\n"
+                "---\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "draft_clip.md").write_text(
+                "---\ntitle: Secret Draft\npublished: false\npeople: [alice]\n---\n",
+                encoding="utf-8",
+            )
+
+            out_dir = root / "_out"
+            catalog = precompute_data.generate_search_catalog(root, out_dir=out_dir)
+            self.assertTrue((out_dir / "search" / "tier1.json").is_file())
+            self.assertTrue((out_dir / "search" / "tier2.json").is_file())
+
+            t1 = catalog["tier1"]
+            t2 = catalog["tier2"]
+            ent_urls = {e["u"] for e in t1["entities"]}
+            self.assertNotIn("/people/redir_person/", ent_urls)
+            self.assertIn("/historical_figures/frankie/", ent_urls)
+
+            shim_ent = next(e for e in t1["entities"] if e["u"] == "/routines/shim_sham/")
+            self.assertIn("tackie annie", shim_ent["a"].lower())
+            self.assertEqual(shim_ent["fl"], 3)
+
+            pancake_ent = next(e for e in t1["entities"] if e["u"] == "/aerials/pancake/")
+            self.assertIn("flip pancake", pancake_ent["a"].lower())
+
+            # Inner segment inherits Alice from outer spot_alice, NOT whole-clip Frankie or sibling Bob
+            inner_seg = next(s for s in t1["segments"] if s["u"].endswith("#inner_pancake"))
+            self.assertEqual(inner_seg["p"], "Alice")
+            self.assertIn("Pancake", inner_seg["g"])
+            self.assertEqual(inner_seg["tm"], "1:10 – 1:15")
+
+            # Sibling spot_bob only has Bob
+            bob_seg = next(s for s in t1["segments"] if s["u"].endswith("#spot_bob"))
+            self.assertEqual(bob_seg["p"], "Bob")
+
+            # Unpublished clip excluded from Tier 2; published clip includes segment-level people & tags
+            self.assertEqual(len(t2["clips"]), 1)
+            crow = t2["clips"][0]
+            self.assertEqual(crow[0], "finals_clip")
+            self.assertEqual(crow[3], 2024)
+            self.assertEqual(crow[6] & 1, 1)  # has_sync
+            self.assertEqual(crow[6] >> 1, 3)  # 3 segments
+            resolved_clip_people = {t1["entities"][eid]["t"] for eid in crow[4]}
+            self.assertEqual(resolved_clip_people, {"Frankie Manning", "Alice", "Bob"})
+
+    def test_template_strict_lazy_loading_and_three_entry_points(self):
+        for rel in (
+            "_includes/head.html",
+            "_includes/header.html",
+            "_includes/footer.html",
+            "_includes/homepage_showcase.html",
+            "search.html",
+        ):
+            txt = (REPO_ROOT / rel).read_text(encoding="utf-8")
+            self.assertNotIn("minisearch.min.js", txt, f"{rel} must not eagerly load minisearch.min.js")
+            self.assertNotIn("/assets/js/search.js", txt, f"{rel} must not eagerly load search.js")
+
+        modal_txt = (REPO_ROOT / "_includes" / "search_modal.html").read_text(encoding="utf-8")
+        self.assertNotRegex(modal_txt, r"<script[^>]+src=", "search_modal.html must not contain eager external <script src>")
+        # Ensure inline script is safe for _layouts/compress.html (no single-line // comments)
+        script_body = modal_txt.split("<script>", 1)[1].split("</script>", 1)[0]
+        for line in script_body.splitlines():
+            stripped = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', '""', line)
+            self.assertNotIn("//", stripped, f"Inline script line unsafe under compress.html: {line}")
+
+        header_txt = (REPO_ROOT / "_includes" / "header.html").read_text(encoding="utf-8")
+        home_txt = (REPO_ROOT / "_includes" / "homepage_showcase.html").read_text(encoding="utf-8")
+        page_txt = (REPO_ROOT / "search.html").read_text(encoding="utf-8")
+        self.assertIn("data-lc-search-open", header_txt)
+        self.assertIn('data-lc-search-widget="modal"', modal_txt)
+        self.assertIn('data-lc-search-widget="inline"', home_txt)
+        self.assertIn('data-lc-search-widget="page"', page_txt)
+
+    def test_end_to_end_minisearch_two_tier_queries_and_category_filters(self):
+        node_bin = shutil.which("node") or shutil.which("nodejs")
+        gjs_bin = shutil.which("gjs")
+        if not node_bin and not gjs_bin:
+            self.skipTest("Neither node nor gjs runtime available")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            precompute_data.main(["--project-dir", str(REPO_ROOT), "--out-dir", str(out_dir), "--skip-css"])
+            t1_json = (out_dir / "search" / "tier1.json").read_text(encoding="utf-8")
+            t2_json = (out_dir / "search" / "tier2.json").read_text(encoding="utf-8")
+
+            # Verify valid entity pointer bounds across all 2,243 real clips
+            t1_obj = json.loads(t1_json)
+            t2_obj = json.loads(t2_json)
+            ent_count = len(t1_obj["entities"])
+            self.assertGreater(ent_count, 600)
+            self.assertGreater(len(t1_obj["segments"]), 150)
+            self.assertGreater(len(t2_obj["clips"]), 2200)
+            for crow in t2_obj["clips"]:
+                for peid in crow[4]:
+                    self.assertTrue(0 <= peid < ent_count)
+                for reid in crow[5]:
+                    self.assertTrue(0 <= reid < ent_count)
+
+            ms_code = (REPO_ROOT / "assets" / "js" / "vendor" / "minisearch.min.js").read_text(encoding="utf-8")
+            search_code = (REPO_ROOT / "assets" / "js" / "search.js").read_text(encoding="utf-8")
+
+            harness_path = out_dir / "run_search_test.js"
+            harness_code = f"""
+            var globalObj = typeof globalThis !== "undefined" ? globalThis : this;
+            globalObj.window = globalObj;
+            globalObj.setTimeout = function(fn) {{ globalObj.__deferredTier2 = fn; return 1; }};
+            var tier1Calls = 0;
+            var tier2Calls = 0;
+            var TIER1_DATA = {t1_json};
+            var TIER2_DATA = {t2_json};
+
+            var mockInput = {{
+              value: "",
+              addEventListener: function() {{}},
+              setAttribute: function() {{}},
+              removeAttribute: function() {{}},
+              focus: function() {{}},
+              blur: function() {{}}
+            }};
+            var mockFilters = {{ innerHTML: "" }};
+            var mockSubFilters = {{ innerHTML: "", hidden: true }};
+            var mockMeta = {{ textContent: "" }};
+            var mockResults = {{ innerHTML: "", querySelectorAll: function() {{ return []; }} }};
+            var clickHandler = null;
+            var mockWidget = {{
+              dataset: {{}},
+              getAttribute: function(n) {{ return n === "data-lc-search-widget" ? "modal" : ""; }},
+              querySelector: function(sel) {{
+                if (sel === "[data-lc-search-input]") return mockInput;
+                if (sel === "[data-lc-search-filters]") return mockFilters;
+                if (sel === "[data-lc-search-subfilters]") return mockSubFilters;
+                if (sel === "[data-lc-search-meta]") return mockMeta;
+                if (sel === "[data-lc-search-results]") return mockResults;
+                return null;
+              }},
+              addEventListener: function(ev, fn) {{ if (ev === "click") clickHandler = fn; }},
+              contains: function() {{ return true; }}
+            }};
+
+            globalObj.document = {{
+              activeElement: mockInput,
+              querySelectorAll: function(sel) {{
+                return sel === "[data-lc-search-widget]" ? [mockWidget] : [];
+              }},
+              addEventListener: function() {{}}
+            }};
+
+            globalObj.fetch = function(url) {{
+              if (url.indexOf("tier1.json") !== -1) {{
+                tier1Calls += 1;
+                return Promise.resolve({{ ok: true, json: function() {{ return Promise.resolve(TIER1_DATA); }} }});
+              }}
+              if (url.indexOf("tier2.json") !== -1) {{
+                tier2Calls += 1;
+                return Promise.resolve({{ ok: true, json: function() {{ return Promise.resolve(TIER2_DATA); }} }});
+              }}
+              throw new Error("Unexpected fetch: " + url);
+            }};
+
+            {ms_code}
+            globalObj.MiniSearch = globalObj.MiniSearch || MiniSearch;
+            {search_code}
+
+            async function runAssertions() {{
+              await window.LindySearch.activate();
+              if (tier1Calls !== 1 || tier2Calls !== 0) {{
+                throw new Error("Expected Tier 1 loaded first before Tier 2: " + tier1Calls + "/" + tier2Calls);
+              }}
+              if (!window.LindySearch.store.tier1Ready || window.LindySearch.store.tier2Ready) {{
+                throw new Error("Unexpected tier state after Tier 1");
+              }}
+
+              var w = window.LindySearch.store.widgets[0];
+
+              // Query 1 (Tier 1 only): Routine bar move alias "tackie annie" -> The Shim Sham
+              mockInput.value = "tackie annie";
+              w.render();
+              if (mockResults.innerHTML.indexOf("/routines/shim_sham/") === -1) {{
+                throw new Error("Expected Shim Sham from YAML bar move alias in Tier 1");
+              }}
+
+              // Query 2 (Tier 1 only): Multi-entity segment intersection "Irina pancake"
+              mockInput.value = "Irina pancake";
+              w.render();
+              if (mockResults.innerHTML.indexOf("/clips/ch_2024_olf/#pancake") === -1) {{
+                throw new Error("Expected ch_2024_olf#pancake segment for 'Irina pancake'");
+              }}
+
+              // Query 3 (Tier 1 only): Fuzzy typo "Susie Q" -> Suzie Q
+              mockInput.value = "Susie Q";
+              w.render();
+              if (mockResults.innerHTML.toLowerCase().indexOf("suzie") === -1) {{
+                throw new Error("Expected fuzzy match for 'Susie Q' -> 'Suzie Q'");
+              }}
+
+              // Now trigger progressive Tier 2 fetch
+              await globalObj.__deferredTier2();
+              if (tier2Calls !== 1 || !window.LindySearch.store.tier2Ready) {{
+                throw new Error("Expected Tier 2 to finish loading");
+              }}
+
+              // Query 4 (Tier 1 + Tier 2): NFD combining accent query "Maria Aurelien"
+              mockInput.value = "Maria Aurelien";
+              w.render();
+              if (mockResults.innerHTML.indexOf("3_maria_aurelien_invitational_classic_ilhc_2022") === -1) {{
+                throw new Error("Expected NFD-accented clip match for plain ASCII 'Maria Aurelien'");
+              }}
+              if (mockResults.innerHTML.indexOf("lc-search-mark") === -1) {{
+                throw new Error("Expected highlighted <mark> in NFD match");
+              }}
+
+              // Query 5: "Shim Sham" ranks canonical routine #1 in 'all', then filters cleanly to 'clips'
+              mockInput.value = "Shim Sham";
+              w.state.cat = "all";
+              w.render();
+              var firstHrefIdx = mockResults.innerHTML.indexOf('href="/routines/shim_sham/"');
+              var firstClipIdx = mockResults.innerHTML.indexOf('href="/clips/');
+              if (firstHrefIdx === -1 || (firstClipIdx !== -1 && firstClipIdx < firstHrefIdx)) {{
+                throw new Error("Expected canonical /routines/shim_sham/ ranked ahead of individual clips");
+              }}
+
+              w.state.cat = "clips";
+              w.render();
+              if (mockResults.innerHTML.indexOf('href="/routines/shim_sham/"') !== -1 || mockResults.innerHTML.indexOf('href="/clips/') === -1) {{
+                throw new Error("Expected category filter 'clips' to show only clip results");
+              }}
+
+              return "ALL_SEARCH_ASSERTIONS_PASSED";
+            }}
+            """
+            if node_bin:
+                harness_path.write_text(
+                    harness_code + "\nrunAssertions().then(r => console.log(r)).catch(e => { console.error(e); process.exit(1); });\n",
+                    encoding="utf-8",
+                )
+                proc = subprocess.run([node_bin, str(harness_path)], capture_output=True, text=True, check=True)
+            else:
+                harness_path.write_text(
+                    harness_code
+                    + "\nimports.mainloop;\nvar loopError = null;\nvar done = false;\n"
+                    + "runAssertions().then(function(r) { print(r); done = true; }).catch(function(e) { loopError = e; done = true; });\n"
+                    + "const GLib = imports.gi.GLib;\nconst ctx = GLib.MainContext.default();\n"
+                    + "while (!done) { ctx.iteration(true); }\n"
+                    + "if (loopError) { throw loopError; }\n",
+                    encoding="utf-8",
+                )
+                proc = subprocess.run([gjs_bin, str(harness_path)], capture_output=True, text=True, check=True)
+
+            self.assertIn("ALL_SEARCH_ASSERTIONS_PASSED", proc.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

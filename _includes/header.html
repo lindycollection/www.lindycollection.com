@@ -21,10 +21,19 @@
           </a>
         </div>
       </nav>
-      <div class="header__toggle">
-        <span></span>
-        <span></span>
-        <span></span>
+      <div class="header__actions">
+        <a class="header__search-btn" href="{{ '/search/' | relative_url }}" data-lc-search-open aria-label="Search archive" aria-haspopup="dialog">
+          <svg class="header__search-icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" focusable="false">
+            <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M8.75 15.5a6.75 6.75 0 1 0 0-13.5 6.75 6.75 0 0 0 0 13.5zm4.85-1.9 4.15 4.15"/>
+          </svg>
+          <span class="header__search-label">Search</span>
+          <kbd class="header__search-kbd" aria-hidden="true">/</kbd>
+        </a>
+        <div class="header__toggle">
+          <span></span>
+          <span></span>
+          <span></span>
+        </div>
       </div>
     </div>
   </div>
