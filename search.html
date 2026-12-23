@@ -1,0 +1,45 @@
+---
+layout: page
+title: Search the Archive
+permalink: /search/
+---
+
+<div class="lc-page-search" id="lc-page-search" data-lc-search-widget="page">
+  <form class="lc-search-box lc-search-box--page" action="{{ '/search/' | relative_url }}" method="get" role="search">
+    <span class="lc-search-box__icon" aria-hidden="true">
+      <svg viewBox="0 0 20 20" width="20" height="20" focusable="false">
+        <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M8.75 15.5a6.75 6.75 0 1 0 0-13.5 6.75 6.75 0 0 0 0 13.5zm4.85-1.9 4.15 4.15"/>
+      </svg>
+    </span>
+    <input
+      type="search"
+      id="lc-page-search-input"
+      name="q"
+      class="lc-search-box__input"
+      data-lc-search-input
+      placeholder="Click to search moves, routines, dancers, historical figures, events, segments, or clips…"
+      aria-label="Search the Lindy Collection archive"
+      autocomplete="off"
+      autocorrect="off"
+      autocapitalize="off"
+      spellcheck="false"
+    >
+    <button type="button" class="lc-search-box__clear" data-lc-search-clear hidden aria-label="Clear search">&times;</button>
+  </form>
+
+  <div class="lc-page-search__panel" data-lc-search-panel>
+    <div class="lc-search-filters" data-lc-search-filters role="group" aria-label="Filter results by category"></div>
+    <div class="lc-search-subfilters" data-lc-search-subfilters role="group" aria-label="Filter clips by type" hidden></div>
+    <div class="lc-search-toolbar">
+      <div class="lc-search-meta" data-lc-search-meta aria-live="polite">
+        Click the search box above to load the archive search index.
+      </div>
+    </div>
+    <div class="lc-search-results lc-search-results--page" data-lc-search-results role="listbox" aria-label="Search results">
+      <div class="lc-search-prompt">
+        <p>Search across <strong>Solo Jazz</strong>, <strong>Routines</strong>, <strong>Historical Figures</strong>, <strong>People</strong>, <strong>Aerials</strong>, <strong>Events</strong>, <strong>Historical Clips</strong>, <strong>Timestamped Video Segments</strong>, and <strong>Clips</strong>.</p>
+        <button type="button" class="lc-activate-btn" data-lc-activate="1">Load Search &amp; Browse Categories</button>
+      </div>
+    </div>
+  </div>
+</div>

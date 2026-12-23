@@ -1,0 +1,206 @@
+{% assign lc_cache_v = site.time | date: "%s" %}
+<div class="lc-modal" id="lc-search-modal" role="dialog" aria-modal="true" aria-label="Search Lindy Collection" hidden>
+  <div class="lc-modal__backdrop" data-lc-modal-close></div>
+  <div class="lc-modal__dialog" data-lc-search-widget="modal">
+    <form class="lc-search-box lc-search-box--modal" action="{{ '/search/' | relative_url }}" method="get" role="search">
+      <span class="lc-search-box__icon" aria-hidden="true">
+        <svg viewBox="0 0 20 20" width="18" height="18" focusable="false">
+          <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M8.75 15.5a6.75 6.75 0 1 0 0-13.5 6.75 6.75 0 0 0 0 13.5zm4.85-1.9 4.15 4.15"/>
+        </svg>
+      </span>
+      <input
+        type="search"
+        id="lc-modal-search-input"
+        name="q"
+        class="lc-search-box__input"
+        data-lc-search-input
+        placeholder="Search moves, routines, dancers, events, segments, or clips…"
+        aria-label="Search Lindy Collection"
+        autocomplete="off"
+        autocorrect="off"
+        autocapitalize="off"
+        spellcheck="false"
+      >
+      <button type="button" class="lc-search-box__clear" data-lc-search-clear hidden aria-label="Clear search query">&times;</button>
+      <button type="button" class="lc-modal__close" data-lc-modal-close aria-label="Close search dialog">Esc</button>
+    </form>
+
+    <div class="lc-modal__body" data-lc-search-panel>
+      <div class="lc-search-filters" data-lc-search-filters role="group" aria-label="Filter results by category"></div>
+      <div class="lc-search-subfilters" data-lc-search-subfilters role="group" aria-label="Filter clips by type" hidden></div>
+      <div class="lc-search-toolbar">
+        <div class="lc-search-meta" data-lc-search-meta aria-live="polite">Click or type to search the archive…</div>
+        <a class="lc-search-full-link" href="{{ '/search/' | relative_url }}" data-lc-search-full-link>Full search page &rarr;</a>
+      </div>
+      <div class="lc-search-results lc-search-results--modal" data-lc-search-results role="listbox" aria-label="Search results"></div>
+      <div class="lc-modal__footer" aria-hidden="true">
+        <span><kbd>&uarr;</kbd><kbd>&darr;</kbd> Navigate</span>
+        <span><kbd>&crarr;</kbd> Open</span>
+        <span><kbd>Esc</kbd> Close</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function() {
+  var cfg = {
+    baseUrl: {{ '/' | relative_url | jsonify }},
+    minisearchUrl: {{ '/assets/js/vendor/minisearch.min.js' | relative_url | jsonify }},
+    searchJsUrl: {{ '/assets/js/search.js' | relative_url | append: '?v=' | append: lc_cache_v | jsonify }},
+    tier1Url: {{ '/assets/search/tier1.json' | relative_url | append: '?v=' | append: lc_cache_v | jsonify }},
+    tier2Url: {{ '/assets/search/tier2.json' | relative_url | append: '?v=' | append: lc_cache_v | jsonify }}
+  };
+  window.LindySearchConfig = cfg;
+
+  var loaderPromise = null;
+  var modalEl = document.getElementById("lc-search-modal");
+  var modalInput = document.getElementById("lc-modal-search-input");
+  var lastFocusedEl = null;
+
+  var loadScript = function(src) {
+    return new Promise(function(resolve, reject) {
+      var s = document.createElement("script");
+      s.src = src;
+      s.async = false;
+      s.onload = function() { resolve(); };
+      s.onerror = function() { reject(new Error("Script load failed: " + src)); };
+      document.head.appendChild(s);
+    });
+  };
+
+  var ensureSearchLoaded = function() {
+    if (window.LindySearch && window.LindySearch.initialized) {
+      window.LindySearch.activate();
+      return Promise.resolve();
+    }
+    if (loaderPromise) {
+      return loaderPromise;
+    }
+    if (!window.LindySearchTier1Promise && window.fetch) {
+      window.LindySearchTier1Promise = fetch(cfg.tier1Url).then(function(res) {
+        if (!res.ok) {
+          throw new Error("HTTP " + res.status);
+        }
+        return res.json();
+      });
+    }
+    var msReady = window.MiniSearch ? Promise.resolve() : loadScript(cfg.minisearchUrl);
+    loaderPromise = msReady.then(function() {
+      return loadScript(cfg.searchJsUrl);
+    });
+    return loaderPromise;
+  };
+
+  var openSearchModal = function() {
+    if (!modalEl) {
+      return;
+    }
+    if (modalEl.hidden) {
+      lastFocusedEl = document.activeElement;
+      modalEl.hidden = false;
+      document.body.classList.add("lc-search-modal-open");
+    }
+    ensureSearchLoaded();
+    if (modalInput) {
+      modalInput.focus();
+      modalInput.select();
+    }
+  };
+
+  var closeSearchModal = function() {
+    if (!modalEl || modalEl.hidden) {
+      return;
+    }
+    modalEl.hidden = true;
+    document.body.classList.remove("lc-search-modal-open");
+    if (lastFocusedEl && lastFocusedEl.focus) {
+      lastFocusedEl.focus();
+    }
+  };
+
+  document.addEventListener("click", function(e) {
+    var openBtn = e.target.closest("[data-lc-search-open]");
+    if (openBtn) {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button === 1) {
+        return;
+      }
+      e.preventDefault();
+      openSearchModal();
+      return;
+    }
+    var closeBtn = e.target.closest("[data-lc-modal-close]");
+    if (closeBtn) {
+      e.preventDefault();
+      closeSearchModal();
+      return;
+    }
+    var widgetEl = e.target.closest("[data-lc-search-widget]");
+    if (widgetEl && (e.target.closest("[data-lc-search-input]") || e.target.closest("[data-lc-cat]") || e.target.closest("[data-lc-activate]"))) {
+      ensureSearchLoaded();
+      if (e.target.closest("[data-lc-activate]")) {
+        var wInput = widgetEl.querySelector("[data-lc-search-input]");
+        if (wInput) {
+          wInput.focus();
+        }
+      }
+    }
+  });
+
+  document.addEventListener("focusin", function(e) {
+    if (e.target && e.target.hasAttribute && e.target.hasAttribute("data-lc-search-input")) {
+      ensureSearchLoaded();
+    }
+  });
+
+  document.addEventListener("input", function(e) {
+    if (e.target && e.target.hasAttribute && e.target.hasAttribute("data-lc-search-input")) {
+      ensureSearchLoaded();
+    }
+  });
+
+  document.addEventListener("keydown", function(e) {
+    if (e.key === "Escape" && modalEl && !modalEl.hidden) {
+      e.preventDefault();
+      closeSearchModal();
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && (e.key === "k" || e.key === "K")) {
+      e.preventDefault();
+      if (modalEl && !modalEl.hidden) {
+        closeSearchModal();
+      } else {
+        openSearchModal();
+      }
+      return;
+    }
+    if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      var active = document.activeElement;
+      var tag = active && active.tagName ? active.tagName.toUpperCase() : "";
+      var isEditable = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(active && active.isContentEditable);
+      if (!isEditable) {
+        e.preventDefault();
+        var pageInput = document.getElementById("lc-page-search-input");
+        if (pageInput) {
+          pageInput.focus();
+          ensureSearchLoaded();
+        } else {
+          openSearchModal();
+        }
+      }
+    }
+  });
+
+  var pageWidget = document.getElementById("lc-page-search");
+  if (pageWidget && window.URLSearchParams) {
+    var sp = new URLSearchParams(window.location.search);
+    if (sp.get("q") || sp.get("cat") || sp.get("type") || sp.get("sync")) {
+      var pInput = document.getElementById("lc-page-search-input");
+      if (pInput && sp.get("q")) {
+        pInput.value = sp.get("q");
+      }
+      ensureSearchLoaded();
+    }
+  }
+})();
+</script>

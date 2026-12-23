@@ -143,6 +143,14 @@ def _humanize_slug(val: str, *, split_hyphens: bool = True) -> str:
     return " ".join(w.capitalize() for w in s.split())
 
 
+def _fold_search_ascii(val: str) -> str:
+    import unicodedata
+
+    decomposed = unicodedata.normalize("NFKD", val or "")
+    stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    return " ".join(re.sub(r"[_/\-]+", " ", stripped).lower().split())
+
+
 def _parse_seconds(val: Any, *, context: str = "") -> Optional[int]:
     if val is None or isinstance(val, bool):
         return None
@@ -1514,6 +1522,340 @@ def generate_clip_cards(
     return output
 
 
+SEARCH_COL_ORDER = {
+    "routines": 0,
+    "jazz": 1,
+    "aerials": 2,
+    "historical_figures": 3,
+    "people": 4,
+    "events": 5,
+    "historical_clips": 6,
+    "posts": 7,
+}
+
+
+def _thumb_token_from_card_or_ent(
+    featured_img: str = "",
+    youtube_id: str = "",
+    has_ig: bool = False,
+    *,
+    bare_yt: bool = False,
+) -> str:
+    if featured_img:
+        return f"f:{featured_img}"
+    if youtube_id:
+        return youtube_id if bare_yt else f"y:{youtube_id}"
+    if has_ig:
+        return "ig"
+    return ""
+
+
+def generate_search_catalog(
+    project_dir: Path = PROJECT_DIR,
+    *,
+    archive: Optional[Archive] = None,
+    entity_index: Optional[dict[str, Any]] = None,
+    backlinks: Optional[dict[str, dict[str, Any]]] = None,
+    person_partners: Optional[dict[str, list[dict[str, Any]]]] = None,
+    clip_cards: Optional[dict[str, dict[str, Any]]] = None,
+    out_dir: Optional[Path] = None,
+    search_out_dir: Optional[Path] = None,
+) -> dict[str, Any]:
+    arc = archive or _load_archive(project_dir)
+    data_dir = out_dir if out_dir is not None else (project_dir / "_data")
+    dest_dir = (
+        search_out_dir
+        if search_out_dir is not None
+        else ((out_dir / "search") if out_dir is not None else (project_dir / "assets" / "search"))
+    )
+
+    ent_idx = entity_index if entity_index is not None else generate_entity_index(project_dir, archive=arc, out_dir=data_dir)
+    bl_idx = backlinks if backlinks is not None else generate_backlinks(project_dir, archive=arc, out_dir=data_dir)
+    pp_idx = (
+        person_partners
+        if person_partners is not None
+        else generate_person_partners(project_dir, archive=arc, out_dir=data_dir)
+    )
+    cc_idx = clip_cards if clip_cards is not None else generate_clip_cards(project_dir, archive=arc, out_dir=data_dir)
+
+    non_redirect_entities: list[tuple[str, EntityRecord]] = []
+    for rec in arc.entities.values():
+        if rec.fm.get("layout") == "redirect":
+            continue
+        cat_key = (
+            "historical_figures"
+            if (rec.collection == "people" and rec.is_historical_figure)
+            else rec.collection
+        )
+        non_redirect_entities.append((cat_key, rec))
+
+    non_redirect_entities.sort(
+        key=lambda pair: (SEARCH_COL_ORDER.get(pair[0], 99), pair[1].title.lower(), pair[1].url)
+    )
+
+    entities_out: list[dict[str, Any]] = []
+    eid_by_url: dict[str, int] = {}
+    eid_by_key: dict[str, int] = {}
+
+    for cat_key, rec in non_redirect_entities:
+        eid = len(entities_out)
+        eid_by_url[rec.url] = eid
+        eid_by_key[rec.key] = eid
+        ei = ent_idx.get(rec.key, {})
+
+        title_folded = _fold_search_ascii(rec.title)
+        alias_parts: list[str] = []
+        seen_alias: set[str] = {title_folded}
+
+        def add_alias(raw_val: str) -> None:
+            folded = _fold_search_ascii(raw_val)
+            if folded and folded not in seen_alias and folded not in title_folded:
+                seen_alias.add(folded)
+                alias_parts.append(raw_val.strip())
+
+        for cand in (rec.stem, rec.slug, rec.target_id, str(rec.fm.get("crossref_id") or "")):
+            if cand:
+                add_alias(_humanize_slug(cand))
+
+        for redir in _as_list(rec.fm.get("redirect_from")):
+            r_tail = str(redir).strip().strip("/").split("/")[-1]
+            if r_tail:
+                add_alias(_humanize_slug(r_tail))
+
+        if rec.collection == "routines" and rec.routine_data_key in arc.routine_leaf_strings:
+            for leaf in sorted(arc.routine_leaf_strings[rec.routine_data_key]):
+                if len(leaf) >= 3 and leaf not in ("free dance", "rlrr", "lrll"):
+                    add_alias(leaf)
+
+        flags = 0
+        if ei.get("has_choreography"):
+            flags |= 1
+            add_alias("Choreography")
+        if ei.get("has_sync"):
+            flags |= 2
+            add_alias("Synchronized Practice Karaoke")
+
+        if rec.collection == "people":
+            if rec.is_historical_figure:
+                add_alias("Historical Figure")
+            for clbl in rec.category_labels:
+                add_alias(clbl)
+
+        item: dict[str, Any] = {
+            "k": cat_key,
+            "t": rec.title,
+            "u": rec.url,
+        }
+        if alias_parts:
+            item["a"] = " ".join(alias_parts)
+
+        if rec.collection == "people":
+            partners = [p["title"] for p in pp_idx.get(rec.target_id, [])[:10] if p.get("title")]
+            if partners:
+                item["p"] = ", ".join(partners)
+
+        b_refs = [r["title"] for r in bl_idx.get(rec.key, {}).get("refs", [])[:12] if r.get("title")]
+        if b_refs:
+            item["g"] = ", ".join(b_refs)
+
+        excerpt = str(ei.get("excerpt") or "").strip()
+        if excerpt:
+            item["x"] = excerpt
+
+        cc = int(ei.get("clip_count") or 0)
+        sc = int(ei.get("segment_count") or 0)
+        if cc > 0:
+            item["cc"] = cc
+        if sc > 0:
+            item["sc"] = sc
+        if flags > 0:
+            item["fl"] = flags
+        if rec.collection == "people" and list(rec.categories) != ["dancer"]:
+            item["cl"] = list(rec.category_labels)
+
+        th = _thumb_token_from_card_or_ent(
+            str(ei.get("thumb_featured_img") or ""),
+            str(ei.get("thumb_youtube_id") or ""),
+            bool(ei.get("thumb_ig_clip")),
+            bare_yt=False,
+        )
+        if th:
+            item["th"] = th
+
+        entities_out.append(item)
+
+    segments_out: list[dict[str, Any]] = []
+    clip_types_vocab: list[str] = [""]
+    clip_type_to_idx: dict[str, int] = {"": 0}
+    clips_out: list[list[Any]] = []
+
+    for crec in arc.clips:
+        if crec.fm.get("layout") == "redirect":
+            continue
+        card = cc_idx.get(crec.slug, {})
+        clip_title = str(card.get("title") or crec.slug)
+        b_entry = bl_idx.get(f"clips/{crec.stem}", {})
+
+        clip_people_eids: list[int] = []
+        seen_cp_eids: set[int] = set()
+        clip_extra_people: list[str] = []
+        seen_extra_people: set[str] = set()
+        clip_whole_people_titles: list[str] = []
+
+        for p_obj in b_entry.get("people", ()):
+            p_title = str(p_obj.get("title") or "").strip()
+            if p_title:
+                clip_whole_people_titles.append(p_title)
+            p_url = str(p_obj.get("url") or "").strip()
+            if p_url and p_url in eid_by_url:
+                peid = eid_by_url[p_url]
+                if peid not in seen_cp_eids:
+                    seen_cp_eids.add(peid)
+                    clip_people_eids.append(peid)
+            elif p_title and p_title.lower() not in seen_extra_people:
+                seen_extra_people.add(p_title.lower())
+                clip_extra_people.append(p_title)
+
+        clip_ref_eids: list[int] = []
+        seen_cr_eids: set[int] = set()
+        clip_whole_ref_titles: list[str] = []
+
+        for r_obj in b_entry.get("refs", ()):
+            r_title = str(r_obj.get("title") or "").strip()
+            if r_title:
+                clip_whole_ref_titles.append(r_title)
+            r_url = str(r_obj.get("url") or "").strip()
+            if r_url and r_url in eid_by_url:
+                reid = eid_by_url[r_url]
+                if reid not in seen_cr_eids:
+                    seen_cr_eids.add(reid)
+                    clip_ref_eids.append(reid)
+
+        clip_th_tier1 = _thumb_token_from_card_or_ent(
+            str(card.get("featured_img") or ""),
+            str(card.get("youtube_id") or ""),
+            bool(card.get("instagram_type")),
+            bare_yt=False,
+        )
+
+        if crec.segments:
+            ordered_segs = sorted(
+                crec.segments,
+                key=lambda ps: (1 if ps.is_bounded else 0, ps.vst, ps.idx),
+            )
+            for pseg in ordered_segs:
+                src_segs = (pseg, *(crec.segments[oi] for oi in pseg.outer_indices))
+                seg_pnames: list[str] = []
+                seen_sp: set[str] = set()
+
+                for sseg in src_segs:
+                    for pref in sseg.direct_people:
+                        canon = arc.person_alias.get(pref.pid, pref.pid)
+                        pdoc = arc.people_by_pid.get(canon)
+                        pname = pdoc.title if pdoc else (pref.custom_name or _humanize_slug(pref.pid, split_hyphens=False))
+                        if pname and pname.lower() not in seen_sp:
+                            seen_sp.add(pname.lower())
+                            seg_pnames.append(pname)
+                        if pdoc and pdoc.key in eid_by_key:
+                            peid = eid_by_key[pdoc.key]
+                            if peid not in seen_cp_eids:
+                                seen_cp_eids.add(peid)
+                                clip_people_eids.append(peid)
+                        elif pname and pname.lower() not in seen_extra_people:
+                            seen_extra_people.add(pname.lower())
+                            clip_extra_people.append(pname)
+
+                if not seg_pnames:
+                    for wp in clip_whole_people_titles:
+                        if wp.lower() not in seen_sp:
+                            seen_sp.add(wp.lower())
+                            seg_pnames.append(wp)
+
+                seg_gnames: list[str] = []
+                seen_sg: set[str] = set()
+                for tc in TAG_COLLECTIONS:
+                    for sseg in src_segs:
+                        for tid in sseg.direct_tags.get(tc, ()):
+                            tdoc = arc.col_lookup[tc].get(tid)
+                            tname = tdoc.title if tdoc else _humanize_slug(tid)
+                            if tname and tname.lower() not in seen_sg:
+                                seen_sg.add(tname.lower())
+                                seg_gnames.append(tname)
+                            if tdoc and tdoc.key in eid_by_key:
+                                reid = eid_by_key[tdoc.key]
+                                if reid not in seen_cr_eids:
+                                    seen_cr_eids.add(reid)
+                                    clip_ref_eids.append(reid)
+
+                for wr in clip_whole_ref_titles:
+                    if wr.lower() not in seen_sg:
+                        seen_sg.add(wr.lower())
+                        seg_gnames.append(wr)
+
+                srec: dict[str, Any] = {
+                    "t": pseg.title,
+                    "u": f"{crec.url}#{pseg.sid}",
+                    "ct": clip_title,
+                }
+                if pseg.time_str:
+                    srec["tm"] = pseg.time_str
+                if seg_pnames:
+                    srec["p"] = ", ".join(seg_pnames)
+                if seg_gnames:
+                    srec["g"] = ", ".join(seg_gnames)
+                if pseg.desc:
+                    sdesc = _strip_markdown_excerpt(pseg.desc, "", max_words=24)
+                    if sdesc:
+                        srec["x"] = sdesc
+                if clip_th_tier1:
+                    srec["th"] = clip_th_tier1
+                segments_out.append(srec)
+
+        ctype = str(card.get("clip_type") or "").strip().lower()
+        if ctype not in clip_type_to_idx:
+            clip_type_to_idx[ctype] = len(clip_types_vocab)
+            clip_types_vocab.append(ctype)
+        ct_idx = clip_type_to_idx[ctype]
+
+        raw_ud = str(crec.fm.get("upload_date") or "").strip()
+        year = int(raw_ud[:4]) if len(raw_ud) >= 4 and raw_ud[:4].isdigit() else 0
+
+        clip_flags = (len(crec.segments) << 1) | (1 if card.get("has_sync") else 0)
+        clip_th_tier2 = _thumb_token_from_card_or_ent(
+            str(card.get("featured_img") or ""),
+            str(card.get("youtube_id") or ""),
+            bool(card.get("instagram_type")),
+            bare_yt=True,
+        )
+
+        clips_out.append(
+            [
+                crec.slug,
+                clip_title,
+                ct_idx,
+                year,
+                clip_people_eids,
+                clip_ref_eids,
+                clip_flags,
+                clip_th_tier2,
+                ", ".join(clip_extra_people),
+                str(card.get("excerpt") or ""),
+            ]
+        )
+
+    tier1_payload = {
+        "entities": entities_out,
+        "segments": segments_out,
+    }
+    tier2_payload = {
+        "clipTypes": clip_types_vocab,
+        "clips": clips_out,
+    }
+    _write_data_json(dest_dir, "tier1.json", tier1_payload)
+    _write_data_json(dest_dir, "tier2.json", tier2_payload)
+    return {"tier1": tier1_payload, "tier2": tier2_payload}
+
+
 def compile_css(project_dir: Path = PROJECT_DIR, *, dest_css: Optional[Path] = None) -> None:
     src_scss = project_dir / "_sass" / "main.scss"
     if not src_scss.exists():
@@ -1542,6 +1884,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--skip-css", action="store_true", help="Skip compiling _sass/main.scss -> _includes/main.css")
     parser.add_argument("--project-dir", type=Path, default=PROJECT_DIR, help="Repository root directory")
     parser.add_argument("--out-dir", type=Path, default=None, help="Override _data output directory")
+    parser.add_argument("--search-out-dir", type=Path, default=None, help="Override assets/search output directory")
     return parser
 
 
@@ -1557,11 +1900,23 @@ def main(argv: Optional[list[str]] = None) -> None:
     vtimelines = generate_video_timelines(project_dir, archive=archive, out_dir=opts.out_dir)
     csegments = generate_clip_segments(project_dir, archive=archive, out_dir=opts.out_dir)
     ccards = generate_clip_cards(project_dir, archive=archive, out_dir=opts.out_dir)
+    scatalog = generate_search_catalog(
+        project_dir,
+        archive=archive,
+        entity_index=entities,
+        backlinks=backlinks,
+        person_partners=partners,
+        clip_cards=ccards,
+        out_dir=opts.out_dir,
+        search_out_dir=opts.search_out_dir,
+    )
     print(
         f"[DATA] Precomputed person_partners ({len(partners)}), entity_index ({len(entities) - 1}), "
         f"backlinks ({len(backlinks)}), homepage_showcase ({showcase['total_pages']} pages), "
         f"video_timelines ({len(vtimelines)}), clip_segments ({len(csegments)}), "
-        f"and clip_cards ({len(ccards)}) in {time.time() - start:.3f}s."
+        f"clip_cards ({len(ccards)}), and search_catalog "
+        f"({len(scatalog['tier1']['entities'])} entities, {len(scatalog['tier1']['segments'])} segments, "
+        f"{len(scatalog['tier2']['clips'])} clips) in {time.time() - start:.3f}s."
     )
     if not opts.skip_css:
         compile_css(project_dir)

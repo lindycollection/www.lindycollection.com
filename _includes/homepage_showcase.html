@@ -5,6 +5,39 @@
 <section class="home-spotlights" aria-label="Featured highlights">
   <div class="container">
     <div class="home-spotlights__inner">
+      <div class="lc-home-search" id="lc-home-search" data-lc-search-widget="inline">
+        <form class="lc-search-box lc-search-box--home" action="{{ '/search/' | relative_url }}" method="get" role="search">
+          <span class="lc-search-box__icon" aria-hidden="true">
+            <svg viewBox="0 0 20 20" width="18" height="18" focusable="false">
+              <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M8.75 15.5a6.75 6.75 0 1 0 0-13.5 6.75 6.75 0 0 0 0 13.5zm4.85-1.9 4.15 4.15"/>
+            </svg>
+          </span>
+          <input
+            type="search"
+            id="lc-home-search-input"
+            name="q"
+            class="lc-search-box__input"
+            data-lc-search-input
+            placeholder="Search moves, routines, dancers, events, video segments, or clips…"
+            aria-label="Search the Lindy Collection archive"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="off"
+            spellcheck="false"
+          >
+          <button type="button" class="lc-search-box__clear" data-lc-search-clear hidden aria-label="Clear search">&times;</button>
+          <a class="lc-search-box__full-btn" href="{{ '/search/' | relative_url }}" data-lc-search-full-link>Search page &rarr;</a>
+        </form>
+        <div class="lc-inline-panel" data-lc-search-panel hidden>
+          <div class="lc-search-filters" data-lc-search-filters role="group" aria-label="Filter results by category"></div>
+          <div class="lc-search-subfilters" data-lc-search-subfilters role="group" aria-label="Filter clips by type" hidden></div>
+          <div class="lc-search-toolbar">
+            <div class="lc-search-meta" data-lc-search-meta aria-live="polite">Loading search index…</div>
+          </div>
+          <div class="lc-search-results lc-search-results--inline" data-lc-search-results role="listbox" aria-label="Search results"></div>
+        </div>
+      </div>
+
       <div class="home-spotlights__grid">
         {% for sp in hs.spotlight_specs %}
           {% assign sp_key = sp.key %}
