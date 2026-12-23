@@ -95,18 +95,32 @@
         {% endfor %}
       </div>
 
+      {% assign hs_indexed_total = hs.indexed_pages | default: 0 | plus: 0 %}
+      {% if hs_indexed_total > 0 %}
       <div class="lucky-bar" role="group" aria-label="Jump to a random page">
         <span class="lucky-bar__label">Take me to a random:</span>
         <div class="lucky-bar__group">
+          {% if hs.indexed_counts.jazz > 0 %}
           <button type="button" class="lucky-bar__btn" data-lucky="jazz"><span aria-hidden="true">🎷</span><span>Solo Jazz</span></button>
+          {% endif %}
+          {% if hs.indexed_counts.routines > 0 %}
           <button type="button" class="lucky-bar__btn" data-lucky="routines"><span aria-hidden="true">👯</span><span>Routine</span></button>
+          {% endif %}
+          {% if hs.indexed_counts.historical_clips > 0 %}
           <button type="button" class="lucky-bar__btn" data-lucky="historical_clips"><span aria-hidden="true">📽️</span><span>Historical Clip</span></button>
+          {% endif %}
+          {% if hs.indexed_counts.historical_figures > 0 %}
           <button type="button" class="lucky-bar__btn" data-lucky="historical_figures"><span aria-hidden="true">👤</span><span>Historical Figure</span></button>
-          {% if hs.has_non_hist_people %}
+          {% endif %}
+          {% if hs.indexed_counts.people > 0 %}
           <button type="button" class="lucky-bar__btn" data-lucky="people"><span aria-hidden="true">👥</span><span>Person</span></button>
           {% endif %}
+          {% if hs.indexed_counts.aerials > 0 %}
           <button type="button" class="lucky-bar__btn" data-lucky="aerials"><span aria-hidden="true">🤸</span><span>Aerial</span></button>
+          {% endif %}
+          {% if hs.indexed_counts.events > 0 %}
           <button type="button" class="lucky-bar__btn" data-lucky="events"><span aria-hidden="true">📅</span><span>Event</span></button>
+          {% endif %}
         </div>
         <span class="lucky-bar__or">or</span>
         <button type="button" class="lucky-bar__primary" data-lucky="all">
@@ -114,6 +128,7 @@
           <span>I'm Feeling Lucky</span>
         </button>
       </div>
+      {% endif %}
     </div>
   </div>
 </section>
@@ -283,7 +298,7 @@
         <div class="showcase-tags-box">
           <div class="showcase-tags">
             {% for tp in cat.topics %}
-            <a class="showcase-tag" href="{{ tp.url | relative_url }}"><span class="showcase-tag__label">{{ tp.title | escape }}</span>{% if tp.clips and tp.clips > 0 %}<span class="showcase-tag__count" title="{{ tp.clips }} {% if tp.clips == 1 %}clip{% else %}clips{% endif %}">{{ tp.clips }}</span>{% endif %}{% if tp.segments and tp.segments > 0 %}<span class="showcase-tag__seg-count" title="{{ tp.segments }} {% if tp.segments == 1 %}segment{% else %}segments{% endif %}">{{ tp.segments }} seg</span>{% endif %}</a>
+            <a class="showcase-tag" href="{{ tp.url | relative_url }}"{% if tp.indexed %} data-indexed="1"{% endif %}><span class="showcase-tag__label">{{ tp.title | escape }}</span>{% if tp.clips and tp.clips > 0 %}<span class="showcase-tag__count" title="{{ tp.clips }} {% if tp.clips == 1 %}clip{% else %}clips{% endif %}">{{ tp.clips }}</span>{% endif %}{% if tp.segments and tp.segments > 0 %}<span class="showcase-tag__seg-count" title="{{ tp.segments }} {% if tp.segments == 1 %}segment{% else %}segments{% endif %}">{{ tp.segments }} seg</span>{% endif %}</a>
             {% endfor %}
           </div>
         </div>
@@ -300,8 +315,8 @@
     luckyBtns[i].addEventListener("click", function() {
       var cat = this.getAttribute("data-lucky");
       var selector = (cat && cat !== "all")
-        ? '.showcase-section[data-category="' + cat + '"] .showcase-tag'
-        : ".showcase-tag";
+        ? '.showcase-section[data-category="' + cat + '"] .showcase-tag[data-indexed="1"]'
+        : '.showcase-tag[data-indexed="1"]';
       var links = document.querySelectorAll(selector);
       if (!links.length) {
         return;
