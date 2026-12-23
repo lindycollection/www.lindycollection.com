@@ -5,4 +5,9 @@ youtube_id: JBRXkHZmAvE
 clip_type: competition
 event: ilhc_2023
 upload_date: '2023-07-20T14:00:14+00:00'
+people:
+- claudia_fonte
+- jonatan_hedberg
+review_status:
+  people: complete
 ---

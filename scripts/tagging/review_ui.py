@@ -25,9 +25,11 @@ from scripts.tagging.applier import apply_approved_proposals
 from scripts.tagging.db import (
     fetch_yt_description,
     get_status_dashboard,
+    load_frontmatter,
     now_utc_iso,
     open_workspace_db,
     resolve_yt_cookies_path,
+    scan_local_backups,
     sync_workspace,
     upsert_proposal,
 )
@@ -51,6 +53,7 @@ STUDIO_HTML = r"""<!DOCTYPE html>
     --red: #ef4444; --red-bg: rgba(239,68,68,0.15);
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); font-size: 13.5px; }
   header.topbar {
     position: sticky; top: 0; z-index: 40; background: #0b1120; border-bottom: 1px solid var(--border);
@@ -120,6 +123,7 @@ STUDIO_HTML = r"""<!DOCTYPE html>
     border-radius: 10px; padding: 12px;
   }
   #ytPlayerWrap { width: 100%; height: 255px; background: #020617; border-radius: 7px; overflow: hidden; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+  #ytMountWrap { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
 </style>
 </head>
 <body>
@@ -127,6 +131,7 @@ STUDIO_HTML = r"""<!DOCTYPE html>
   <div class="row-flex">
     <strong style="font-size:15px;">🎷 Multi-Topic Tagging Studio</strong>
     <div class="row-flex" id="topicSwitcher"></div>
+    <span id="lblLocalBackups" style="color:var(--muted);font-size:12px;"></span>
   </div>
   <div class="row-flex">
     <select id="selEvent"></select>
@@ -177,7 +182,7 @@ STUDIO_HTML = r"""<!DOCTYPE html>
     </div>
     <div id="ytPlayerWrap">
       <video id="localVideoPlayer" controls playsinline style="width:100%;height:100%;background:#000;" hidden></video>
-      <div id="ytMountWrap" style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;">
+      <div id="ytMountWrap">
         <div id="ytPlayerTarget">Click any thumbnail or press Space to load player</div>
       </div>
     </div>
@@ -545,7 +550,7 @@ function renderRows() {
     const badge = document.createElement("span");
     badge.className = "play-badge";
     badge.textContent = (it.window_start_sec !== null && it.window_start_sec !== undefined)
-      ? `▶ ${formatMMSS(it.window_start_sec)}–${formatMMSS(it.window_end_sec)}`
+      ? `${it.has_local_backup ? "💾" : "▶"} ${formatMMSS(it.window_start_sec)}–${formatMMSS(it.window_end_sec)}`
       : (it.has_local_backup ? "▶ Local" : "▶ YouTube");
     tDiv.appendChild(badge);
     tDiv.onclick = (ev) => { ev.stopPropagation(); state.focusIdx = idx; highlightFocus(); loadInYtDock(it); };
@@ -565,7 +570,7 @@ function renderRows() {
       `<span><code>${it.clip_id}</code></span>` +
       (it.event_id ? `<span>📅 ${it.event_id}</span>` : "") +
       `<span>[${it.structural_scope}]</span>` +
-      (it.has_local_backup ? `<span title="Local ./backup/ video available">💾 backup</span>` : "") +
+      (it.has_local_backup ? `<span title="Local ./backup/ video available — plays locally by default">💾 backup${it.local_backup_ext ? " (" + it.local_backup_ext + ")" : ""}</span>` : "") +
       `<span>frontmatter: <strong>${it.frontmatter_topic_status}</strong></span>` +
       `<span class="pill pill-tier-${it.tier}">${it.tier.replace(/_/g, " ")}${it.confidence ? " " + Math.round(it.confidence * 100) + "%" : ""}</span>` +
       (it.has_draft_edits && it.decision === "pending" ? `<span class="pill pill-draft">✎ Draft updated — click ✓ Complete to approve</span>` : "") +
@@ -1033,6 +1038,12 @@ async function init() {
   const data = await api("/api/init");
   state.topicsMeta = data.topics_meta;
   state.catalogByTopic = data.catalog_by_topic;
+  const bLbl = document.getElementById("lblLocalBackups");
+  if (bLbl && typeof data.local_backups_count === "number") {
+    bLbl.textContent = data.local_backups_count > 0
+      ? `💾 ${data.local_backups_count} local videos`
+      : "⚠ 0 local ./backup/ videos";
+  }
   const selEv = document.getElementById("selEvent");
   selEv.innerHTML = `<option value="">All Events (${data.total_clips} clips)</option>` +
     data.events.map(e => `<option value="${e.event_id}">${e.event_id} (${e.count})</option>`).join("");
@@ -1483,17 +1494,38 @@ class StudioHandler(BaseHTTPRequestHandler):
 
     def _serve_backup_video(self, conn: sqlite3.Connection, clip_id: str, *, head_only: bool = False) -> None:
         """Stream `./backup/<file>` with HTTP 206 Partial Content byte-range support."""
-        row = conn.execute("SELECT local_backup_relpath FROM clips WHERE clip_id = ?", (clip_id,)).fetchone()
-        rel_path = str(row["local_backup_relpath"] or "").strip() if row else ""
-        if not rel_path:
-            self._send_json({"error": f"No local ./backup/ file found for clip {clip_id!r}."}, status=404)
+        row = conn.execute(
+            "SELECT youtube_id, clip_path, local_backup_relpath FROM clips WHERE clip_id = ?",
+            (clip_id,),
+        ).fetchone()
+        if not row:
+            self._send_json({"error": f"Unknown clip {clip_id!r}."}, status=404)
             return
 
         root_resolved = self.repo_root.resolve()
-        abs_file = (root_resolved / rel_path).resolve()
-        if not abs_file.is_relative_to(root_resolved) or not abs_file.is_file():
-            self._send_json({"error": f"Backup file missing on disk for {clip_id!r}."}, status=404)
-            return
+        rel_path = str(row["local_backup_relpath"] or "").strip()
+        abs_file = (root_resolved / rel_path).resolve() if rel_path else None
+        if abs_file is None or not abs_file.is_relative_to(root_resolved) or not abs_file.is_file():
+            live_backups = scan_local_backups(root_resolved / "backup")
+            media_key = str(row["youtube_id"] or "").strip()
+            if not media_key and row["clip_path"]:
+                md_file = (root_resolved / str(row["clip_path"])).resolve()
+                if md_file.is_relative_to(root_resolved) and md_file.is_file():
+                    fm_live, _ = load_frontmatter(md_file)
+                    media_key = str(fm_live.get("instagram_id") or "").strip()
+            rel_path = live_backups.get(media_key, "") if media_key else ""
+            if not rel_path:
+                self._send_json({"error": f"No local ./backup/ file found for clip {clip_id!r}."}, status=404)
+                return
+            abs_file = (root_resolved / rel_path).resolve()
+            if not abs_file.is_relative_to(root_resolved) or not abs_file.is_file():
+                self._send_json({"error": f"Backup file missing on disk for {clip_id!r}."}, status=404)
+                return
+            with conn:
+                conn.execute(
+                    "UPDATE clips SET local_backup_relpath = ?, synced_at = ? WHERE clip_id = ?",
+                    (rel_path, now_utc_iso(), clip_id),
+                )
 
         total_size = abs_file.stat().st_size
         mime_type = guess_video_mime_type(abs_file)
@@ -1647,6 +1679,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                         "topics_meta": TOPIC_META,
                         "catalog_by_topic": cat_by_topic,
                         "total_clips": len(all_clips),
+                        "local_backups_count": len(scan_local_backups(self.repo_root / "backup")),
                         "events": [{"event_id": r["event_id"], "count": r["cnt"]} for r in ev_rows],
                         "initial_topic": self.initial_topic,
                         "initial_event": self.initial_event,
@@ -1713,6 +1746,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 ).fetchone()["cnt"]
                 ks = load_knowledge_store(self.repo_root)
                 queued_stubs = _collect_queued_stubs(conn, ks, topic)
+                live_backups = scan_local_backups(self.repo_root / "backup")
 
                 items: list[dict[str, Any]] = []
                 if view in ("unreviewed_clips", "partial_clips"):
@@ -1732,6 +1766,8 @@ class StudioHandler(BaseHTTPRequestHandler):
                         existing_tags = json.loads(r["whole_clip_tags_json"])
                         g_block = ({"event": existing_tags[0]} if (topic == "events" and existing_tags) else ({topic: existing_tags} if existing_tags else {}))
                         b_rel = str(r["local_backup_relpath"] or "").strip()
+                        if (not b_rel or not (self.repo_root / b_rel).is_file()) and r["youtube_id"]:
+                            b_rel = live_backups.get(r["youtube_id"], "")
                         b_ok = bool(b_rel) and (self.repo_root / b_rel).is_file()
                         items.append(
                             {
@@ -1785,6 +1821,8 @@ class StudioHandler(BaseHTTPRequestHandler):
                         if r["decision"] == "pending":
                             sig = _augment_live_close_matches(eff, sig, ks, queued_stubs, topic)
                         b_rel = str(r["local_backup_relpath"] or "").strip()
+                        if (not b_rel or not (self.repo_root / b_rel).is_file()) and r["youtube_id"]:
+                            b_rel = live_backups.get(r["youtube_id"], "")
                         b_ok = bool(b_rel) and (self.repo_root / b_rel).is_file()
                         items.append(
                             {
@@ -2215,6 +2253,8 @@ def serve_review_studio(
         print(f"Lindy Collection Multi-Topic Tagging Studio running at: {url}")
         if open_browser:
             webbrowser.open(url)
+    local_backup_total = len(scan_local_backups(repo_root / "backup"))
+    print(f"Local ./backup/ videos indexed: {local_backup_total} ({repo_root / 'backup'})")
     if eff_cookies:
         print(f"Server-side yt-dlp metadata cookies: {eff_cookies}")
     print("Every decision saves immediately to .tagging/workspace.sqlite3. Press Ctrl+C to stop.")

@@ -187,8 +187,8 @@ def sync_workspace(conn: sqlite3.Connection, repo_root: Path = REPO_ROOT) -> dic
     clips_dir = repo_root / "_clips"
     backups = scan_local_backups(repo_root / "backup")
     existing_hashes = {
-        row["clip_id"]: (row["frontmatter_sha256"], row["local_backup_relpath"])
-        for row in conn.execute("SELECT clip_id, frontmatter_sha256, local_backup_relpath FROM clips")
+        row["clip_id"]: (row["frontmatter_sha256"], row["local_backup_relpath"], row["youtube_id"])
+        for row in conn.execute("SELECT clip_id, frontmatter_sha256, local_backup_relpath, youtube_id FROM clips")
     }
 
     seen_ids: set[str] = set()
@@ -205,11 +205,27 @@ def sync_workspace(conn: sqlite3.Connection, repo_root: Path = REPO_ROOT) -> dic
                 sha = hashlib.sha256(raw_bytes).hexdigest()
                 clip_id = md_path.stem
 
-                # Skip unpublished drafts
+                # Skip full YAML parse when frontmatter SHA-256 matches, while still reconciling ./backup/ changes
                 prev = existing_hashes.get(clip_id)
                 if prev is not None and prev[0] == sha:
+                    prev_b_rel, prev_yt_id = prev[1], prev[2]
+                    if prev_yt_id:
+                        new_b_rel = backups.get(prev_yt_id)
+                    elif backups:
+                        fm_cached, _ = load_frontmatter(md_path)
+                        ig_cached = str(fm_cached.get("instagram_id") or "").strip() or None
+                        new_b_rel = backups.get(ig_cached) if ig_cached else None
+                    else:
+                        new_b_rel = None
                     seen_ids.add(clip_id)
-                    unchanged += 1
+                    if new_b_rel != prev_b_rel:
+                        conn.execute(
+                            "UPDATE clips SET local_backup_relpath = ?, synced_at = ? WHERE clip_id = ?",
+                            (new_b_rel, now_iso, clip_id),
+                        )
+                        updated += 1
+                    else:
+                        unchanged += 1
                     continue
 
                 fm, _ = load_frontmatter(md_path)
@@ -218,10 +234,12 @@ def sync_workspace(conn: sqlite3.Connection, repo_root: Path = REPO_ROOT) -> dic
 
                 seen_ids.add(clip_id)
                 yt_id = str(fm.get("youtube_id") or "").strip() or None
+                ig_id = str(fm.get("instagram_id") or "").strip() or None
+                media_key = yt_id or ig_id
                 title = str(fm.get("title") or clip_id).strip()
                 ev_id = str(fm.get("event") or "").strip() or None
                 c_type = str(fm.get("clip_type") or "").strip() or None
-                b_rel = backups.get(yt_id) if yt_id else None
+                b_rel = backups.get(media_key) if media_key else None
                 scope = infer_quick_structural_scope(title)
 
                 conn.execute(
