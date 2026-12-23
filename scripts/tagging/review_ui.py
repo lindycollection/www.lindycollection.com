@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from difflib import SequenceMatcher
 import hmac
 from http.cookies import SimpleCookie
@@ -16,6 +17,8 @@ import shutil
 import socket
 import sqlite3
 import subprocess
+import threading
+import time
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 import webbrowser
@@ -79,6 +82,20 @@ STUDIO_HTML = r"""<!DOCTYPE html>
     display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;
   }
   .tab-btn.active { background: #e2e8f0; color: #0f172a; border-color: #e2e8f0; }
+  .tab-btn.tab-live { border-color: #a855f7; color: #e9d5ff; background: rgba(126,34,206,0.22); }
+  .tab-btn.tab-live.active { background: #c084fc; color: #0f172a; border-color: #c084fc; }
+  .job-panel {
+    background: #111827; border: 1px solid #4c1d95; border-radius: 9px; padding: 10px 12px; margin-bottom: 11px;
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+  }
+  .job-strip {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    margin-bottom: 6px; padding: 4px 8px; border-radius: 6px; font-size: 11.8px; font-weight: 600;
+  }
+  .job-strip-running { background: rgba(124,58,237,0.22); border: 1px solid #8b5cf6; color: #ddd6fe; }
+  .job-strip-queued { background: rgba(56,189,248,0.14); border: 1px solid #0284c7; color: #bae6fd; }
+  .job-strip-completed { background: var(--green-bg); border: 1px solid #15803d; color: #bbf7d0; }
+  .job-strip-error { background: var(--red-bg); border: 1px solid #dc2626; color: #fecaca; }
   .kbd { background: #0f172a; border: 1px solid #475569; border-radius: 4px; padding: 1px 5px; font-size: 11px; font-family: monospace; }
   .workspace-grid {
     display: grid; grid-template-columns: 1fr 450px; gap: 16px;
@@ -145,7 +162,8 @@ STUDIO_HTML = r"""<!DOCTYPE html>
     </select>
     <button type="button" id="btnRunPropose" class="btn-primary">⚡ Propose Missing</button>
     <button type="button" id="btnFetchYtDesc" title="Fetch missing YouTube descriptions via server-side yt-dlp (uses ~/yt-cookies.txt when present)">📥 YT Desc (15)</button>
-    <button type="button" id="btnWebPropose" class="btn-gemini" title="Search official event websites &amp; posted competition results for up to 15 unresolved clips">🌐 Web Results (15)</button>
+    <button type="button" id="btnWebPropose" class="btn-gemini" title="Queue 15 unique unresolved clips for official event website &amp; competition results search (click multiple times to queue more without overlap)">🌐 Web (+15)</button>
+    <button type="button" id="btnVideoPropose" class="btn-gemini" title="Queue 15 unique unresolved clips for Gemini Hydrogen YouTube video inspection (click multiple times to queue more without overlap)">✨ Video (+15)</button>
     <input type="password" id="inpApiKey" placeholder="Optional GEMINI_API_KEY" style="width:165px;">
     <button type="button" id="btnBulkGreen" class="btn-accept">✓ Complete Visible Green</button>
     <button type="button" id="btnApply" class="btn-primary">💾 Apply Approved (0)</button>
@@ -209,37 +227,77 @@ STUDIO_HTML = r"""<!DOCTYPE html>
 
 <script src="https://www.youtube.com/iframe_api"></script>
 <script>
-const MAX_CONCURRENT_GEMINI = 3;
 let state = {
   topic: "people", event: "", scope: "", view: "pending",
-  topicsMeta: {}, events: [], catalogByTopic: {}, queuedStubs: {}, items: [],
+  topicsMeta: {}, events: [], catalogByTopic: {}, queuedStubs: {}, items: [], counts: {},
   approvedUnappliedTotal: 0, focusIdx: 0, editingKey: null,
   ytPlayer: null, ytReady: false, activeVideoId: "", activeClipItem: null,
   playerMode: "none", activeLocalClipId: "", unsupportedLocalClips: new Set(), localLoadSeq: 0,
   loopBounds: null, pollTimer: null,
-  geminiActiveCount: 0, geminiQueue: [], inflightEscalations: new Map()
+  jobsSummary: { running: 0, running_web: 0, running_video: 0, queued: 0, queued_web: 0, queued_video: 0, in_process_total: 0, completed: 0, errors: 0, completed_seq: 0, version: 0 },
+  activeByClip: {}, inProcessFilter: "all", inProcessModeFilter: "all",
+  jobsPollTimer: null, lastSeenCompletedSeq: 0, pendingRefreshAfterEdit: false
 };
 
-function runEscalationTask(jobKey, taskFn) {
-  if (state.inflightEscalations.has(jobKey)) return;
-  state.inflightEscalations.set(jobKey, state.geminiActiveCount >= MAX_CONCURRENT_GEMINI ? "queued" : "running");
-  renderRows();
-  const pump = () => {
-    while (state.geminiActiveCount < MAX_CONCURRENT_GEMINI && state.geminiQueue.length > 0) {
-      const next = state.geminiQueue.shift();
-      state.geminiActiveCount += 1;
-      state.inflightEscalations.set(next.jobKey, "running");
-      renderRows();
-      Promise.resolve().then(next.taskFn).finally(() => {
-        state.geminiActiveCount -= 1;
-        state.inflightEscalations.delete(next.jobKey);
+async function enqueueEscalations(payload, openInProcessOnBatch = false) {
+  const key = document.getElementById("inpApiKey").value.trim();
+  const res = await api("/api/queue-escalations", "POST", { ...payload, api_key: key });
+  applyJobsSnapshot(res.jobs_snapshot);
+  ensureJobsPolling();
+  return res;
+}
+
+function applyJobsSnapshot(snap) {
+  if (!snap) return;
+  state.jobsSummary = snap.summary || state.jobsSummary;
+  state.activeByClip = snap.active_by_clip || {};
+  state.counts.in_process = state.jobsSummary.in_process_total || 0;
+  updateBatchButtonsState();
+  renderViewTabs(state.counts);
+}
+
+function updateBatchButtonsState() {
+  const bWeb = document.getElementById("btnWebPropose");
+  const bVid = document.getElementById("btnVideoPropose");
+  if (bWeb) {
+    bWeb.hidden = (state.topic !== "people");
+    const wActive = (state.jobsSummary.running_web || 0) + (state.jobsSummary.queued_web || 0);
+    bWeb.textContent = wActive > 0 ? `🌐 Web (+15 · ${wActive} active)` : "🌐 Web (+15)";
+  }
+  if (bVid) {
+    const vActive = (state.jobsSummary.running_video || 0) + (state.jobsSummary.queued_video || 0);
+    bVid.textContent = vActive > 0 ? `✨ Video (+15 · ${vActive} active)` : "✨ Video (+15)";
+  }
+}
+
+function ensureJobsPolling() {
+  if (state.jobsPollTimer) return;
+  state.jobsPollTimer = setInterval(async () => {
+    try {
+      const snap = await api("/api/jobs");
+      const prevSeq = state.lastSeenCompletedSeq;
+      const prevTotal = state.jobsSummary.in_process_total || 0;
+      applyJobsSnapshot(snap);
+      const newSeq = state.jobsSummary.completed_seq || 0;
+      const nowTotal = state.jobsSummary.in_process_total || 0;
+
+      if (newSeq !== prevSeq || state.view === "in_process") {
+        state.lastSeenCompletedSeq = newSeq;
+        if (state.editingKey !== null) {
+          state.pendingRefreshAfterEdit = true;
+        } else {
+          await fetchItems();
+        }
+      } else if (state.editingKey === null) {
         renderRows();
-        pump();
-      });
-    }
-  };
-  state.geminiQueue.push({ jobKey, taskFn });
-  pump();
+      }
+
+      if (nowTotal === 0 && prevTotal === 0 && state.view !== "in_process") {
+        clearInterval(state.jobsPollTimer);
+        state.jobsPollTimer = null;
+      }
+    } catch (_) {}
+  }, 1200);
 }
 
 window.onYouTubeIframeAPIReady = function() { state.ytReady = true; };
@@ -503,9 +561,10 @@ function renderTopicSwitcher() {
     const b = document.createElement("button");
     b.className = state.topic === tKey ? "active-topic" : "";
     b.textContent = `${meta.emoji} ${meta.label}`;
-    b.onclick = () => { state.topic = tKey; state.focusIdx = 0; state.editingKey = null; refreshCatalogDatalist(); fetchItems(); };
+    b.onclick = () => { state.topic = tKey; state.focusIdx = 0; state.editingKey = null; updateBatchButtonsState(); refreshCatalogDatalist(); fetchItems(); };
     wrap.appendChild(b);
   });
+  updateBatchButtonsState();
 }
 
 function refreshCatalogDatalist() {
@@ -521,11 +580,17 @@ function refreshCatalogDatalist() {
 
 function renderViewTabs(counts) {
   const wrap = document.getElementById("viewTabs");
+  const s = state.jobsSummary || {};
+  const activeCnt = s.in_process_total || 0;
+  const inProcLabel = activeCnt > 0
+    ? `⏳ In Process (${s.running || 0} run · ${s.queued || 0} queue)`
+    : `⏳ In Process (${(s.completed || 0) + (s.errors || 0) > 0 ? "0 active · " + ((s.completed || 0) + (s.errors || 0)) + " done" : "0"})`;
   const defs = [
     ["pending", `Pending Proposals (${counts.pending || 0})`],
     ["green", `🟢 High Conf (${counts.green || 0})`],
     ["yellow", `🟡 Partnership/Rule (${counts.yellow || 0})`],
     ["amber", `🟠 Needs Review (${counts.amber || 0})`],
+    ["in_process", inProcLabel],
     ["unreviewed_clips", `Unreviewed Clips (${counts.unreviewed_clips || 0})`],
     ["partial_clips", `◐ Partial Clips (${counts.partial_clips || 0})`],
     ["approved", `✓ Approved (${counts.approved || 0})`]
@@ -533,9 +598,14 @@ function renderViewTabs(counts) {
   wrap.innerHTML = "";
   defs.forEach(([vKey, lbl]) => {
     const b = document.createElement("button");
-    b.className = "tab-btn" + (state.view === vKey ? " active" : "");
+    const liveCls = (vKey === "in_process" && activeCnt > 0) ? " tab-live" : "";
+    b.className = "tab-btn" + liveCls + (state.view === vKey ? " active" : "");
     b.textContent = lbl;
-    b.onclick = () => { state.view = vKey; state.focusIdx = 0; fetchItems(); };
+    b.onclick = () => {
+      state.view = vKey; state.focusIdx = 0;
+      if (vKey === "in_process") ensureJobsPolling();
+      fetchItems();
+    };
     wrap.appendChild(b);
   });
   document.getElementById("btnApply").textContent = `💾 Apply Approved (${state.approvedUnappliedTotal})`;
@@ -557,18 +627,100 @@ function queuedStubInfo(slug) {
   return (state.queuedStubs && state.queuedStubs[slug]) || null;
 }
 
+function renderInProcessPanel(cont) {
+  const s = state.jobsSummary || {};
+  const panel = document.createElement("div");
+  panel.className = "job-panel";
+
+  const statsDiv = document.createElement("div");
+  statsDiv.className = "row-flex";
+  statsDiv.innerHTML =
+    `<strong>⏳ Queue Monitor</strong>` +
+    `<span class="pill" style="background:rgba(124,58,237,0.25);color:#ddd6fe;border:1px solid #8b5cf6;">🔄 Running: ${s.running || 0} (${s.running_video || 0} ✨ Video · ${s.running_web || 0} 🌐 Web)</span>` +
+    `<span class="pill pill-queued">⏳ Queued: ${s.queued || 0} (${s.queued_video || 0} ✨ Video · ${s.queued_web || 0} 🌐 Web)</span>` +
+    `<span class="pill pill-cat">✓ Completed: ${s.completed || 0}</span>` +
+    ((s.errors || 0) > 0 ? `<span class="pill" style="background:var(--red-bg);color:#fecaca;border:1px solid #dc2626;">⚠ Errors: ${s.errors}</span>` : "");
+  panel.appendChild(statsDiv);
+
+  const ctrls = document.createElement("div");
+  ctrls.className = "row-flex";
+
+  [["all", "All Modes"], ["video", "✨ Video"], ["web", "🌐 Web"]].forEach(([mKey, mLbl]) => {
+    const mb = document.createElement("button");
+    mb.style.fontSize = "11.5px"; mb.style.padding = "3px 8px";
+    if (state.inProcessModeFilter === mKey) mb.className = "active-topic";
+    mb.textContent = mLbl;
+    mb.onclick = () => { state.inProcessModeFilter = mKey; renderRows(); };
+    ctrls.appendChild(mb);
+  });
+
+  [["all", "Active + Done"], ["active", "Active Only"]].forEach(([fKey, fLbl]) => {
+    const fb = document.createElement("button");
+    fb.style.fontSize = "11.5px"; fb.style.padding = "3px 8px";
+    if (state.inProcessFilter === fKey) fb.className = "active-topic";
+    fb.textContent = fLbl;
+    fb.onclick = () => { state.inProcessFilter = fKey; renderRows(); };
+    ctrls.appendChild(fb);
+  });
+
+  if ((s.queued || 0) > 0) {
+    const bCancelAll = document.createElement("button");
+    bCancelAll.className = "btn-reject"; bCancelAll.style.fontSize = "11.5px";
+    bCancelAll.textContent = `✕ Cancel Queued (${s.queued})`;
+    bCancelAll.onclick = async () => {
+      const res = await api("/api/jobs/cancel", "POST", { cancel_all_queued: true });
+      applyJobsSnapshot(res.jobs_snapshot);
+      showBanner(`Cancelled ${res.cancelled} queued item(s).`);
+      await fetchItems();
+    };
+    ctrls.appendChild(bCancelAll);
+  }
+  if ((s.completed || 0) + (s.errors || 0) > 0) {
+    const bClear = document.createElement("button");
+    bClear.style.fontSize = "11.5px";
+    bClear.textContent = "🧹 Clear Finished";
+    bClear.onclick = async () => {
+      const res = await api("/api/jobs/cancel", "POST", { clear_finished: true });
+      applyJobsSnapshot(res.jobs_snapshot);
+      await fetchItems();
+    };
+    ctrls.appendChild(bClear);
+  }
+  panel.appendChild(ctrls);
+  cont.appendChild(panel);
+}
+
 function renderRows() {
   const cont = document.getElementById("rowsList");
   cont.innerHTML = "";
-  if (!state.items.length) {
-    cont.innerHTML = `<p style="color:var(--muted);">No items in this view. Click <strong>⚡ Propose Missing</strong> above or switch filter tabs.</p>`;
+  if (state.view === "in_process") {
+    renderInProcessPanel(cont);
+  }
+  let visibleItems = state.items;
+  if (state.view === "in_process") {
+    visibleItems = state.items.filter(it => {
+      const ji = it.job_info || {};
+      if (state.inProcessModeFilter !== "all" && ji.mode !== state.inProcessModeFilter) return false;
+      if (state.inProcessFilter === "active" && ji.status !== "running" && ji.status !== "queued") return false;
+      return true;
+    });
+  }
+  state.visibleItems = visibleItems;
+  if (!visibleItems.length) {
+    const emptyMsg = state.view === "in_process"
+      ? `No matching jobs in queue. Click <strong>🌐 Web (+15)</strong> or <strong>✨ Video (+15)</strong> in the top bar (multiple clicks queue additional non-overlapping batches).`
+      : `No items in this view. Click <strong>⚡ Propose Missing</strong> above or switch filter tabs.`;
+    const p = document.createElement("p");
+    p.style.color = "var(--muted)";
+    p.innerHTML = emptyMsg;
+    cont.appendChild(p);
     return;
   }
-  if (state.focusIdx >= state.items.length) state.focusIdx = Math.max(0, state.items.length - 1);
+  if (state.focusIdx >= visibleItems.length) state.focusIdx = Math.max(0, visibleItems.length - 1);
 
-  const defaultMode = (state.topicsMeta[state.topic] || {}).default_mode || "whole_clip";
-
-  state.items.forEach((it, idx) => {
+  visibleItems.forEach((it, idx) => {
+    const rowTopic = it.item_topic || state.topic;
+    const defaultMode = (state.topicsMeta[rowTopic] || {}).default_mode || "whole_clip";
     const row = document.createElement("div");
     row.className = `card-row dec-${it.decision || 'pending'}` + (idx === state.focusIdx ? " focused" : "");
     row.onclick = () => { state.focusIdx = idx; highlightFocus(); };
@@ -596,6 +748,40 @@ function renderRows() {
     const cDiv = document.createElement("div");
     const eff = it.effective_payload || {};
     const sig = it.signals || {};
+    const liveJob = it.job_info || state.activeByClip[`${it.clip_id}:${rowTopic}`] || null;
+
+    if (liveJob && (state.view === "in_process" || liveJob.status === "running" || liveJob.status === "queued")) {
+      const jStrip = document.createElement("div");
+      const mLabel = liveJob.mode === "web" ? "🌐 Web Results" : "✨ Gemini Video";
+      const tBadge = rowTopic !== state.topic ? ` · ${state.topicsMeta[rowTopic]?.emoji || ""} ${rowTopic}` : "";
+      jStrip.className = `job-strip job-strip-${liveJob.status}`;
+      const leftSpan = document.createElement("span");
+      if (liveJob.status === "running") {
+        leftSpan.textContent = `🔄 Running ${mLabel}${tBadge} · ${Math.max(0, Math.round(liveJob.elapsed_sec || 0))}s elapsed`;
+      } else if (liveJob.status === "queued") {
+        leftSpan.textContent = `⏳ Queued #${liveJob.queue_pos || "?"} · ${mLabel}${tBadge}`;
+      } else if (liveJob.status === "completed") {
+        const summaryTxt = liveJob.result_note ? ` — ${liveJob.result_note}` : "";
+        leftSpan.textContent = `✓ Finished ${mLabel}${tBadge} in ${(liveJob.duration_sec || 0).toFixed(1)}s${summaryTxt}`;
+      } else if (liveJob.status === "error") {
+        leftSpan.textContent = `⚠ Error (${mLabel}${tBadge}): ${liveJob.error || "failed"}`;
+      }
+      jStrip.appendChild(leftSpan);
+
+      if (liveJob.status === "queued" && liveJob.job_id) {
+        const bDeq = document.createElement("button");
+        bDeq.textContent = "✕ Dequeue";
+        bDeq.style.padding = "1px 7px"; bDeq.style.fontSize = "11px";
+        bDeq.onclick = async (ev) => {
+          ev.stopPropagation();
+          const res = await api("/api/jobs/cancel", "POST", { job_id: liveJob.job_id });
+          applyJobsSnapshot(res.jobs_snapshot);
+          await fetchItems();
+        };
+        jStrip.appendChild(bDeq);
+      }
+      cDiv.appendChild(jStrip);
+    }
 
     const tl = document.createElement("div");
     tl.className = "title-line"; tl.textContent = it.title;
@@ -617,44 +803,44 @@ function renderRows() {
     const tagsDiv = document.createElement("div");
     tagsDiv.className = "row-flex";
     const segs = eff.segments || [];
-    const globalTags = state.topic === "events"
+    const globalTags = rowTopic === "events"
       ? (eff.global?.event ? [eff.global.event] : [])
-      : ((eff.global && eff.global[state.topic]) || []);
+      : ((eff.global && eff.global[rowTopic]) || []);
 
     if (segs.length > 0) {
       segs.forEach(sg => {
-        const tg = (sg[state.topic] || [])[0] || "untagged";
-        const inCat = isInCatalog(state.topic, tg);
+        const tg = (sg[rowTopic] || [])[0] || "untagged";
+        const inCat = isInCatalog(rowTopic, tg);
         const qInfo = !inCat ? queuedStubInfo(tg) : null;
         const cls = inCat ? "pill-cat" : (qInfo ? "pill-queued" : "pill-stub");
-        const icon = inCat ? (state.topicsMeta[state.topic]?.emoji || "🟢") : (qInfo ? "🔵 Queued:" : "🆕");
+        const icon = inCat ? (state.topicsMeta[rowTopic]?.emoji || "🟢") : (qInfo ? "🔵 Queued:" : "🆕");
         tagsDiv.innerHTML += `<span class="pill ${cls}">${icon} ${tg}</span>` +
           `<span>⏱ <strong>${sg.start_time} – ${sg.end_time}</strong></span>`;
       });
     } else if (globalTags.length > 0) {
       globalTags.forEach(slug => {
-        const inCat = isInCatalog(state.topic, slug);
+        const inCat = isInCatalog(rowTopic, slug);
         const qInfo = !inCat ? queuedStubInfo(slug) : null;
         const sp = document.createElement("span");
         if (inCat) {
           sp.className = "pill pill-cat";
-          sp.title = `Already in site (_${state.topic}/${slug}.md)`;
-          sp.textContent = `🟢 ${tagTitle(state.topic, slug, eff)} (${slug})`;
+          sp.title = `Already in site (_${rowTopic}/${slug}.md)`;
+          sp.textContent = `🟢 ${tagTitle(rowTopic, slug, eff)} (${slug})`;
         } else if (qInfo) {
           sp.className = "pill pill-queued";
           sp.title = `Already approved in Apply queue (${qInfo.clip_count} clip(s), e.g. ${qInfo.sample_clip}) — stub will be created once on Apply`;
-          sp.textContent = `🔵 Queued: ${tagTitle(state.topic, slug, eff)} (${slug})`;
+          sp.textContent = `🔵 Queued: ${tagTitle(rowTopic, slug, eff)} (${slug})`;
         } else {
           sp.className = "pill pill-stub";
-          sp.title = `New stub — will create _${state.topic}/${slug}.md when approved and applied`;
-          sp.textContent = `🆕 ${tagTitle(state.topic, slug, eff)} (${slug})`;
+          sp.title = `New stub — will create _${rowTopic}/${slug}.md when approved and applied`;
+          sp.textContent = `🆕 ${tagTitle(rowTopic, slug, eff)} (${slug})`;
         }
         tagsDiv.appendChild(sp);
       });
     } else if (it.scope_kind === "verify_empty") {
-      tagsDiv.innerHTML = `<span class="pill pill-empty">∅ Verified 0 ${state.topic} tags → review_status.${state.topic}: complete</span>`;
+      tagsDiv.innerHTML = `<span class="pill pill-empty">∅ Verified 0 ${rowTopic} tags → review_status.${rowTopic}: complete</span>`;
     } else {
-      tagsDiv.innerHTML = `<span style="color:#fdba74;">No ${state.topic} tags proposed yet — press E to tag, N for None→Complete, or ✨ Gemini</span>`;
+      tagsDiv.innerHTML = `<span style="color:#fdba74;">No ${rowTopic} tags proposed yet — press E to tag, N for None→Complete, or ✨ Gemini</span>`;
     }
     cDiv.appendChild(tagsDiv);
 
@@ -869,58 +1055,63 @@ function renderRows() {
     const r2 = document.createElement("div"); r2.className = "row-flex";
     const bEd = document.createElement("button");
     bEd.textContent = "✎ Edit (E)";
-    bEd.onclick = (ev) => { ev.stopPropagation(); state.editingKey = (state.editingKey === it.row_key ? null : it.row_key); renderRows(); };
+    bEd.onclick = (ev) => {
+      ev.stopPropagation();
+      const closing = (state.editingKey === it.row_key);
+      state.editingKey = closing ? null : it.row_key;
+      if (closing && state.pendingRefreshAfterEdit) {
+        state.pendingRefreshAfterEdit = false;
+        fetchItems();
+      } else {
+        renderRows();
+      }
+    };
 
     const bRej = document.createElement("button");
     bRej.className = "btn-reject"; bRej.textContent = "✕ Reject (R)";
     bRej.onclick = (ev) => { ev.stopPropagation(); decideRow(it, "rejected", "unreviewed", "false_positive_or_wrong"); };
 
+    const activeJob = state.activeByClip[`${it.clip_id}:${rowTopic}`] || null;
     let bWeb = null;
-    if (state.topic === "people") {
-      const webJobKey = `${it.clip_id}:${state.topic}:web`;
-      const webStatus = state.inflightEscalations.get(webJobKey);
+    if (rowTopic === "people") {
+      const webActive = activeJob && activeJob.mode === "web" ? activeJob : null;
       bWeb = document.createElement("button");
       bWeb.className = "btn-gemini"; bWeb.style.fontSize = "11.5px";
-      bWeb.disabled = Boolean(webStatus);
-      bWeb.textContent = webStatus === "queued" ? "⏳ Queued…" : (webStatus === "running" ? "⏳…" : "🌐 Results");
-      bWeb.title = "Search official event website & posted competition results via Gemini Google Search";
-      bWeb.onclick = (ev) => {
+      bWeb.disabled = Boolean(activeJob);
+      bWeb.textContent = webActive
+        ? (webActive.status === "running" ? "🔄 Web…" : `⏳ #${webActive.queue_pos || ""}`)
+        : "🌐 Results";
+      bWeb.title = "Queue this clip for official event website & posted competition results search";
+      bWeb.onclick = async (ev) => {
         ev.stopPropagation();
-        const topicSnap = state.topic;
-        runEscalationTask(webJobKey, async () => {
-          try {
-            const key = document.getElementById("inpApiKey").value.trim();
-            const res = await api("/api/escalate-clip", "POST", { clip_id: it.clip_id, topic: topicSnap, escalate: "web", api_key: key });
-            showBanner(`Checked web competition results for ${it.clip_id} (${res.proposals_written} proposal updated).`);
-            await fetchItems();
-          } catch (err) {
-            showBanner("Web results lookup error: " + err.message);
-          }
-        });
+        try {
+          const res = await enqueueEscalations({ clip_ids: [it.clip_id], topic: rowTopic, mode: "web" });
+          if (res.queued_added > 0) showBanner(`Queued ${it.clip_id} for 🌐 Web Results.`);
+          renderRows();
+        } catch (err) {
+          showBanner("Web results lookup error: " + err.message);
+        }
       };
     }
 
-    const gemJobKey = `${it.clip_id}:${state.topic}:video`;
-    const gemStatus = state.inflightEscalations.get(gemJobKey);
+    const vidActive = activeJob && activeJob.mode === "video" ? activeJob : null;
     const bGem = document.createElement("button");
     bGem.className = "btn-gemini"; bGem.style.fontSize = "11.5px";
-    bGem.disabled = Boolean(gemStatus);
-    const defaultGemLbl = state.topic === "people" ? "✨ Video" : "✨ Gemini";
-    bGem.textContent = gemStatus === "queued" ? "⏳ Queued…" : (gemStatus === "running" ? "⏳…" : defaultGemLbl);
-    bGem.title = state.topic === "people" ? "Inspect YouTube video intro (MC audio + lower-thirds) & web competition results via Gemini" : "Inspect YouTube video via Gemini";
-    bGem.onclick = (ev) => {
+    bGem.disabled = Boolean(activeJob);
+    const defaultGemLbl = rowTopic === "people" ? "✨ Video" : "✨ Gemini";
+    bGem.textContent = vidActive
+      ? (vidActive.status === "running" ? "🔄 Video…" : `⏳ #${vidActive.queue_pos || ""}`)
+      : defaultGemLbl;
+    bGem.title = rowTopic === "people" ? "Queue this clip for Gemini Hydrogen YouTube video intro & web results check" : "Queue this clip for Gemini YouTube video inspection";
+    bGem.onclick = async (ev) => {
       ev.stopPropagation();
-      const topicSnap = state.topic;
-      runEscalationTask(gemJobKey, async () => {
-        try {
-          const key = document.getElementById("inpApiKey").value.trim();
-          const res = await api("/api/escalate-clip", "POST", { clip_id: it.clip_id, topic: topicSnap, escalate: "video", api_key: key });
-          showBanner(`Gemini updated ${res.proposals_written} ${topicSnap} proposal(s) on ${it.clip_id}.`);
-          await fetchItems();
-        } catch (err) {
-          showBanner("Gemini error: " + err.message);
-        }
-      });
+      try {
+        const res = await enqueueEscalations({ clip_ids: [it.clip_id], topic: rowTopic, mode: "video" });
+        if (res.queued_added > 0) showBanner(`Queued ${it.clip_id} for ${defaultGemLbl}.`);
+        renderRows();
+      } catch (err) {
+        showBanner("Gemini error: " + err.message);
+      }
     };
 
     r2.appendChild(bEd);
@@ -961,7 +1152,7 @@ function highlightFocus() {
 
 async function decideRow(it, decision, reviewStatus, reasonCode = null) {
   const res = await api("/api/decide", "POST", {
-    proposal_key: it.proposal_key, clip_id: it.clip_id, topic: state.topic,
+    proposal_key: it.proposal_key, clip_id: it.clip_id, topic: it.item_topic || state.topic,
     decision, review_status: reviewStatus, reason_code: reasonCode
   });
   if (res.auto_upgraded > 0) showBanner(`Learned partnership & auto-upgraded ${res.auto_upgraded} pending sibling clip(s)!`);
@@ -970,7 +1161,7 @@ async function decideRow(it, decision, reviewStatus, reasonCode = null) {
 
 async function confirmEmptyComplete(it) {
   await api("/api/edit", "POST", {
-    proposal_key: it.proposal_key, clip_id: it.clip_id, topic: state.topic,
+    proposal_key: it.proposal_key, clip_id: it.clip_id, topic: it.item_topic || state.topic,
     mode: "verify_empty", values: [], review_status: "complete", approve_now: true
   });
   await fetchItems();
@@ -978,34 +1169,43 @@ async function confirmEmptyComplete(it) {
 
 async function saveEditWholeClip(it, values, reviewStatus, approveNow = false) {
   const res = await api("/api/edit", "POST", {
-    proposal_key: it.proposal_key, clip_id: it.clip_id, topic: state.topic,
+    proposal_key: it.proposal_key, clip_id: it.clip_id, topic: it.item_topic || state.topic,
     mode: "whole_clip", values, review_status: reviewStatus, approve_now: approveNow
   });
   state.editingKey = null;
+  state.pendingRefreshAfterEdit = false;
   if (res.auto_upgraded > 0) showBanner(`Learned partnership & auto-upgraded ${res.auto_upgraded} pending sibling clip(s)!`);
   await fetchItems();
 }
 
 async function saveEditSegment(it, tagVal, startStr, endStr, reviewStatus, approveNow = false) {
   await api("/api/edit", "POST", {
-    proposal_key: it.proposal_key, clip_id: it.clip_id, topic: state.topic,
+    proposal_key: it.proposal_key, clip_id: it.clip_id, topic: it.item_topic || state.topic,
     mode: "segment_window", tag: tagVal, start_time: startStr, end_time: endStr, review_status: reviewStatus, approve_now: approveNow
   });
   state.editingKey = null;
+  state.pendingRefreshAfterEdit = false;
   await fetchItems();
 }
 
 document.addEventListener("keydown", (e) => {
   if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
-  const cur = state.items[state.focusIdx];
+  const vis = state.visibleItems || state.items;
+  const cur = vis[state.focusIdx];
   if (!cur) return;
-  if (e.key === "j" || e.key === "ArrowDown") { e.preventDefault(); state.focusIdx = Math.min(state.items.length - 1, state.focusIdx + 1); highlightFocus(); }
+  if (e.key === "j" || e.key === "ArrowDown") { e.preventDefault(); state.focusIdx = Math.min(vis.length - 1, state.focusIdx + 1); highlightFocus(); }
   else if (e.key === "k" || e.key === "ArrowUp") { e.preventDefault(); state.focusIdx = Math.max(0, state.focusIdx - 1); highlightFocus(); }
   else if (e.key === " ") { e.preventDefault(); loadInYtDock(cur); }
   else if (e.key === "a" || e.key === "A") { e.preventDefault(); decideRow(cur, "accepted", "complete"); }
   else if (e.key === "p" || e.key === "P") { e.preventDefault(); decideRow(cur, "accepted", "partial"); }
   else if (e.key === "n" || e.key === "N") { e.preventDefault(); confirmEmptyComplete(cur); }
-  else if (e.key === "e" || e.key === "E") { e.preventDefault(); state.editingKey = (state.editingKey === cur.row_key ? null : cur.row_key); renderRows(); }
+  else if (e.key === "e" || e.key === "E") {
+    e.preventDefault();
+    const closing = (state.editingKey === cur.row_key);
+    state.editingKey = closing ? null : cur.row_key;
+    if (closing && state.pendingRefreshAfterEdit) { state.pendingRefreshAfterEdit = false; fetchItems(); }
+    else renderRows();
+  }
   else if (e.key === "r" || e.key === "R") { e.preventDefault(); decideRow(cur, "rejected", "unreviewed", "manual_reject"); }
 });
 
@@ -1034,24 +1234,35 @@ document.getElementById("btnFetchYtDesc").onclick = async () => {
   }
 };
 
-document.getElementById("btnWebPropose").onclick = async () => {
-  const btn = document.getElementById("btnWebPropose");
-  btn.disabled = true; btn.textContent = "⏳ Searching Results…";
+async function queueBatchMode(mode) {
+  const mLabel = mode === "web" ? "🌐 Web Results" : "✨ Gemini Video";
   try {
-    const key = document.getElementById("inpApiKey").value.trim();
-    const res = await api("/api/propose", "POST", {
-      topic: state.topic, event_id: state.event || null, scope: state.scope || null,
-      escalate: "web", limit: 15, api_key: key
+    const res = await enqueueEscalations({
+      topic: state.topic, mode, limit: 15,
+      event_id: state.event || null, scope: state.scope || null
     });
-    showBanner(`Checked event competition results across ${res.clips_processed} clip(s) (${res.proposals_written} updated).`);
-    state.view = "pending";
-    await fetchItems();
+    const s = res.jobs_snapshot?.summary || {};
+    if (res.queued_added > 0) {
+      showBanner(
+        `Queued ${res.queued_added} unique ${state.topic} clip(s) for ${mLabel} ` +
+        `(${s.running || 0} running, ${s.queued || 0} queued · ${res.remaining_eligible} more eligible). ` +
+        `Click again to queue another batch or open ⏳ In Process.`
+      );
+    } else {
+      showBanner(
+        `No additional unqueued eligible ${state.topic} clips remaining for ${mLabel} in current filter ` +
+        `(${s.running || 0} running, ${s.queued || 0} queued).`
+      );
+    }
+    if (state.view === "in_process") await fetchItems();
+    else renderRows();
   } catch (err) {
-    showBanner("Web results batch error: " + err.message);
-  } finally {
-    btn.disabled = false; btn.textContent = "🌐 Web Results (15)";
+    showBanner(`${mLabel} batch error: ` + err.message);
   }
-};
+}
+
+document.getElementById("btnWebPropose").onclick = () => queueBatchMode("web");
+document.getElementById("btnVideoPropose").onclick = () => queueBatchMode("video");
 
 document.getElementById("btnBulkGreen").onclick = async () => {
   const keys = state.items
@@ -1073,11 +1284,18 @@ async function fetchItems() {
   const qs = new URLSearchParams({ topic: state.topic, view: state.view, event: state.event, scope: state.scope });
   const data = await api("/api/items?" + qs.toString());
   state.items = data.items;
+  state.counts = data.counts || {};
   state.queuedStubs = data.queued_stubs || {};
   state.approvedUnappliedTotal = data.approved_unapplied_total;
+  if (data.jobs_snapshot) {
+    state.jobsSummary = data.jobs_snapshot.summary || state.jobsSummary;
+    state.activeByClip = data.jobs_snapshot.active_by_clip || {};
+    state.lastSeenCompletedSeq = state.jobsSummary.completed_seq || 0;
+    if ((state.jobsSummary.in_process_total || 0) > 0) ensureJobsPolling();
+  }
   refreshCatalogDatalist();
   renderTopicSwitcher();
-  renderViewTabs(data.counts);
+  renderViewTabs(state.counts);
   renderRows();
 }
 
@@ -1482,6 +1700,563 @@ def format_lan_access_urls(host: str, port: int, token: str | None) -> list[str]
     return [f"http://{addr}:{port}{suffix}" for addr in targets]
 
 
+def _execute_clip_escalation(
+    conn: sqlite3.Connection,
+    *,
+    repo_root: Path,
+    clip_id: str,
+    topic: str,
+    esc_mode: str,
+    api_key: str,
+    allow_overwrite_rejected: bool = False,
+) -> dict[str, Any]:
+    """Run a single clip escalation (`web`, `video`, or `decisions`) and persist non-clobbering proposals."""
+    gem = GeminiValidator(conn, api_key)
+    ks = load_knowledge_store(repo_root)
+
+    row = conn.execute(
+        """
+        SELECT c.*, cts.review_status, cts.whole_clip_tags_json, cts.segment_tag_count,
+               COALESCE(ym.description, '') AS yt_description
+        FROM clips c
+        JOIN clip_topic_status cts ON cts.clip_id = c.clip_id AND cts.topic = ?
+        LEFT JOIN yt_metadata ym ON ym.youtube_id = c.youtube_id
+        WHERE c.clip_id = ?
+        """,
+        (topic, clip_id),
+    ).fetchone()
+    if not row:
+        raise ValueError(f"Clip {clip_id!r} not found.")
+
+    from scripts.tagging.topics.aerials import propose_aerials_for_clip
+    from scripts.tagging.topics.catalog_topic import propose_catalog_topic_for_clip
+    from scripts.tagging.topics.people import propose_people_for_clip
+
+    if topic == "people":
+        all_c = [dict(r) for r in conn.execute("SELECT clip_id, title, event_id FROM clips").fetchall()]
+        bootstrap_archive_people(all_c, ks)
+        drafts = propose_people_for_clip(dict(row), ks, repo_root=repo_root, escalate=esc_mode, gemini=gem)
+    elif topic == "aerials":
+        drafts = propose_aerials_for_clip(dict(row), ks, repo_root=repo_root, escalate="video", gemini=gem)
+    else:
+        drafts = propose_catalog_topic_for_clip(
+            dict(row), ks, topic=topic, repo_root=repo_root, escalate="video", gemini=gem
+        )
+
+    written = 0
+    note_parts: list[str] = []
+    with conn:
+        for d in drafts:
+            overwrite = False
+            if allow_overwrite_rejected:
+                cur_p = conn.execute(
+                    "SELECT decision, revised_payload_json FROM proposals WHERE proposal_key = ?",
+                    (d.proposal_key,),
+                ).fetchone()
+                # Never overwrite human-accepted/revised items or staged drafts; allow explicit single-row retry on rejected
+                if cur_p and cur_p["decision"] == "rejected" and cur_p["revised_payload_json"] is None:
+                    overwrite = True
+            if upsert_proposal(
+                conn,
+                proposal_key=d.proposal_key,
+                clip_id=d.clip_id,
+                topic=d.topic,
+                scope_kind=d.scope_kind,
+                tier=d.tier,
+                rung_used=d.rung_used,
+                confidence=d.confidence,
+                proposed_payload=d.proposed_payload,
+                signals=d.signals,
+                window_start_sec=d.window_start_sec,
+                window_end_sec=d.window_end_sec,
+                proposed_review_status=d.proposed_review_status,
+                overwrite_reviewed=overwrite,
+            ):
+                written += 1
+            g_tags = ((d.proposed_payload.get("global") or {}).get(topic)) or []
+            segs = d.proposed_payload.get("segments") or []
+            if g_tags:
+                note_parts.append(f"{d.tier.replace('_', ' ')}: {', '.join(str(x) for x in g_tags)}")
+            elif segs:
+                note_parts.append(f"{len(segs)} segment(s)")
+            elif d.scope_kind == "verify_empty":
+                note_parts.append("0 tags (complete)")
+
+    return {
+        "proposals_written": written,
+        "drafts_count": len(drafts),
+        "result_note": "; ".join(note_parts[:2]) if note_parts else ("no new tags" if drafts else "skipped"),
+    }
+
+
+class EscalationJobManager:
+    """
+    Bounded server-side background queue for `🌐 Web` and `✨ Gemini Video` escalations.
+    Guarantees atomic non-overlapping clip selection across repeated `+15` batch clicks
+    and keeps browser HTTP/1.x connections completely free during execution.
+    """
+
+    MAX_FINISHED_HISTORY = 200
+
+    def __init__(self, db_path: Path, repo_root: Path, *, max_workers: int = 3) -> None:
+        self.db_path = db_path
+        self.repo_root = repo_root
+        self.max_workers = max(1, int(max_workers))
+        self._lock = threading.Lock()
+        self._cond = threading.Condition(self._lock)
+        self._queue: deque[str] = deque()
+        self._jobs: dict[str, dict[str, Any]] = {}
+        self._active_clips: dict[tuple[str, str], str] = {}
+        self._dispatched_by_mode: set[tuple[str, str, str]] = set()
+        self._next_id = 1
+        self._version = 0
+        self._completed_seq = 0
+        self._workers_started = False
+        self._stopped = False
+
+    def _ensure_workers_started(self) -> None:
+        if self._workers_started:
+            return
+        self._workers_started = True
+        for idx in range(self.max_workers):
+            t = threading.Thread(
+                target=self._worker_loop,
+                name=f"tagging-gemini-worker-{idx + 1}",
+                daemon=True,
+            )
+            t.start()
+
+    def shutdown(self) -> None:
+        with self._cond:
+            self._stopped = True
+            self._cond.notify_all()
+
+    def _prune_history_locked(self) -> None:
+        finished = [
+            j
+            for j in self._jobs.values()
+            if j["status"] in ("completed", "error", "cancelled")
+        ]
+        if len(finished) > self.MAX_FINISHED_HISTORY:
+            finished.sort(key=lambda x: float(x.get("finished_at") or 0.0))
+            for stale in finished[: len(finished) - self.MAX_FINISHED_HISTORY]:
+                self._jobs.pop(stale["job_id"], None)
+
+    def _enqueue_clips_locked(
+        self,
+        *,
+        clip_ids: list[str],
+        topic: str,
+        mode: str,
+        api_key: str,
+        source: str,
+    ) -> int:
+        added = 0
+        now_ts = time.time()
+        for cid in clip_ids:
+            active_key = (cid, topic)
+            mode_key = (cid, topic, mode)
+            if active_key in self._active_clips:
+                continue
+            if source == "batch" and mode_key in self._dispatched_by_mode:
+                continue
+            job_id = f"job-{self._next_id}"
+            self._next_id += 1
+            self._jobs[job_id] = {
+                "job_id": job_id,
+                "clip_id": cid,
+                "topic": topic,
+                "mode": mode,
+                "source": source,
+                "status": "queued",
+                "queued_at": now_ts,
+                "started_at": None,
+                "finished_at": None,
+                "duration_sec": None,
+                "result_note": "",
+                "error": None,
+                "_api_key": api_key,
+            }
+            self._queue.append(job_id)
+            self._active_clips[active_key] = job_id
+            self._dispatched_by_mode.add(mode_key)
+            added += 1
+        if added > 0:
+            self._version += 1
+            self._ensure_workers_started()
+            self._cond.notify_all()
+        return added
+
+    def enqueue_single(
+        self,
+        *,
+        clip_id: str,
+        topic: str,
+        mode: str,
+        api_key: str | None,
+    ) -> dict[str, Any]:
+        key = resolve_gemini_api_key(api_key)
+        if not key:
+            raise ValueError("Provide GEMINI_API_KEY in the top bar or environment.")
+        if mode not in ("web", "video"):
+            mode = "video"
+        if mode == "web" and topic != "people":
+            raise ValueError("Web competition results search is only supported for the People topic.")
+        with self._cond:
+            added = self._enqueue_clips_locked(
+                clip_ids=[clip_id],
+                topic=topic,
+                mode=mode,
+                api_key=key,
+                source="single",
+            )
+            snap = self._snapshot_locked()
+        return {"ok": True, "queued_added": added, "remaining_eligible": 0, "jobs_snapshot": snap}
+
+    def enqueue_batch(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        topic: str,
+        mode: str,
+        limit: int = 15,
+        event_id: str | None = None,
+        scope: str | None = None,
+        api_key: str | None = None,
+    ) -> dict[str, Any]:
+        key = resolve_gemini_api_key(api_key)
+        if not key:
+            raise ValueError("Provide GEMINI_API_KEY in the top bar or environment for Gemini batch escalation.")
+        if topic not in TOPICS:
+            raise ValueError(f"Unsupported topic {topic!r}.")
+        if mode not in ("web", "video"):
+            mode = "video"
+        if mode == "web" and topic != "people":
+            raise ValueError("Web competition results search is only supported for the People topic.")
+        batch_lim = max(1, min(200, int(limit or 15)))
+
+        # Auto-seed deterministic Rung-1 proposals for `people` (<0.2s, 0 tokens) when unseeded clips exist
+        if topic == "people":
+            unseeded = conn.execute(
+                """
+                SELECT 1
+                FROM clips c
+                JOIN clip_topic_status cts ON cts.clip_id = c.clip_id AND cts.topic = 'people'
+                LEFT JOIN proposals p ON p.clip_id = c.clip_id AND p.topic = 'people'
+                WHERE cts.review_status = 'unreviewed'
+                  AND cts.whole_clip_tags_json = '[]'
+                  AND c.structural_scope IN ('couple', 'solo', 'multi_spotlight')
+                  AND p.proposal_key IS NULL
+                LIMIT 1
+                """
+            ).fetchone()
+            if unseeded is not None:
+                ks = load_knowledge_store(self.repo_root)
+                run_proposer_for_topic(
+                    conn,
+                    ks,
+                    topic="people",
+                    repo_root=self.repo_root,
+                    event_id=event_id,
+                    scope_filter=scope,
+                    escalate="none",
+                )
+
+        where_clip: list[str] = []
+        params: list[Any] = [topic]
+        if event_id:
+            where_clip.append("c.event_id = ?")
+            params.append(event_id)
+        if scope:
+            where_clip.append("c.structural_scope = ?")
+            params.append(scope)
+        if mode == "video":
+            where_clip.append(
+                "(c.youtube_id IS NOT NULL OR (c.local_backup_relpath IS NOT NULL AND c.local_backup_relpath != ''))"
+            )
+        clip_and = (" AND " + " AND ".join(where_clip)) if where_clip else ""
+
+        candidate_ids: list[str] = []
+        if topic == "people":
+            rows = conn.execute(
+                f"""
+                SELECT p.clip_id, p.tier, p.confidence, p.signals_json
+                FROM proposals p
+                JOIN clips c ON c.clip_id = p.clip_id
+                JOIN clip_topic_status cts ON cts.clip_id = c.clip_id AND cts.topic = p.topic
+                WHERE p.topic = ?
+                  AND p.decision = 'pending'
+                  AND p.revised_payload_json IS NULL
+                  AND cts.review_status = 'unreviewed'
+                  AND cts.whole_clip_tags_json = '[]'
+                  AND p.tier NOT IN ('high_confidence', 'gemini_verified')
+                  {clip_and}
+                ORDER BY CASE WHEN p.tier = 'needs_escalation' THEN 0 ELSE 1 END ASC,
+                         p.confidence ASC,
+                         c.clip_id ASC
+                """,
+                params,
+            ).fetchall()
+            for r in rows:
+                sig = json.loads(r["signals_json"])
+                if mode == "web" and ("gemini_web_results" in sig or "gemini_intro" in sig):
+                    continue
+                if mode == "video" and "gemini_intro" in sig:
+                    continue
+                candidate_ids.append(str(r["clip_id"]))
+        else:
+            from scripts.tagging.topics.aerials import STRICT_NO_AERIALS_DIV_RE
+
+            blocked = {
+                str(r["clip_id"])
+                for r in conn.execute(
+                    """
+                    SELECT DISTINCT clip_id
+                    FROM proposals
+                    WHERE topic = ?
+                      AND (decision != 'pending' OR revised_payload_json IS NOT NULL OR rung_used >= 3 OR tier IN ('high_confidence', 'gemini_verified'))
+                    """,
+                    (topic,),
+                ).fetchall()
+            }
+            rows = conn.execute(
+                f"""
+                SELECT c.clip_id, c.title
+                FROM clips c
+                JOIN clip_topic_status cts ON cts.clip_id = c.clip_id AND cts.topic = ?
+                WHERE cts.review_status = 'unreviewed'
+                  AND cts.whole_clip_tags_json = '[]'
+                  AND cts.segment_tag_count = 0
+                  {clip_and}
+                ORDER BY c.clip_id ASC
+                """,
+                params,
+            ).fetchall()
+            for r in rows:
+                cid = str(r["clip_id"])
+                if cid in blocked:
+                    continue
+                if topic == "aerials" and STRICT_NO_AERIALS_DIV_RE.search(str(r["title"] or "")):
+                    continue
+                candidate_ids.append(cid)
+
+        with self._cond:
+            available = [
+                cid
+                for cid in candidate_ids
+                if (cid, topic) not in self._active_clips and (cid, topic, mode) not in self._dispatched_by_mode
+            ]
+            chosen = available[:batch_lim]
+            added = self._enqueue_clips_locked(
+                clip_ids=chosen,
+                topic=topic,
+                mode=mode,
+                api_key=key,
+                source="batch",
+            )
+            remaining = max(0, len(available) - added)
+            snap = self._snapshot_locked()
+
+        return {
+            "ok": True,
+            "queued_added": added,
+            "queued_clip_ids": chosen[:added],
+            "remaining_eligible": remaining,
+            "jobs_snapshot": snap,
+        }
+
+    def cancel_or_clear(
+        self,
+        *,
+        job_id: str | None = None,
+        cancel_all_queued: bool = False,
+        clear_finished: bool = False,
+    ) -> dict[str, Any]:
+        cancelled = 0
+        cleared = 0
+        now_ts = time.time()
+        with self._cond:
+            if job_id:
+                j = self._jobs.get(job_id)
+                if j and j["status"] == "queued":
+                    j["status"] = "cancelled"
+                    j["finished_at"] = now_ts
+                    self._active_clips.pop((j["clip_id"], j["topic"]), None)
+                    self._dispatched_by_mode.discard((j["clip_id"], j["topic"], j["mode"]))
+                    try:
+                        self._queue.remove(job_id)
+                    except ValueError:
+                        pass
+                    self._jobs.pop(job_id, None)
+                    cancelled += 1
+            if cancel_all_queued:
+                while self._queue:
+                    jid = self._queue.popleft()
+                    j = self._jobs.pop(jid, None)
+                    if j and j["status"] == "queued":
+                        self._active_clips.pop((j["clip_id"], j["topic"]), None)
+                        self._dispatched_by_mode.discard((j["clip_id"], j["topic"], j["mode"]))
+                        cancelled += 1
+            if clear_finished:
+                to_del = [
+                    jid
+                    for jid, j in self._jobs.items()
+                    if j["status"] in ("completed", "error", "cancelled")
+                ]
+                for jid in to_del:
+                    self._jobs.pop(jid, None)
+                    cleared += 1
+            if cancelled or cleared:
+                self._version += 1
+            snap = self._snapshot_locked()
+        return {"ok": True, "cancelled": cancelled, "cleared": cleared, "jobs_snapshot": snap}
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return self._snapshot_locked()
+
+    def _snapshot_locked(self) -> dict[str, Any]:
+        now_ts = time.time()
+        q_order = {jid: idx + 1 for idx, jid in enumerate(self._queue)}
+
+        running_list: list[dict[str, Any]] = []
+        queued_list: list[dict[str, Any]] = []
+        finished_list: list[dict[str, Any]] = []
+        active_by_clip: dict[str, dict[str, Any]] = {}
+
+        running_web = 0
+        running_video = 0
+        queued_web = 0
+        queued_video = 0
+        completed_cnt = 0
+        errors_cnt = 0
+
+        for jid, j in self._jobs.items():
+            st = j["status"]
+            if st == "cancelled":
+                continue
+            pub = {
+                "job_id": jid,
+                "clip_id": j["clip_id"],
+                "topic": j["topic"],
+                "mode": j["mode"],
+                "source": j["source"],
+                "status": st,
+                "queue_pos": q_order.get(jid),
+                "elapsed_sec": round(max(0.0, now_ts - float(j["started_at"])), 1) if (st == "running" and j["started_at"]) else 0.0,
+                "duration_sec": j["duration_sec"],
+                "result_note": j["result_note"],
+                "error": j["error"],
+                "queued_at": j["queued_at"],
+                "finished_at": j["finished_at"],
+            }
+            if st == "running":
+                running_list.append(pub)
+                if j["mode"] == "web":
+                    running_web += 1
+                else:
+                    running_video += 1
+                active_by_clip[f"{j['clip_id']}:{j['topic']}"] = pub
+            elif st == "queued":
+                queued_list.append(pub)
+                if j["mode"] == "web":
+                    queued_web += 1
+                else:
+                    queued_video += 1
+                active_by_clip[f"{j['clip_id']}:{j['topic']}"] = pub
+            elif st == "completed":
+                completed_cnt += 1
+                finished_list.append(pub)
+            elif st == "error":
+                errors_cnt += 1
+                finished_list.append(pub)
+
+        running_list.sort(key=lambda x: float(x["queued_at"]))
+        queued_list.sort(key=lambda x: int(x["queue_pos"] or 999999))
+        finished_list.sort(key=lambda x: float(x["finished_at"] or 0.0), reverse=True)
+
+        running_total = running_web + running_video
+        queued_total = queued_web + queued_video
+        return {
+            "summary": {
+                "running": running_total,
+                "running_web": running_web,
+                "running_video": running_video,
+                "queued": queued_total,
+                "queued_web": queued_web,
+                "queued_video": queued_video,
+                "in_process_total": running_total + queued_total,
+                "completed": completed_cnt,
+                "errors": errors_cnt,
+                "completed_seq": self._completed_seq,
+                "version": self._version,
+            },
+            "active_by_clip": active_by_clip,
+            "jobs": running_list + queued_list + finished_list[:100],
+        }
+
+    def _worker_loop(self) -> None:
+        while True:
+            with self._cond:
+                while not self._stopped and not self._queue:
+                    self._cond.wait()
+                if self._stopped:
+                    return
+                jid = self._queue.popleft()
+                j = self._jobs.get(jid)
+                if not j or j["status"] != "queued":
+                    continue
+                j["status"] = "running"
+                j["started_at"] = time.time()
+                self._version += 1
+                clip_id = str(j["clip_id"])
+                topic = str(j["topic"])
+                mode = str(j["mode"])
+                api_key = str(j["_api_key"])
+                allow_overwrite = j["source"] == "single"
+
+            err_msg: str | None = None
+            res_note = ""
+            conn = open_workspace_db(self.db_path)
+            try:
+                res = _execute_clip_escalation(
+                    conn,
+                    repo_root=self.repo_root,
+                    clip_id=clip_id,
+                    topic=topic,
+                    esc_mode=mode,
+                    api_key=api_key,
+                    allow_overwrite_rejected=allow_overwrite,
+                )
+                res_note = str(res.get("result_note") or "")
+            except Exception as exc:
+                err_msg = str(exc)
+            finally:
+                conn.close()
+
+            with self._cond:
+                fin_ts = time.time()
+                self._active_clips.pop((clip_id, topic), None)
+                j_done = self._jobs.get(jid)
+                if j_done:
+                    j_done["finished_at"] = fin_ts
+                    j_done["duration_sec"] = round(max(0.0, fin_ts - float(j_done["started_at"] or fin_ts)), 1)
+                    j_done.pop("_api_key", None)
+                    if err_msg is None:
+                        j_done["status"] = "completed"
+                        j_done["result_note"] = res_note
+                    else:
+                        j_done["status"] = "error"
+                        j_done["error"] = err_msg
+                        self._dispatched_by_mode.discard((clip_id, topic, mode))
+                self._completed_seq += 1
+                self._version += 1
+                self._prune_history_locked()
+
+
+_JOB_MANAGER_INIT_LOCK = threading.Lock()
+
+
 class StudioHandler(BaseHTTPRequestHandler):
     db_path: Path = DEFAULT_SQLITE_PATH
     repo_root: Path = REPO_ROOT
@@ -1490,6 +2265,14 @@ class StudioHandler(BaseHTTPRequestHandler):
     auth_token: str | None = None
     cookies_path: Path | None = None
     use_default_cookies: bool = True
+    job_manager: EscalationJobManager | None = None
+
+    @classmethod
+    def _get_job_manager(cls) -> EscalationJobManager:
+        with _JOB_MANAGER_INIT_LOCK:
+            if "job_manager" not in cls.__dict__ or cls.job_manager is None:
+                cls.job_manager = EscalationJobManager(cls.db_path, cls.repo_root, max_workers=3)
+            return cls.job_manager
 
     def log_message(self, fmt: str, *args: Any) -> None:
         pass
@@ -1734,11 +2517,16 @@ class StudioHandler(BaseHTTPRequestHandler):
                 )
                 return
 
+            if parsed.path == "/api/jobs":
+                self._send_json(self._get_job_manager().snapshot())
+                return
+
             if parsed.path == "/api/items":
                 topic = (qs.get("topic") or ["people"])[0]
                 view = (qs.get("view") or ["pending"])[0]
                 ev = (qs.get("event") or [""])[0].strip() or None
                 scope = (qs.get("scope") or [""])[0].strip() or None
+                jobs_snap = self._get_job_manager().snapshot()
 
                 where_clip = []
                 c_params: list[Any] = []
@@ -1751,7 +2539,14 @@ class StudioHandler(BaseHTTPRequestHandler):
                 clip_sql_and = (" AND " + " AND ".join(where_clip)) if where_clip else ""
 
                 # Compute tab counts for active topic + event/scope filter
-                counts: dict[str, int] = {"pending": 0, "green": 0, "yellow": 0, "amber": 0, "approved": 0}
+                counts: dict[str, int] = {
+                    "pending": 0,
+                    "green": 0,
+                    "yellow": 0,
+                    "amber": 0,
+                    "approved": 0,
+                    "in_process": int(jobs_snap["summary"]["in_process_total"]),
+                }
                 for r in conn.execute(
                     f"""
                     SELECT p.decision, p.tier, COUNT(*) AS cnt
@@ -1796,7 +2591,116 @@ class StudioHandler(BaseHTTPRequestHandler):
                 live_backups = scan_local_backups(self.repo_root / "backup")
 
                 items: list[dict[str, Any]] = []
-                if view in ("unreviewed_clips", "partial_clips"):
+                if view == "in_process":
+                    seen_clip_topics: set[tuple[str, str]] = set()
+                    queued_stubs_by_topic: dict[str, dict[str, dict[str, Any]]] = {topic: queued_stubs}
+                    for j in jobs_snap["jobs"]:
+                        j_cid = str(j["clip_id"])
+                        j_top = str(j["topic"])
+                        if (j_cid, j_top) in seen_clip_topics:
+                            continue
+                        seen_clip_topics.add((j_cid, j_top))
+                        if j_top not in queued_stubs_by_topic:
+                            queued_stubs_by_topic[j_top] = _collect_queued_stubs(conn, ks, j_top)
+                        q_stubs_j = queued_stubs_by_topic[j_top]
+
+                        p_rows = conn.execute(
+                            """
+                            SELECT p.*, c.youtube_id, c.title, c.event_id, c.structural_scope,
+                                   c.local_backup_relpath, cts.review_status AS fm_status
+                            FROM proposals p
+                            JOIN clips c ON c.clip_id = p.clip_id
+                            JOIN clip_topic_status cts ON cts.clip_id = c.clip_id AND cts.topic = p.topic
+                            WHERE p.clip_id = ? AND p.topic = ?
+                            ORDER BY p.confidence DESC, p.proposal_key ASC
+                            """,
+                            (j_cid, j_top),
+                        ).fetchall()
+                        if p_rows:
+                            for r in p_rows:
+                                eff = (
+                                    json.loads(r["revised_payload_json"])
+                                    if r["revised_payload_json"]
+                                    else json.loads(r["proposed_payload_json"])
+                                )
+                                sig = json.loads(r["signals_json"])
+                                if r["decision"] == "pending":
+                                    sig = _augment_live_close_matches(eff, sig, ks, q_stubs_j, j_top)
+                                b_rel = str(r["local_backup_relpath"] or "").strip()
+                                if (not b_rel or not (self.repo_root / b_rel).is_file()) and r["youtube_id"]:
+                                    b_rel = live_backups.get(r["youtube_id"], "")
+                                b_ok = bool(b_rel) and (self.repo_root / b_rel).is_file()
+                                items.append(
+                                    {
+                                        "row_key": f"job:{j['job_id']}:{r['proposal_key']}",
+                                        "proposal_key": r["proposal_key"],
+                                        "clip_id": r["clip_id"],
+                                        "item_topic": j_top,
+                                        "job_info": j,
+                                        "youtube_id": r["youtube_id"],
+                                        "has_local_backup": b_ok,
+                                        "local_backup_ext": Path(b_rel).suffix.lower() if b_ok else "",
+                                        "title": r["title"],
+                                        "event_id": r["event_id"],
+                                        "structural_scope": r["structural_scope"],
+                                        "frontmatter_topic_status": r["fm_status"],
+                                        "scope_kind": r["scope_kind"],
+                                        "tier": r["tier"],
+                                        "confidence": r["confidence"],
+                                        "window_start_sec": r["window_start_sec"],
+                                        "window_end_sec": r["window_end_sec"],
+                                        "decision": r["decision"],
+                                        "has_draft_edits": bool(r["revised_payload_json"]),
+                                        "effective_payload": eff,
+                                        "signals": sig,
+                                    }
+                                )
+                        else:
+                            c_row = conn.execute(
+                                """
+                                SELECT c.*, cts.review_status AS fm_status, cts.whole_clip_tags_json
+                                FROM clips c
+                                JOIN clip_topic_status cts ON cts.clip_id = c.clip_id AND cts.topic = ?
+                                WHERE c.clip_id = ?
+                                """,
+                                (j_top, j_cid),
+                            ).fetchone()
+                            if c_row:
+                                existing_tags = json.loads(c_row["whole_clip_tags_json"])
+                                g_block = (
+                                    {"event": existing_tags[0]}
+                                    if (j_top == "events" and existing_tags)
+                                    else ({j_top: existing_tags} if existing_tags else {})
+                                )
+                                b_rel = str(c_row["local_backup_relpath"] or "").strip()
+                                if (not b_rel or not (self.repo_root / b_rel).is_file()) and c_row["youtube_id"]:
+                                    b_rel = live_backups.get(c_row["youtube_id"], "")
+                                b_ok = bool(b_rel) and (self.repo_root / b_rel).is_file()
+                                items.append(
+                                    {
+                                        "row_key": f"job:{j['job_id']}:direct:{j_cid}:{j_top}",
+                                        "proposal_key": None,
+                                        "clip_id": j_cid,
+                                        "item_topic": j_top,
+                                        "job_info": j,
+                                        "youtube_id": c_row["youtube_id"],
+                                        "has_local_backup": b_ok,
+                                        "local_backup_ext": Path(b_rel).suffix.lower() if b_ok else "",
+                                        "title": c_row["title"],
+                                        "event_id": c_row["event_id"],
+                                        "structural_scope": c_row["structural_scope"],
+                                        "frontmatter_topic_status": c_row["fm_status"],
+                                        "scope_kind": TOPIC_META.get(j_top, {}).get("default_mode", "whole_clip"),
+                                        "tier": "unreviewed",
+                                        "confidence": 0,
+                                        "window_start_sec": None,
+                                        "window_end_sec": None,
+                                        "decision": "pending",
+                                        "effective_payload": {"global": g_block} if g_block else {},
+                                        "signals": {},
+                                    }
+                                )
+                elif view in ("unreviewed_clips", "partial_clips"):
                     target_rs = "unreviewed" if view == "unreviewed_clips" else "partial"
                     rows = conn.execute(
                         f"""
@@ -1901,6 +2805,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                         "counts": counts,
                         "queued_stubs": queued_stubs,
                         "approved_unapplied_total": approved_total,
+                        "jobs_snapshot": jobs_snap,
                     }
                 )
                 return
@@ -2170,6 +3075,37 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, "auto_upgraded": upgraded})
                 return
 
+            if parsed.path == "/api/queue-escalations":
+                topic = str(body.get("topic") or "people")
+                mode = str(body.get("mode") or "video")
+                api_key = body.get("api_key")
+                jm = self._get_job_manager()
+                explicit_ids = [str(c).strip() for c in (body.get("clip_ids") or []) if str(c).strip()]
+                if explicit_ids:
+                    res_q = jm.enqueue_single(clip_id=explicit_ids[0], topic=topic, mode=mode, api_key=api_key)
+                else:
+                    res_q = jm.enqueue_batch(
+                        conn,
+                        topic=topic,
+                        mode=mode,
+                        limit=int(body.get("limit") or 15),
+                        event_id=body.get("event_id") or None,
+                        scope=body.get("scope") or None,
+                        api_key=api_key,
+                    )
+                self._send_json(res_q)
+                return
+
+            if parsed.path == "/api/jobs/cancel":
+                jm = self._get_job_manager()
+                res_c = jm.cancel_or_clear(
+                    job_id=body.get("job_id") or None,
+                    cancel_all_queued=bool(body.get("cancel_all_queued", False)),
+                    clear_finished=bool(body.get("clear_finished", False)),
+                )
+                self._send_json(res_c)
+                return
+
             if parsed.path == "/api/escalate-clip":
                 clip_id = str(body["clip_id"])
                 topic = str(body["topic"])
@@ -2179,57 +3115,16 @@ class StudioHandler(BaseHTTPRequestHandler):
                 key = resolve_gemini_api_key(body.get("api_key"))
                 if not key:
                     raise ValueError("Provide GEMINI_API_KEY in the top bar or environment.")
-                gem = GeminiValidator(conn, key)
-                ks = load_knowledge_store(self.repo_root)
-
-                row = conn.execute(
-                    """
-                    SELECT c.*, cts.review_status, cts.whole_clip_tags_json, cts.segment_tag_count,
-                           COALESCE(ym.description, '') AS yt_description
-                    FROM clips c
-                    JOIN clip_topic_status cts ON cts.clip_id = c.clip_id AND cts.topic = ?
-                    LEFT JOIN yt_metadata ym ON ym.youtube_id = c.youtube_id
-                    WHERE c.clip_id = ?
-                    """,
-                    (topic, clip_id),
-                ).fetchone()
-                if not row:
-                    raise ValueError(f"Clip {clip_id!r} not found.")
-
-                from scripts.tagging.topics.aerials import propose_aerials_for_clip
-                from scripts.tagging.topics.catalog_topic import propose_catalog_topic_for_clip
-                from scripts.tagging.topics.people import propose_people_for_clip
-
-                if topic == "people":
-                    all_c = [dict(r) for r in conn.execute("SELECT clip_id, title, event_id FROM clips").fetchall()]
-                    bootstrap_archive_people(all_c, ks)
-                    drafts = propose_people_for_clip(dict(row), ks, repo_root=self.repo_root, escalate=esc_mode, gemini=gem)
-                elif topic == "aerials":
-                    drafts = propose_aerials_for_clip(dict(row), ks, repo_root=self.repo_root, escalate="video", gemini=gem)
-                else:
-                    drafts = propose_catalog_topic_for_clip(
-                        dict(row), ks, topic=topic, repo_root=self.repo_root, escalate="video", gemini=gem
-                    )
-
-                with conn:
-                    for d in drafts:
-                        upsert_proposal(
-                            conn,
-                            proposal_key=d.proposal_key,
-                            clip_id=d.clip_id,
-                            topic=d.topic,
-                            scope_kind=d.scope_kind,
-                            tier=d.tier,
-                            rung_used=d.rung_used,
-                            confidence=d.confidence,
-                            proposed_payload=d.proposed_payload,
-                            signals=d.signals,
-                            window_start_sec=d.window_start_sec,
-                            window_end_sec=d.window_end_sec,
-                            proposed_review_status=d.proposed_review_status,
-                            overwrite_reviewed=True,
-                        )
-                self._send_json({"ok": True, "proposals_written": len(drafts)})
+                res_esc = _execute_clip_escalation(
+                    conn,
+                    repo_root=self.repo_root,
+                    clip_id=clip_id,
+                    topic=topic,
+                    esc_mode=esc_mode,
+                    api_key=key,
+                    allow_overwrite_rejected=True,
+                )
+                self._send_json({"ok": True, "proposals_written": res_esc["proposals_written"]})
                 return
 
             if parsed.path == "/api/apply":
@@ -2310,5 +3205,7 @@ def serve_review_studio(
     except KeyboardInterrupt:
         print("\nStopped cleanly. Run `python3 scripts/tag_clips.py status` or `review` anytime to resume.")
     finally:
+        if BoundHandler.job_manager is not None:
+            BoundHandler.job_manager.shutdown()
         server.server_close()
     return 0
