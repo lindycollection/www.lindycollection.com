@@ -5,4 +5,9 @@ youtube_id: EaDYIG3mc1A
 clip_type: competition
 event: camp_hollywood_2019
 upload_date: '2019-09-07T23:15:01+00:00'
+people:
+- isabelle_jaschke
+- eran_tobi
+review_status:
+  people: complete
 ---
