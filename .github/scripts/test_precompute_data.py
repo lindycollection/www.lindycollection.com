@@ -120,6 +120,81 @@ class TestPrecomputeEntityIndex(unittest.TestCase):
         for cslug in frankie["clips"]:
             self.assertIn(cslug, self.real_arc.clips_by_slug)
 
+        # Card index sort_rank must rank by (-media_count, -clip_count, -segment_count, folded title, stem)
+        for col in ("people", "aerials", "routines", "jazz", "historical_clips", "events"):
+            recs = self.real_arc.by_col[col]
+            by_rank = sorted(recs, key=lambda r: ent_idx[r.key]["sort_rank"])
+            ranks = [ent_idx[r.key]["sort_rank"] for r in by_rank]
+            self.assertEqual(ranks, [f"{i:06d}" for i in range(len(recs))])
+            keys = [
+                (
+                    -int(ent_idx[r.key].get("media_count", 0)),
+                    -int(ent_idx[r.key].get("clip_count", 0)),
+                    -int(ent_idx[r.key].get("segment_count", 0)),
+                    precompute_data._fold_sort_title(r.title),
+                    r.title.casefold(),
+                    r.title,
+                    r.stem,
+                )
+                for r in by_rank
+            ]
+            self.assertEqual(keys, sorted(keys))
+
+    def test_entity_card_sort_rank_appearances_clip_tiebreakers_and_diacritics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "_people").mkdir()
+            (root / "_clips").mkdir()
+
+            people_specs = [
+                ("zoe_most_segs", "Zoe Segs"),       # 2 clips, 5 segs across 2 clips => 5 appearances
+                ("bob_four_clips", "Bob Clips"),     # 4 whole clips => 4 appearances (clip_count=4)
+                ("amy_mixed_four", "Amy Mixed"),     # 1 whole clip + 3 segs in 1 clip => 4 appearances (clip_count=2)
+                ("aurelien", "Aurélien"),            # 0 clips => alphabetical before Azure
+                ("azure", "Azure"),                  # 0 clips => alphabetical after Aurélien
+            ]
+            for stem, title in people_specs:
+                (root / "_people" / f"{stem}.md").write_text(f"---\ntitle: {title}\n---\n", encoding="utf-8")
+
+            for i in range(1, 5):
+                people = ["bob_four_clips"] + (["amy_mixed_four"] if i == 1 else [])
+                (root / "_clips" / f"whole_{i}.md").write_text(
+                    f"---\ntitle: Whole {i}\npeople: [{', '.join(people)}]\n---\n",
+                    encoding="utf-8",
+                )
+            (root / "_clips" / "jam_a.md").write_text(
+                "---\ntitle: Jam A\nsegments:\n"
+                "  - id: s1\n    start_time: 10\n    end_time: 20\n    people: [zoe_most_segs]\n"
+                "  - id: s2\n    start_time: 30\n    end_time: 40\n    people: [zoe_most_segs]\n"
+                "  - id: s3\n    start_time: 50\n    end_time: 60\n    people: [zoe_most_segs, amy_mixed_four]\n"
+                "  - id: s4\n    start_time: 70\n    end_time: 80\n    people: [amy_mixed_four]\n"
+                "  - id: s5\n    start_time: 90\n    end_time: 100\n    people: [amy_mixed_four]\n"
+                "---\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "jam_b.md").write_text(
+                "---\ntitle: Jam B\nsegments:\n"
+                "  - id: b1\n    start_time: 5\n    end_time: 15\n    people: [zoe_most_segs]\n"
+                "  - id: b2\n    start_time: 25\n    end_time: 35\n    people: [zoe_most_segs]\n"
+                "---\n",
+                encoding="utf-8",
+            )
+
+            arc = precompute_data._load_archive(root)
+            idx = precompute_data.generate_entity_index(root, archive=arc)
+            self.assertEqual(idx["people/zoe_most_segs"]["media_count"], 5)
+            self.assertEqual(idx["people/bob_four_clips"]["media_count"], 4)
+            self.assertEqual(idx["people/amy_mixed_four"]["media_count"], 4)
+            self.assertNotIn("media_count", idx["people/aurelien"])
+
+            ordered_stems = [
+                r.stem for r in sorted(arc.by_col["people"], key=lambda r: idx[r.key]["sort_rank"])
+            ]
+            self.assertEqual(
+                ordered_stems,
+                ["zoe_most_segs", "bob_four_clips", "amy_mixed_four", "aurelien", "azure"],
+            )
+
 
 class TestPrecomputeBacklinks(unittest.TestCase):
     @classmethod
