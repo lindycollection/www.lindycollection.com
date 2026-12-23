@@ -343,11 +343,14 @@ def upsert_proposal(
     Returns True if inserted/updated, False if skipped to protect human review state.
     """
     existing = conn.execute(
-        "SELECT decision, revised_payload_json FROM proposals WHERE proposal_key = ?",
+        "SELECT decision, revised_payload_json, rung_used FROM proposals WHERE proposal_key = ?",
         (proposal_key,),
     ).fetchone()
-    if existing and (existing["decision"] != "pending" or existing["revised_payload_json"] is not None) and not overwrite_reviewed:
-        return False
+    if existing and not overwrite_reviewed:
+        if existing["decision"] != "pending" or existing["revised_payload_json"] is not None:
+            return False
+        if int(existing["rung_used"] or 0) > int(rung_used):
+            return False
 
     now_iso = now_utc_iso()
     conn.execute(
