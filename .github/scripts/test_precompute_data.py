@@ -576,7 +576,14 @@ class TestSearchCatalogAndLazyClient(unittest.TestCase):
             harness_code = f"""
             var globalObj = typeof globalThis !== "undefined" ? globalThis : this;
             globalObj.window = globalObj;
-            globalObj.setTimeout = function(fn) {{ globalObj.__deferredTier2 = fn; return 1; }};
+            var origSetTimeout = globalObj.setTimeout;
+            globalObj.setTimeout = function(fn, ms) {{
+              if (!ms) {{
+                globalObj.__deferredTier2 = fn;
+                return 1;
+              }}
+              return origSetTimeout ? origSetTimeout.apply(this, arguments) : 1;
+            }};
             var tier1Calls = 0;
             var tier2Calls = 0;
             var TIER1_DATA = {t1_json};
@@ -618,21 +625,26 @@ class TestSearchCatalogAndLazyClient(unittest.TestCase):
               addEventListener: function() {{}}
             }};
 
-            globalObj.fetch = function(url) {{
-              if (url.indexOf("tier1.json") !== -1) {{
-                tier1Calls += 1;
-                return Promise.resolve({{ ok: true, json: function() {{ return Promise.resolve(TIER1_DATA); }} }});
+            Object.defineProperty(globalObj, "fetch", {{
+              configurable: true,
+              writable: true,
+              value: function(url) {{
+                if (url.indexOf("tier1.json") !== -1) {{
+                  tier1Calls += 1;
+                  return Promise.resolve({{ ok: true, json: function() {{ return Promise.resolve(TIER1_DATA); }} }});
+                }}
+                if (url.indexOf("tier2.json") !== -1) {{
+                  tier2Calls += 1;
+                  return Promise.resolve({{ ok: true, json: function() {{ return Promise.resolve(TIER2_DATA); }} }});
+                }}
+                throw new Error("Unexpected fetch: " + url);
               }}
-              if (url.indexOf("tier2.json") !== -1) {{
-                tier2Calls += 1;
-                return Promise.resolve({{ ok: true, json: function() {{ return Promise.resolve(TIER2_DATA); }} }});
-              }}
-              throw new Error("Unexpected fetch: " + url);
-            }};
+            }});
 
-            {ms_code}
-            globalObj.MiniSearch = globalObj.MiniSearch || MiniSearch;
-            {search_code}
+            var cjsModule = {{ exports: {{}} }};
+            (new Function("module", "exports", "define", {json.dumps(ms_code)}))(cjsModule, cjsModule.exports, undefined);
+            globalObj.MiniSearch = cjsModule.exports.default || cjsModule.exports || globalObj.MiniSearch;
+            (new Function({json.dumps(search_code)}))();
 
             async function runAssertions() {{
               await window.LindySearch.activate();
@@ -703,10 +715,10 @@ class TestSearchCatalogAndLazyClient(unittest.TestCase):
             """
             if node_bin:
                 harness_path.write_text(
-                    harness_code + "\nrunAssertions().then(r => console.log(r)).catch(e => { console.error(e); process.exit(1); });\n",
+                    harness_code + "\nrunAssertions().then(r => { console.log(r); process.exit(0); }).catch(e => { console.error(e); process.exit(1); });\n",
                     encoding="utf-8",
                 )
-                proc = subprocess.run([node_bin, str(harness_path)], capture_output=True, text=True, check=True)
+                proc = subprocess.run([node_bin, str(harness_path)], capture_output=True, text=True, check=False)
             else:
                 harness_path.write_text(
                     harness_code
@@ -717,8 +729,13 @@ class TestSearchCatalogAndLazyClient(unittest.TestCase):
                     + "if (loopError) { throw loopError; }\n",
                     encoding="utf-8",
                 )
-                proc = subprocess.run([gjs_bin, str(harness_path)], capture_output=True, text=True, check=True)
+                proc = subprocess.run([gjs_bin, str(harness_path)], capture_output=True, text=True, check=False)
 
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"JS search harness failed (rc={proc.returncode}):\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+            )
             self.assertIn("ALL_SEARCH_ASSERTIONS_PASSED", proc.stdout)
 
 
