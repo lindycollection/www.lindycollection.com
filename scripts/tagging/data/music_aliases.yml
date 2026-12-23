@@ -1,0 +1,44 @@
+schema_version: 1
+song_aliases:
+  aint misbehavin: aint_misbehavin
+  all gods chillun got rhythm: all_gods_chillun_got_rhythm
+  all of me: all_of_me
+  boo wah boo wah: boo_wah_boo_wah
+  dinah: dinah
+  lumby: lumby
+  rhythm cone: rhythm_cone
+  stompin at the savoy: stompin_at_the_savoy
+  sweet georgia brown: sweet_georgia_brown
+  tickle toe: tickle_toe
+band_aliases:
+  cab calloway: cab_calloway
+  charlie barnet: charlie_barnet
+  charlie barnet and his orchestra: charlie_barnet_and_his_orchestra
+  count basie: count_basie
+  count basie his orchestra: count_basie_and_his_orchestra
+  ella fitzgerald: ella_fitzgerald
+  ella fitzgerald louis armstrong: ella_fitzgerald_and_louis_armstrong
+  harlem kiddies: harlem_kiddies
+  ivie anderson the crinoline choir: ivie_anderson_and_the_crinoline_choir
+  wycliffe gordon: wycliffe_gordon
+display_names:
+  aint_misbehavin: Ain't Misbehavin
+  all_gods_chillun_got_rhythm: All God's Chillun Got Rhythm
+  all_of_me: All of Me
+  boo_wah_boo_wah: Boo-Wah Boo-Wah
+  cab_calloway: Cab Calloway
+  charlie_barnet: Charlie Barnet
+  charlie_barnet_and_his_orchestra: Charlie Barnet and His Orchestra
+  count_basie: Count Basie
+  count_basie_and_his_orchestra: Count Basie & His Orchestra
+  dinah: Dinah
+  ella_fitzgerald: Ella Fitzgerald
+  ella_fitzgerald_and_louis_armstrong: Ella Fitzgerald & Louis Armstrong
+  harlem_kiddies: Harlem Kiddies
+  ivie_anderson_and_the_crinoline_choir: Ivie Anderson & The Crinoline Choir
+  lumby: Lumby
+  rhythm_cone: Rhythm Cone
+  stompin_at_the_savoy: Stompin' at the Savoy
+  sweet_georgia_brown: Sweet Georgia Brown
+  tickle_toe: Tickle Toe
+  wycliffe_gordon: Wycliffe Gordon
