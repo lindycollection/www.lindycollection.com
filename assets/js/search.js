@@ -13,6 +13,8 @@
     "historical_figures",
     "people",
     "aerials",
+    "songs",
+    "bands",
     "events",
     "historical_clips",
     "segments",
@@ -27,6 +29,8 @@
     historical_figures: { label: "Historical Figures", singular: "Historical Figure", emoji: "👤", theme: "historical-figures" },
     people: { label: "People", singular: "Person", emoji: "🧑", theme: "people" },
     aerials: { label: "Aerials", singular: "Aerial", emoji: "🤸", theme: "aerials" },
+    songs: { label: "Songs", singular: "Song", emoji: "🎵", theme: "songs" },
+    bands: { label: "Bands", singular: "Band", emoji: "🎺", theme: "bands" },
     events: { label: "Events", singular: "Event", emoji: "📅", theme: "events" },
     historical_clips: { label: "Historical Clips", singular: "Historical Clip", emoji: "📽️", theme: "historical-clips" },
     segments: { label: "Video Segments", singular: "Segment", emoji: "⏱️", theme: "segments" },
@@ -51,6 +55,8 @@
     "historical_figures",
     "people",
     "aerials",
+    "songs",
+    "bands",
     "events",
     "historical_clips",
     "posts"
@@ -593,7 +599,7 @@
     // When browsing empty query on "all", curate a diverse starter slice across top categories
     if (!q && cat === "all" && !syncOnly && !clipType) {
       const starters = [];
-      const perCatCap = { routines: 4, jazz: 5, historical_figures: 4, aerials: 3, events: 3, segments: 4, people: 3 };
+      const perCatCap = { routines: 4, jazz: 5, songs: 3, bands: 3, historical_figures: 4, aerials: 3, events: 3, segments: 4, people: 3 };
       const seenPerCat = {};
       for (let s = 0; s < filtered.length; s++) {
         const item = filtered[s];
@@ -678,7 +684,7 @@
       subParts.push("In: " + highlightMatches(doc.ct, rawQuery));
     }
     if (doc.p) {
-      const pPrefix = ENTITY_KINDS.has(doc.k) ? "Partners: " : "";
+      const pPrefix = doc.k === "bands" ? "Members: " : (ENTITY_KINDS.has(doc.k) ? "Partners: " : "");
       const pTrunc = doc.p.length > 96 ? (doc.p.slice(0, 93) + "...") : doc.p;
       subParts.push(pPrefix + highlightMatches(pTrunc, rawQuery));
     }

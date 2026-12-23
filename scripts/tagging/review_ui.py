@@ -23,7 +23,14 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 import webbrowser
 
-from scripts.tagging import DEFAULT_SQLITE_PATH, DEFAULT_WORKSPACE_DIR, REPO_ROOT, TOPIC_META, TOPICS
+from scripts.tagging import (
+    CATALOG_COLLECTIONS,
+    DEFAULT_SQLITE_PATH,
+    DEFAULT_WORKSPACE_DIR,
+    REPO_ROOT,
+    TOPIC_META,
+    TOPICS,
+)
 from scripts.tagging.applier import apply_approved_proposals
 from scripts.tagging.db import (
     fetch_yt_description,
@@ -187,6 +194,9 @@ STUDIO_HTML = r"""<!DOCTYPE html>
   <section>
     <div id="statusBanner" class="banner" hidden></div>
     <datalist id="dlCurrentCatalog"></datalist>
+    <datalist id="dlSongsCatalog"></datalist>
+    <datalist id="dlBandsCatalog"></datalist>
+    <datalist id="dlPeopleCatalog"></datalist>
     <div id="rowsList"></div>
   </section>
 
@@ -229,7 +239,7 @@ STUDIO_HTML = r"""<!DOCTYPE html>
 <script>
 let state = {
   topic: "people", event: "", scope: "", view: "pending",
-  topicsMeta: {}, events: [], catalogByTopic: {}, queuedStubs: {}, items: [], counts: {},
+  topicsMeta: {}, events: [], catalogByTopic: {}, queuedStubs: {}, queuedStubsByCol: {}, items: [], counts: {},
   approvedUnappliedTotal: 0, focusIdx: 0, editingKey: null,
   ytPlayer: null, ytReady: false, activeVideoId: "", activeClipItem: null,
   playerMode: "none", activeLocalClipId: "", unsupportedLocalClips: new Set(), localLoadSeq: 0,
@@ -512,6 +522,11 @@ function loadInYtDock(it, forcedMode = null) {
   }
 }
 
+function loadClipWindowInDock(it, stSec, etSec) {
+  if (!it) return;
+  loadInYtDock({ ...it, window_start_sec: stSec, window_end_sec: etSec });
+}
+
 function startDockPolling() {
   if (state.pollTimer) clearInterval(state.pollTimer);
   state.pollTimer = setInterval(() => {
@@ -538,11 +553,34 @@ document.querySelectorAll("[data-rate]").forEach(b => {
 document.getElementById("btnSetStartNow").onclick = () => nudgeFocusedInputTime("edStart");
 document.getElementById("btnSetEndNow").onclick = () => nudgeFocusedInputTime("edEnd");
 document.getElementById("btnAddSegAtTime").onclick = () => {
-  const cur = state.items[state.focusIdx];
+  const vis = state.visibleItems || state.items;
+  const cur = vis[state.focusIdx];
   if (!cur) return;
   const nowS = getCurrentPlayerTime();
+  const rowTopic = cur.item_topic || state.topic;
   state.editingKey = cur.row_key;
-  cur._draftSeg = { start_time: formatMMSS(Math.max(0, nowS - 1)), end_time: formatMMSS(nowS + 3), tag: "" };
+  if (rowTopic === "music") {
+    const eff = cur.effective_payload || {};
+    if (!Array.isArray(cur._musicDraftSegs)) {
+      cur._musicDraftSegs = ((eff.segments || []).map(sg => ({
+        id: sg.id || "",
+        start_time: sg.start_time || "0:00",
+        end_time: sg.end_time || "0:30",
+        song: sg.song ? tagTitle("songs", sg.song, eff) : "",
+        band: sg.band ? tagTitle("bands", sg.band, eff) : ""
+      })));
+    }
+    cur._musicDraftSegs.push({
+      id: "",
+      start_time: formatMMSS(Math.max(0, nowS - 1)),
+      end_time: formatMMSS(nowS + 25),
+      song: "",
+      band: ""
+    });
+    cur._musicMultiMode = true;
+  } else {
+    cur._draftSeg = { start_time: formatMMSS(Math.max(0, nowS - 1)), end_time: formatMMSS(nowS + 3), tag: "" };
+  }
   renderRows();
 };
 
@@ -567,15 +605,25 @@ function renderTopicSwitcher() {
   updateBatchButtonsState();
 }
 
-function refreshCatalogDatalist() {
-  const dl = document.getElementById("dlCurrentCatalog");
-  const baseList = state.catalogByTopic[state.topic] || [];
+function fillCatalogDatalist(elId, col) {
+  const dl = document.getElementById(elId);
+  if (!dl) return;
+  const baseList = state.catalogByTopic[col] || [];
   const seen = new Set(baseList.map(x => x.id));
   const merged = baseList.slice();
-  Object.values(state.queuedStubs || {}).forEach(q => {
+  const qMap = (state.queuedStubsByCol && state.queuedStubsByCol[col]) || (col === state.topic ? state.queuedStubs : {}) || {};
+  Object.values(qMap).forEach(q => {
     if (!seen.has(q.id)) { seen.add(q.id); merged.push({ id: q.id, title: q.title, in_catalog: false, queued: true }); }
   });
-  dl.innerHTML = merged.map(x => `<option value="${state.topic === 'people' ? x.title : x.id}">${x.title} (${x.id})</option>`).join("");
+  const useTitle = (col === "people" || col === "songs" || col === "bands");
+  dl.innerHTML = merged.map(x => `<option value="${useTitle ? x.title : x.id}">${x.title} (${x.id})</option>`).join("");
+}
+
+function refreshCatalogDatalist() {
+  fillCatalogDatalist("dlCurrentCatalog", state.topic);
+  fillCatalogDatalist("dlSongsCatalog", "songs");
+  fillCatalogDatalist("dlBandsCatalog", "bands");
+  fillCatalogDatalist("dlPeopleCatalog", "people");
 }
 
 function renderViewTabs(counts) {
@@ -612,9 +660,10 @@ function renderViewTabs(counts) {
 }
 
 function tagTitle(topic, slug, eff) {
-  const stub = (eff.new_stubs || []).find(s => s.id === slug);
+  const stub = ((eff && eff.new_stubs) || []).find(s => (!s.collection || s.collection === topic) && s.id === slug);
   if (stub && stub.title) return stub.title;
-  if (state.queuedStubs && state.queuedStubs[slug]) return state.queuedStubs[slug].title;
+  const qInfo = queuedStubInfo(topic, slug);
+  if (qInfo && qInfo.title) return qInfo.title;
   const found = (state.catalogByTopic[topic] || []).find(x => x.id === slug);
   return found ? found.title : slug;
 }
@@ -623,8 +672,34 @@ function isInCatalog(topic, slug) {
   return (state.catalogByTopic[topic] || []).some(x => x.in_catalog && x.id === slug);
 }
 
-function queuedStubInfo(slug) {
-  return (state.queuedStubs && state.queuedStubs[slug]) || null;
+function queuedStubInfo(topic, slug) {
+  if (slug === undefined) { slug = topic; topic = state.topic; }
+  const byCol = (state.queuedStubsByCol && state.queuedStubsByCol[topic]) || null;
+  if (byCol && byCol[slug]) return byCol[slug];
+  if (topic === state.topic && state.queuedStubs && state.queuedStubs[slug]) return state.queuedStubs[slug];
+  return null;
+}
+
+function makeEntityPill(col, slug, eff, prefixIcon = "") {
+  const inCat = isInCatalog(col, slug);
+  const qInfo = !inCat ? queuedStubInfo(col, slug) : null;
+  const sp = document.createElement("span");
+  const title = tagTitle(col, slug, eff);
+  const pfx = prefixIcon ? (prefixIcon + " ") : "";
+  if (inCat) {
+    sp.className = "pill pill-cat";
+    sp.title = `Already in site (_${col}/${slug}.md)`;
+    sp.textContent = `🟢 ${pfx}${title} (${slug})`;
+  } else if (qInfo) {
+    sp.className = "pill pill-queued";
+    sp.title = `Already approved in Apply queue (${qInfo.clip_count} clip(s), e.g. ${qInfo.sample_clip}) — stub will be created once on Apply`;
+    sp.textContent = `🔵 Queued: ${pfx}${title} (${slug})`;
+  } else {
+    sp.className = "pill pill-stub";
+    sp.title = `New stub — will create _${col}/${slug}.md when approved and applied`;
+    sp.textContent = `🆕 ${pfx}${title} (${slug})`;
+  }
+  return sp;
 }
 
 function renderInProcessPanel(cont) {
@@ -805,37 +880,68 @@ function renderRows() {
     const segs = eff.segments || [];
     const globalTags = rowTopic === "events"
       ? (eff.global?.event ? [eff.global.event] : [])
-      : ((eff.global && eff.global[rowTopic]) || []);
+      : ((eff.global && Array.isArray(eff.global[rowTopic])) ? eff.global[rowTopic] : []);
+    const curWholeSong = rowTopic === "music" && eff.global && eff.global.song ? String(eff.global.song) : "";
+    const curWholeBand = rowTopic === "music" && eff.global && eff.global.band ? String(eff.global.band) : "";
 
-    if (segs.length > 0) {
+    if (rowTopic === "music") {
+      if (segs.length > 0) {
+        tagsDiv.style.flexDirection = "column";
+        tagsDiv.style.alignItems = "flex-start";
+        tagsDiv.style.gap = "5px";
+        segs.forEach((sg, sIdx) => {
+          const sLine = document.createElement("div");
+          sLine.className = "row-flex";
+          const playSegBtn = document.createElement("button");
+          playSegBtn.type = "button";
+          playSegBtn.style.padding = "2px 7px";
+          playSegBtn.style.fontSize = "11.5px";
+          playSegBtn.textContent = `▶ ${sg.start_time} – ${sg.end_time}`;
+          playSegBtn.title = "Play & loop this song segment in dock";
+          playSegBtn.onclick = (ev) => {
+            ev.stopPropagation();
+            state.focusIdx = idx;
+            highlightFocus();
+            loadClipWindowInDock(it, parseSec(sg.start_time), parseSec(sg.end_time));
+          };
+          sLine.appendChild(playSegBtn);
+          if (sg.song) sLine.appendChild(makeEntityPill("songs", sg.song, eff, "🎵"));
+          if (sg.band) sLine.appendChild(makeEntityPill("bands", sg.band, eff, "🎺"));
+          const detMeta = (sig.segment_detections || [])[sIdx];
+          if (detMeta && (detMeta.arrangement_cue || detMeta.heard_lyrics_or_mc)) {
+            const cueSp = document.createElement("span");
+            cueSp.style.color = "#c4b5fd";
+            cueSp.style.fontSize = "11.3px";
+            cueSp.textContent = detMeta.arrangement_cue || `"${detMeta.heard_lyrics_or_mc}"`;
+            sLine.appendChild(cueSp);
+          }
+          tagsDiv.appendChild(sLine);
+        });
+      } else if (curWholeSong || curWholeBand) {
+        if (curWholeSong) tagsDiv.appendChild(makeEntityPill("songs", curWholeSong, eff, "🎵"));
+        if (curWholeBand) tagsDiv.appendChild(makeEntityPill("bands", curWholeBand, eff, "🎺"));
+      } else if (it.scope_kind === "verify_empty") {
+        tagsDiv.innerHTML = `<span class="pill pill-empty">∅ Verified 0 music tags → review_status.music: complete</span>`;
+      } else if ((sig.yt_music_hints || []).length >= 2) {
+        const hintSummary = sig.yt_music_hints
+          .map(h => h.song_title ? (h.band_name ? `${h.song_title} (${h.band_name})` : h.song_title) : h.band_name)
+          .filter(Boolean)
+          .join(" · ");
+        tagsDiv.innerHTML = `<span style="color:#fdba74;">🎵 YT description lists ${sig.yt_music_hints.length} tracks: <strong>${hintSummary}</strong> — click ✨ Gemini to detect segment timestamps or press E</span>`;
+      } else {
+        tagsDiv.innerHTML = `<span style="color:#fdba74;">Queued for music detection — click ✨ Gemini (or ✨ Video +15), press E to tag, or N for No Music</span>`;
+      }
+    } else if (segs.length > 0) {
       segs.forEach(sg => {
         const tg = (sg[rowTopic] || [])[0] || "untagged";
-        const inCat = isInCatalog(rowTopic, tg);
-        const qInfo = !inCat ? queuedStubInfo(tg) : null;
-        const cls = inCat ? "pill-cat" : (qInfo ? "pill-queued" : "pill-stub");
-        const icon = inCat ? (state.topicsMeta[rowTopic]?.emoji || "🟢") : (qInfo ? "🔵 Queued:" : "🆕");
-        tagsDiv.innerHTML += `<span class="pill ${cls}">${icon} ${tg}</span>` +
-          `<span>⏱ <strong>${sg.start_time} – ${sg.end_time}</strong></span>`;
+        tagsDiv.appendChild(makeEntityPill(rowTopic, tg, eff));
+        const tm = document.createElement("span");
+        tm.innerHTML = `⏱ <strong>${sg.start_time} – ${sg.end_time}</strong>`;
+        tagsDiv.appendChild(tm);
       });
     } else if (globalTags.length > 0) {
       globalTags.forEach(slug => {
-        const inCat = isInCatalog(rowTopic, slug);
-        const qInfo = !inCat ? queuedStubInfo(slug) : null;
-        const sp = document.createElement("span");
-        if (inCat) {
-          sp.className = "pill pill-cat";
-          sp.title = `Already in site (_${rowTopic}/${slug}.md)`;
-          sp.textContent = `🟢 ${tagTitle(rowTopic, slug, eff)} (${slug})`;
-        } else if (qInfo) {
-          sp.className = "pill pill-queued";
-          sp.title = `Already approved in Apply queue (${qInfo.clip_count} clip(s), e.g. ${qInfo.sample_clip}) — stub will be created once on Apply`;
-          sp.textContent = `🔵 Queued: ${tagTitle(rowTopic, slug, eff)} (${slug})`;
-        } else {
-          sp.className = "pill pill-stub";
-          sp.title = `New stub — will create _${rowTopic}/${slug}.md when approved and applied`;
-          sp.textContent = `🆕 ${tagTitle(rowTopic, slug, eff)} (${slug})`;
-        }
-        tagsDiv.appendChild(sp);
+        tagsDiv.appendChild(makeEntityPill(rowTopic, slug, eff));
       });
     } else if (it.scope_kind === "verify_empty") {
       tagsDiv.innerHTML = `<span class="pill pill-empty">∅ Verified 0 ${rowTopic} tags → review_status.${rowTopic}: complete</span>`;
@@ -844,9 +950,82 @@ function renderRows() {
     }
     cDiv.appendChild(tagsDiv);
 
+    // Music recognition evidence strip
+    if (rowTopic === "music" && (
+      sig.performance_type || sig.song_confidence !== undefined || sig.band_confidence !== undefined ||
+      sig.arrangement_cue || sig.heard_lyrics_or_mc || sig.source_url || sig.evidence
+    )) {
+      const mStrip = document.createElement("div");
+      mStrip.className = "cand-chips";
+      mStrip.style.color = "#c4b5fd";
+      const pType = sig.performance_type === "live"
+        ? "🎤 Live Band"
+        : (sig.performance_type === "recorded" ? "📀 Recorded" : "🎵 Music");
+      const confParts = [];
+      if (typeof sig.song_confidence === "number" && sig.song_confidence > 0) confParts.push(`Song ${Math.round(sig.song_confidence * 100)}%`);
+      if (typeof sig.band_confidence === "number" && sig.band_confidence > 0) confParts.push(`Band ${Math.round(sig.band_confidence * 100)}%`);
+      const cueParts = [];
+      if (sig.arrangement_cue) cueParts.push(sig.arrangement_cue);
+      if (sig.heard_lyrics_or_mc) cueParts.push(`"${sig.heard_lyrics_or_mc}"`);
+      if (!cueParts.length && sig.evidence) cueParts.push(sig.evidence);
+      const confTxt = confParts.length ? ` · ${confParts.join(" · ")}` : "";
+      const cueTxt = cueParts.length ? ` · ${cueParts.join(" — ")}` : "";
+      mStrip.textContent = `${pType}${confTxt}${cueTxt} `;
+      if (sig.source_url) {
+        const a = document.createElement("a");
+        a.href = sig.source_url; a.target = "_blank"; a.rel = "noopener";
+        a.style.color = "var(--accent)"; a.textContent = "Source ↗";
+        a.onclick = (ev) => ev.stopPropagation();
+        mStrip.appendChild(a);
+      }
+      cDiv.appendChild(mStrip);
+    }
+
     // Typo / close-match suggestions (stage in draft without auto-approving overall)
     const warnings = sig.typo_warnings || [];
-    const unresolvedWarnings = warnings.filter(w => globalTags.includes(w.proposed_slug));
+    const tagsForCol = (col) => {
+      if (rowTopic === "music") {
+        const fk = col === "songs" ? "song" : (col === "bands" ? "band" : col);
+        if (segs.length > 0) return [...new Set(segs.map(s => s[fk]).filter(Boolean))];
+        return (eff.global && eff.global[fk]) ? [eff.global[fk]] : [];
+      }
+      if (segs.length > 0) return segs[0][col] || [];
+      if (col === "events") return eff.global?.event ? [eff.global.event] : [];
+      return (eff.global && eff.global[col]) || [];
+    };
+    const unresolvedWarnings = warnings.filter(w => tagsForCol(w.collection || rowTopic).includes(w.proposed_slug));
+    const applyTypoSwaps = (swapByCol) => {
+      if (rowTopic === "music") {
+        if (segs.length > 0) {
+          const nextSegs = segs.map(sg => {
+            const sId = sg.song ? ((swapByCol.songs && swapByCol.songs[sg.song]) || sg.song) : "";
+            const bId = sg.band ? ((swapByCol.bands && swapByCol.bands[sg.band]) || sg.band) : "";
+            return {
+              id: sg.id || "",
+              start_time: sg.start_time,
+              end_time: sg.end_time,
+              song: sId ? tagTitle("songs", sId, eff) : "",
+              band: bId ? tagTitle("bands", bId, eff) : ""
+            };
+          });
+          saveMusicEdit(it, { mode: "multi_segment", segments: nextSegs, review_status: "complete", approve_now: false });
+        } else {
+          const sId = curWholeSong ? ((swapByCol.songs && swapByCol.songs[curWholeSong]) || curWholeSong) : "";
+          const bId = curWholeBand ? ((swapByCol.bands && swapByCol.bands[curWholeBand]) || curWholeBand) : "";
+          saveMusicEdit(it, {
+            mode: "whole_clip",
+            song: sId ? tagTitle("songs", sId, eff) : "",
+            band: bId ? tagTitle("bands", bId, eff) : "",
+            review_status: "complete",
+            approve_now: false
+          });
+        }
+        return;
+      }
+      const tgtCol = rowTopic;
+      const updated = globalTags.map(s => (swapByCol[tgtCol] && swapByCol[tgtCol][s]) || s).map(s => tagTitle(tgtCol, s, eff));
+      saveEditWholeClip(it, updated, "complete", false);
+    };
     if (unresolvedWarnings.length >= 2) {
       const allBox = document.createElement("div");
       allBox.className = "cand-chips";
@@ -855,15 +1034,21 @@ function renderRows() {
       allBtn.style.padding = "2px 8px";
       allBtn.onclick = (ev) => {
         ev.stopPropagation();
-        const swapMap = Object.fromEntries(unresolvedWarnings.map(w => [w.proposed_slug, w.close_slug]));
-        const updated = globalTags.map(s => swapMap[s] || s).map(s => tagTitle("people", s, eff));
-        saveEditWholeClip(it, updated, "complete", false);
+        const swapByCol = {};
+        unresolvedWarnings.forEach(w => {
+          const wc = w.collection || rowTopic;
+          if (!swapByCol[wc]) swapByCol[wc] = {};
+          swapByCol[wc][w.proposed_slug] = w.close_slug;
+        });
+        applyTypoSwaps(swapByCol);
       };
       allBox.appendChild(allBtn);
       cDiv.appendChild(allBox);
     }
     warnings.forEach(w => {
-      const isAppliedInDraft = globalTags.includes(w.close_slug) && !globalTags.includes(w.proposed_slug);
+      const wCol = w.collection || rowTopic;
+      const curColTags = tagsForCol(wCol);
+      const isAppliedInDraft = curColTags.includes(w.close_slug) && !curColTags.includes(w.proposed_slug);
       const wb = document.createElement("div");
       if (isAppliedInDraft) {
         wb.className = "staged-box";
@@ -872,8 +1057,26 @@ function renderRows() {
         revB.textContent = `↩ Revert to ${w.proposed_title}`; revB.style.padding = "2px 7px";
         revB.onclick = (ev) => {
           ev.stopPropagation();
-          const reverted = globalTags.map(s => s === w.close_slug ? w.proposed_title : tagTitle("people", s, eff));
-          saveEditWholeClip(it, reverted, "complete", false);
+          if (rowTopic === "music") {
+            if (segs.length > 0) {
+              const nextSegs = segs.map(sg => ({
+                id: sg.id || "",
+                start_time: sg.start_time,
+                end_time: sg.end_time,
+                song: sg.song ? (wCol === "songs" && sg.song === w.close_slug ? w.proposed_title : tagTitle("songs", sg.song, eff)) : "",
+                band: sg.band ? (wCol === "bands" && sg.band === w.close_slug ? w.proposed_title : tagTitle("bands", sg.band, eff)) : ""
+              }));
+              saveMusicEdit(it, { mode: "multi_segment", segments: nextSegs, review_status: "complete", approve_now: false });
+            } else {
+              const nextSong = curWholeSong ? (wCol === "songs" && curWholeSong === w.close_slug ? w.proposed_title : tagTitle("songs", curWholeSong, eff)) : "";
+              const nextBand = curWholeBand ? (wCol === "bands" && curWholeBand === w.close_slug ? w.proposed_title : tagTitle("bands", curWholeBand, eff)) : "";
+              saveMusicEdit(it, { mode: "whole_clip", song: nextSong, band: nextBand, review_status: "complete", approve_now: false });
+            }
+          } else {
+            const reverted = curColTags.map(s => s === w.close_slug ? w.proposed_title : tagTitle(wCol, s, eff));
+            if (segs.length > 0) saveEditSegment(it, reverted[0] || "", segs[0].start_time, segs[0].end_time, "complete", false);
+            else saveEditWholeClip(it, reverted, "complete", false);
+          }
         };
         wb.appendChild(revB);
       } else {
@@ -884,8 +1087,7 @@ function renderRows() {
         fb.textContent = `Use ${w.close_title}`; fb.style.padding = "2px 7px";
         fb.onclick = (ev) => {
           ev.stopPropagation();
-          const updated = globalTags.map(s => s === w.proposed_slug ? w.close_slug : s).map(s => tagTitle("people", s, eff));
-          saveEditWholeClip(it, updated, "complete", false);
+          applyTypoSwaps({ [wCol]: { [w.proposed_slug]: w.close_slug } });
         };
         wb.appendChild(fb);
       }
@@ -971,6 +1173,92 @@ function renderRows() {
         }
       });
       cDiv.appendChild(scRow);
+    } else if (rowTopic === "music" && segs.length === 0) {
+      const songAlts = sig.song_alternatives || [];
+      const bandAlts = sig.band_alternatives || [];
+      const bandCands = sig.band_candidates || [];
+      const hasAnyChips = songAlts.length > 0 || bandAlts.length > 0 || bandCands.length > 0 || (curWholeSong && curWholeBand);
+      if (hasAnyChips) {
+        const mcRow = document.createElement("div");
+        mcRow.className = "cand-chips";
+        if (songAlts.length > 0) {
+          const sp = document.createElement("span"); sp.style.color = "var(--muted)"; sp.textContent = "Song alt:";
+          mcRow.appendChild(sp);
+          songAlts.slice(0, 5).forEach(sAlt => {
+            const ch = document.createElement("span");
+            ch.className = "cand-chip";
+            ch.textContent = sAlt;
+            ch.onclick = (ev) => {
+              ev.stopPropagation();
+              saveMusicEdit(it, {
+                mode: "whole_clip",
+                song: sAlt,
+                band: curWholeBand ? tagTitle("bands", curWholeBand, eff) : "",
+                review_status: "complete",
+                approve_now: false
+              });
+            };
+            mcRow.appendChild(ch);
+          });
+        }
+        if (bandAlts.length > 0) {
+          const sp = document.createElement("span"); sp.style.color = "var(--muted)"; sp.textContent = "Band alt:";
+          mcRow.appendChild(sp);
+          bandAlts.slice(0, 5).forEach(bAlt => {
+            const ch = document.createElement("span");
+            ch.className = "cand-chip";
+            ch.textContent = bAlt;
+            ch.onclick = (ev) => {
+              ev.stopPropagation();
+              saveMusicEdit(it, {
+                mode: "whole_clip",
+                song: curWholeSong ? tagTitle("songs", curWholeSong, eff) : "",
+                band: bAlt,
+                review_status: "complete",
+                approve_now: false
+              });
+            };
+            mcRow.appendChild(ch);
+          });
+        }
+        bandCands.slice(0, 5).forEach(bc => {
+          if (curWholeBand === bc.id) return;
+          const ch = document.createElement("span");
+          ch.className = "cand-chip";
+          const confNote = (typeof bc.confidence === "number" && bc.confidence > 0) ? ` (${Math.round(bc.confidence * 100)}%)` : "";
+          ch.textContent = `+ Set ${bc.title}${confNote}`;
+          ch.onclick = (ev) => {
+            ev.stopPropagation();
+            saveMusicEdit(it, {
+              mode: "whole_clip",
+              song: curWholeSong ? tagTitle("songs", curWholeSong, eff) : "",
+              band: bc.title || bc.id,
+              review_status: "complete",
+              approve_now: false
+            });
+          };
+          mcRow.appendChild(ch);
+        });
+        if (curWholeSong && curWholeBand) {
+          const clr = document.createElement("span");
+          clr.className = "cand-chip";
+          clr.style.borderColor = "#c2410c";
+          clr.textContent = "✕ Clear Band (keep Song)";
+          clr.onclick = (ev) => {
+            ev.stopPropagation();
+            saveMusicEdit(it, {
+              mode: "whole_clip",
+              song: tagTitle("songs", curWholeSong, eff),
+              band: "",
+              clear_band: true,
+              review_status: "complete",
+              approve_now: false
+            });
+          };
+          mcRow.appendChild(clr);
+        }
+        cDiv.appendChild(mcRow);
+      }
     } else if ((sig.candidate_options || []).length > 1 && segs.length === 1) {
       const acRow = document.createElement("div"); acRow.className = "cand-chips";
       acRow.innerHTML = `<span style="color:var(--muted);">Swap ${state.topic} in draft:</span>`;
@@ -995,7 +1283,197 @@ function renderRows() {
       eb.onclick = (ev) => ev.stopPropagation();
       const useSegmentEditor = (segs.length > 0) || Boolean(it._draftSeg) || (defaultMode === "segment_window" && globalTags.length === 0);
 
-      if (!useSegmentEditor) {
+      if (rowTopic === "music") {
+        const ytHints = sig.yt_music_hints || [];
+        const initMulti = it._musicMultiMode !== undefined
+          ? Boolean(it._musicMultiMode)
+          : (segs.length > 0 || ytHints.length >= 2);
+        const curSongVal = curWholeSong ? tagTitle("songs", curWholeSong, eff) : "";
+        const curBandVal = curWholeBand ? tagTitle("bands", curWholeBand, eff) : "";
+        const firstBandStub = (eff.new_stubs || []).find(s => s.collection === "bands");
+        const curMemberVal = ((firstBandStub && firstBandStub.people) || []).map(p => typeof p === "string" ? tagTitle("people", p, eff) : (p.id || "")).filter(Boolean).join(", ");
+
+        if (!Array.isArray(it._musicDraftSegs) || it._musicDraftSegs.length === 0) {
+          if (segs.length > 0) {
+            it._musicDraftSegs = segs.map(sg => ({
+              id: sg.id || "",
+              start_time: sg.start_time || "0:00",
+              end_time: sg.end_time || "1:00",
+              song: sg.song ? tagTitle("songs", sg.song, eff) : "",
+              band: sg.band ? tagTitle("bands", sg.band, eff) : ""
+            }));
+          } else if (ytHints.length >= 2) {
+            it._musicDraftSegs = ytHints.map((h, hIdx) => ({
+              id: "",
+              start_time: formatMMSS(hIdx * 60),
+              end_time: formatMMSS((hIdx + 1) * 60),
+              song: h.song_title || "",
+              band: h.band_name || ""
+            }));
+          } else {
+            it._musicDraftSegs = [{
+              id: "",
+              start_time: "0:00",
+              end_time: "1:00",
+              song: curSongVal,
+              band: curBandVal
+            }];
+          }
+        }
+
+        eb.innerHTML = `
+          <div class="row-flex" style="justify-content:space-between;margin-bottom:7px;">
+            <label style="font-weight:600;"><input type="checkbox" id="edMusicMultiMode" ${initMulti ? "checked" : ""}> Multiple Song Segments (medley / multi-song clip)</label>
+            <button type="button" id="btnAddMusicSegRow" ${initMulti ? "" : "hidden"}>+ Add Song Segment</button>
+          </div>
+          <div id="edMusicWholePane" ${initMulti ? "hidden" : ""}>
+            <div class="row-flex" style="margin-bottom:6px;">
+              <label>🎵 Song: <input type="text" id="edMusicSong" list="dlSongsCatalog" style="width:210px;" placeholder="Song title or slug"></label>
+              <label>🎺 Band (optional): <input type="text" id="edMusicBand" list="dlBandsCatalog" style="width:210px;" placeholder="Performing band / artist"></label>
+            </div>
+          </div>
+          <div id="edMusicSegsPane" ${initMulti ? "" : "hidden"} style="margin-bottom:6px;"></div>
+          <div class="row-flex" style="justify-content:space-between;margin-top:6px;">
+            <label style="font-size:12px;color:var(--muted);">🧑 Band Members (opt): <input type="text" id="edBandMembers" list="dlPeopleCatalog" style="width:210px;" placeholder="musicians, comma-separated"></label>
+            <div class="row-flex">
+              <button type="button" class="btn-primary" id="btnMusicDraft">Update Draft</button>
+              <button type="button" class="btn-accept" id="btnMusicComp">Save &amp; Complete</button>
+              <button type="button" class="btn-partial" id="btnMusicPart">Save &amp; Partial</button>
+            </div>
+          </div>`;
+
+        setTimeout(() => {
+          const chkMulti = eb.querySelector("#edMusicMultiMode");
+          const btnAddSeg = eb.querySelector("#btnAddMusicSegRow");
+          const wholePane = eb.querySelector("#edMusicWholePane");
+          const segsPane = eb.querySelector("#edMusicSegsPane");
+          const inpSong = eb.querySelector("#edMusicSong");
+          const inpBand = eb.querySelector("#edMusicBand");
+          const inpMembers = eb.querySelector("#edBandMembers");
+          inpSong.value = curSongVal;
+          inpBand.value = curBandVal;
+          inpMembers.value = curMemberVal;
+
+          const syncDomToDraftSegs = () => {
+            const rowsDom = segsPane.querySelectorAll(".music-seg-edit-row");
+            if (!rowsDom.length) return;
+            it._musicDraftSegs = Array.from(rowsDom).map((rEl, rIdx) => ({
+              id: (it._musicDraftSegs[rIdx] && it._musicDraftSegs[rIdx].id) || "",
+              start_time: rEl.querySelector(".ms-st").value.trim() || "0:00",
+              end_time: rEl.querySelector(".ms-et").value.trim() || "0:30",
+              song: rEl.querySelector(".ms-song").value.trim(),
+              band: rEl.querySelector(".ms-band").value.trim()
+            }));
+          };
+
+          const renderMusicSegRows = () => {
+            segsPane.innerHTML = "";
+            (it._musicDraftSegs || []).forEach((sRow, rIdx) => {
+              const rDiv = document.createElement("div");
+              rDiv.className = "row-flex music-seg-edit-row";
+              rDiv.style.marginBottom = "5px";
+              rDiv.innerHTML = `
+                <span style="color:var(--muted);font-size:11.5px;width:18px;">#${rIdx + 1}</span>
+                <input type="text" class="ms-st" style="width:58px;" title="Start M:SS">
+                <button type="button" class="ms-set-st" title="Set start to current player time" style="padding:2px 5px;font-size:11px;">[</button>
+                <input type="text" class="ms-et" style="width:58px;" title="End M:SS">
+                <button type="button" class="ms-set-et" title="Set end to current player time" style="padding:2px 5px;font-size:11px;">]</button>
+                <input type="text" class="ms-song" list="dlSongsCatalog" placeholder="🎵 Song" style="width:175px;">
+                <input type="text" class="ms-band" list="dlBandsCatalog" placeholder="🎺 Band (optional)" style="width:175px;">
+                <button type="button" class="ms-play" title="Preview window in player" style="padding:2px 6px;font-size:11px;">▶</button>
+                <button type="button" class="ms-del btn-reject" title="Remove segment" style="padding:2px 6px;font-size:11px;">✕</button>`;
+              rDiv.querySelector(".ms-st").value = sRow.start_time || "0:00";
+              rDiv.querySelector(".ms-et").value = sRow.end_time || "1:00";
+              rDiv.querySelector(".ms-song").value = sRow.song || "";
+              rDiv.querySelector(".ms-band").value = sRow.band || "";
+              rDiv.querySelector(".ms-set-st").onclick = () => {
+                rDiv.querySelector(".ms-st").value = formatMMSS(getCurrentPlayerTime());
+                syncDomToDraftSegs();
+              };
+              rDiv.querySelector(".ms-set-et").onclick = () => {
+                rDiv.querySelector(".ms-et").value = formatMMSS(getCurrentPlayerTime());
+                syncDomToDraftSegs();
+              };
+              rDiv.querySelector(".ms-play").onclick = () => {
+                syncDomToDraftSegs();
+                loadClipWindowInDock(it, parseSec(rDiv.querySelector(".ms-st").value), parseSec(rDiv.querySelector(".ms-et").value));
+              };
+              rDiv.querySelector(".ms-del").onclick = () => {
+                syncDomToDraftSegs();
+                it._musicDraftSegs.splice(rIdx, 1);
+                if (it._musicDraftSegs.length === 0) {
+                  it._musicDraftSegs.push({ id: "", start_time: "0:00", end_time: "1:00", song: "", band: "" });
+                }
+                renderMusicSegRows();
+              };
+              segsPane.appendChild(rDiv);
+            });
+          };
+
+          renderMusicSegRows();
+
+          chkMulti.onchange = () => {
+            syncDomToDraftSegs();
+            it._musicMultiMode = chkMulti.checked;
+            wholePane.hidden = chkMulti.checked;
+            segsPane.hidden = !chkMulti.checked;
+            btnAddSeg.hidden = !chkMulti.checked;
+          };
+
+          btnAddSeg.onclick = () => {
+            syncDomToDraftSegs();
+            const last = it._musicDraftSegs[it._musicDraftSegs.length - 1];
+            const stSec = last ? parseSec(last.end_time) : Math.max(0, Math.floor(getCurrentPlayerTime()));
+            it._musicDraftSegs.push({
+              id: "",
+              start_time: formatMMSS(stSec),
+              end_time: formatMMSS(stSec + 60),
+              song: "",
+              band: last ? (last.band || "") : ""
+            });
+            renderMusicSegRows();
+          };
+
+          const submitMusic = (rs, approveNow) => {
+            const members = inpMembers.value.split(",").map(x => x.trim()).filter(Boolean);
+            if (chkMulti.checked) {
+              syncDomToDraftSegs();
+              const cleanSegs = (it._musicDraftSegs || []).filter(s => s.song || s.band);
+              saveMusicEdit(it, {
+                mode: "multi_segment",
+                segments: cleanSegs,
+                band_members: members,
+                review_status: rs,
+                approve_now: approveNow
+              });
+            } else {
+              const sVal = inpSong.value.trim();
+              const bVal = inpBand.value.trim();
+              saveMusicEdit(it, {
+                mode: "whole_clip",
+                song: sVal,
+                band: bVal,
+                band_members: members,
+                clear_song: !sVal && Boolean(curWholeSong),
+                clear_band: !bVal && Boolean(curWholeBand),
+                review_status: rs,
+                approve_now: approveNow
+              });
+            }
+          };
+
+          eb.querySelector("#btnMusicDraft").onclick = () => submitMusic("complete", false);
+          eb.querySelector("#btnMusicComp").onclick = () => submitMusic("complete", true);
+          eb.querySelector("#btnMusicPart").onclick = () => submitMusic("partial", true);
+          const keyHandler = (e) => {
+            if (e.key === "Enter") { e.preventDefault(); submitMusic("complete", false); }
+            if (e.key === "Escape") { state.editingKey = null; renderRows(); }
+          };
+          inpSong.onkeydown = keyHandler;
+          inpBand.onkeydown = keyHandler;
+          if (!initMulti) inpSong.focus();
+        }, 15);
+      } else if (!useSegmentEditor) {
         const curVal = globalTags.map(s => state.topic === "people" ? tagTitle("people", s, eff) : s).join(", ");
         eb.innerHTML = `<div style="margin-bottom:5px;color:var(--muted);">Whole-clip <strong>${state.topic}</strong> tag(s), comma-separated (Enter updates draft without auto-approving):</div>`;
         const inp = document.createElement("input");
@@ -1188,6 +1666,29 @@ async function saveEditSegment(it, tagVal, startStr, endStr, reviewStatus, appro
   await fetchItems();
 }
 
+async function saveMusicEdit(it, opts = {}) {
+  const payload = {
+    proposal_key: it.proposal_key,
+    clip_id: it.clip_id,
+    topic: "music",
+    mode: opts.mode || "whole_clip",
+    song: opts.song || "",
+    band: opts.band || "",
+    segments: opts.segments || [],
+    band_members: opts.band_members || [],
+    clear_song: Boolean(opts.clear_song),
+    clear_band: Boolean(opts.clear_band),
+    review_status: opts.review_status || "complete",
+    approve_now: Boolean(opts.approve_now)
+  };
+  await api("/api/edit", "POST", payload);
+  delete it._musicDraftSegs;
+  delete it._musicMultiMode;
+  state.editingKey = null;
+  state.pendingRefreshAfterEdit = false;
+  await fetchItems();
+}
+
 document.addEventListener("keydown", (e) => {
   if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
   const vis = state.visibleItems || state.items;
@@ -1286,6 +1787,7 @@ async function fetchItems() {
   state.items = data.items;
   state.counts = data.counts || {};
   state.queuedStubs = data.queued_stubs || {};
+  state.queuedStubsByCol = data.queued_stubs_by_col || {};
   state.approvedUnappliedTotal = data.approved_unapplied_total;
   if (data.jobs_snapshot) {
     state.jobsSummary = data.jobs_snapshot.summary || state.jobsSummary;
@@ -1325,6 +1827,53 @@ init();
 """
 
 
+def _collect_queued_stubs_by_col(
+    conn: sqlite3.Connection,
+    ks: Any,
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """
+    Return stubs across all collections that are already approved (`accepted` or `revised`) in SQLite
+    but not yet applied to `_{col}/*.md` on disk, grouped by collection (`people`, `songs`, `bands`, ...).
+    """
+    by_col: dict[str, dict[str, dict[str, Any]]] = {"people": {}, "songs": {}, "bands": {}}
+    rows = conn.execute(
+        """
+        SELECT clip_id, decision, proposed_payload_json, revised_payload_json
+        FROM proposals
+        WHERE decision IN ('accepted', 'revised') AND applied_at IS NULL
+        ORDER BY updated_at ASC
+        """
+    ).fetchall()
+    for r in rows:
+        payload = (
+            json.loads(r["revised_payload_json"])
+            if r["revised_payload_json"]
+            else json.loads(r["proposed_payload_json"])
+        )
+        for st in payload.get("new_stubs") or []:
+            if not isinstance(st, dict):
+                continue
+            st_col = str(st.get("collection") or "").strip()
+            if not st_col:
+                continue
+            sid = slugify_id(str(st.get("id") or st.get("title") or ""), ks.sep_for_topic(st_col))
+            if not sid or ks.is_in_catalog(st_col, sid):
+                continue
+            col_map = by_col.setdefault(st_col, {})
+            title = str(st.get("title") or sid).strip()
+            if sid not in col_map:
+                col_map[sid] = {
+                    "id": sid,
+                    "title": title,
+                    "norm_title": normalize_ascii(title),
+                    "clip_count": 1,
+                    "sample_clip": r["clip_id"],
+                }
+            else:
+                col_map[sid]["clip_count"] += 1
+    return by_col
+
+
 def _collect_queued_stubs(
     conn: sqlite3.Connection,
     ks: Any,
@@ -1334,73 +1883,57 @@ def _collect_queued_stubs(
     Return stubs for `topic` that are already approved (`accepted` or `revised`) in SQLite
     but not yet applied to `_{topic}/*.md` on disk.
     """
-    queued: dict[str, dict[str, Any]] = {}
-    rows = conn.execute(
-        """
-        SELECT clip_id, decision, proposed_payload_json, revised_payload_json
-        FROM proposals
-        WHERE topic = ? AND decision IN ('accepted', 'revised') AND applied_at IS NULL
-        ORDER BY updated_at ASC
-        """,
-        (topic,),
-    ).fetchall()
-    for r in rows:
-        payload = (
-            json.loads(r["revised_payload_json"])
-            if r["revised_payload_json"]
-            else json.loads(r["proposed_payload_json"])
-        )
-        for st in payload.get("new_stubs") or []:
-            if not isinstance(st, dict) or st.get("collection") != topic:
-                continue
-            sid = slugify_id(str(st.get("id") or st.get("title") or ""), ks.sep_for_topic(topic))
-            if not sid or ks.is_in_catalog(topic, sid):
-                continue
-            title = str(st.get("title") or sid).strip()
-            if sid not in queued:
-                queued[sid] = {
-                    "id": sid,
-                    "title": title,
-                    "norm_title": normalize_ascii(title),
-                    "clip_count": 1,
-                    "sample_clip": r["clip_id"],
-                }
-            else:
-                queued[sid]["clip_count"] += 1
-    return queued
+    return _collect_queued_stubs_by_col(conn, ks).get(topic, {})
 
 
 def _augment_live_close_matches(
     eff: dict[str, Any],
     sig: dict[str, Any],
     ks: Any,
-    queued_stubs: dict[str, dict[str, Any]],
+    queued_stubs_or_by_col: dict[str, Any],
     topic: str,
 ) -> dict[str, Any]:
     """
     Dynamically check proposed new stubs on a pending row against both on-disk catalog items
     and newly approved `queued_stubs` so near-spelling duplicates across a review batch are caught live.
     """
-    if topic != "people":
+    if topic not in ("people", "music"):
         return sig
+    if queued_stubs_or_by_col and all(
+        isinstance(v, dict) and "norm_title" in v for v in queued_stubs_or_by_col.values()
+    ):
+        by_col: dict[str, dict[str, dict[str, Any]]] = {topic: queued_stubs_or_by_col}
+    else:
+        by_col = queued_stubs_or_by_col or {}
+
     warnings = list(sig.get("typo_warnings") or [])
-    covered_slugs = {str(w.get("proposed_slug")) for w in warnings if isinstance(w, dict)}
+    covered_keys = {
+        (str(w.get("collection") or topic), str(w.get("proposed_slug")))
+        for w in warnings
+        if isinstance(w, dict)
+    }
 
     for st in eff.get("new_stubs") or []:
-        if not isinstance(st, dict) or st.get("collection") != "people":
+        if not isinstance(st, dict):
             continue
-        p_slug = slugify_id(str(st.get("id") or ""), "_")
+        st_col = str(st.get("collection") or "").strip()
+        if st_col not in ("people", "songs", "bands"):
+            continue
+        sep = ks.sep_for_topic(st_col)
+        p_slug = slugify_id(str(st.get("id") or ""), sep)
         p_title = str(st.get("title") or "").strip()
         p_norm = normalize_ascii(p_title)
-        if not p_slug or len(p_norm) < 6 or p_slug in covered_slugs:
+        min_len = 6 if st_col == "people" else 4
+        col_queued = by_col.get(st_col) or {}
+        if not p_slug or len(p_norm) < min_len or (st_col, p_slug) in covered_keys:
             continue
-        if ks.is_in_catalog("people", p_slug) or p_slug in queued_stubs:
+        if ks.is_in_catalog(st_col, p_slug) or p_slug in col_queued:
             continue
 
         best_ratio = 0.0
         best_match: dict[str, str] | None = None
 
-        for cat_slug, cat_meta in (ks.catalog.get("people") or {}).items():
+        for cat_slug, cat_meta in (ks.catalog.get(st_col) or {}).items():
             if cat_slug == p_slug:
                 continue
             ratio = SequenceMatcher(None, p_norm, normalize_ascii(cat_meta["title"])).ratio()
@@ -1412,7 +1945,7 @@ def _augment_live_close_matches(
                     "close_source": "catalog",
                 }
 
-        for q_slug, q_info in queued_stubs.items():
+        for q_slug, q_info in col_queued.items():
             if q_slug == p_slug:
                 continue
             ratio = SequenceMatcher(None, p_norm, q_info["norm_title"]).ratio()
@@ -1428,17 +1961,78 @@ def _augment_live_close_matches(
             warnings.append(
                 {
                     **best_match,
+                    "collection": st_col,
                     "similarity": f"{best_ratio:.2f}",
                     "proposed_slug": p_slug,
                     "proposed_title": p_title,
                 }
             )
-            covered_slugs.add(p_slug)
+            covered_keys.add((st_col, p_slug))
 
     if warnings != (sig.get("typo_warnings") or []):
         sig = dict(sig)
         sig["typo_warnings"] = warnings
     return sig
+
+
+def _refresh_pending_music_from_yt(conn: sqlite3.Connection, repo_root: Path) -> int:
+    """Re-evaluate Rung-1 YouTube description music credits for queued `music` rows after `/api/fetch-yt`."""
+    from scripts.tagging.topics.music import propose_music_for_clip
+
+    ks = load_knowledge_store(repo_root)
+    rows = conn.execute(
+        """
+        SELECT c.*, cts.review_status, cts.whole_clip_tags_json, cts.segment_tag_count,
+               COALESCE(ym.description, '') AS yt_description, p.tier AS prev_tier
+        FROM proposals p
+        JOIN clips c ON c.clip_id = p.clip_id
+        JOIN clip_topic_status cts ON cts.clip_id = c.clip_id AND cts.topic = 'music'
+        JOIN yt_metadata ym ON ym.youtube_id = c.youtube_id
+        WHERE p.topic = 'music' AND p.decision = 'pending'
+          AND p.revised_payload_json IS NULL AND p.rung_used <= 1
+          AND ym.description != ''
+        """
+    ).fetchall()
+    upgraded = 0
+    with conn:
+        for r in rows:
+            drafts = propose_music_for_clip(dict(r), ks, repo_root=repo_root, escalate="none")
+            for d in drafts:
+                if d.tier != r["prev_tier"] or d.proposed_payload:
+                    if upsert_proposal(
+                        conn,
+                        proposal_key=d.proposal_key,
+                        clip_id=d.clip_id,
+                        topic=d.topic,
+                        scope_kind=d.scope_kind,
+                        tier=d.tier,
+                        rung_used=d.rung_used,
+                        confidence=d.confidence,
+                        proposed_payload=d.proposed_payload,
+                        signals=d.signals,
+                        window_start_sec=d.window_start_sec,
+                        window_end_sec=d.window_end_sec,
+                        proposed_review_status=d.proposed_review_status,
+                        overwrite_reviewed=False,
+                    ) and d.tier == "high_confidence" and r["prev_tier"] != "high_confidence":
+                        upgraded += 1
+    return upgraded
+
+
+def _whole_tags_to_global_block(topic: str, existing_tags: list[str]) -> dict[str, Any]:
+    if not existing_tags:
+        return {}
+    if topic == "events":
+        return {"event": existing_tags[0]}
+    if topic == "music":
+        out: dict[str, str] = {}
+        for tok in existing_tags:
+            if tok.startswith("song:") and tok[5:]:
+                out["song"] = tok[5:]
+            elif tok.startswith("band:") and tok[5:]:
+                out["band"] = tok[5:]
+        return out
+    return {topic: existing_tags}
 
 
 def _refresh_pending_people_siblings(conn: sqlite3.Connection, repo_root: Path) -> int:
@@ -1547,9 +2141,34 @@ def _record_decision_and_learn(
     if effective_rev is None and action == "accepted" and row["revised_payload_json"]:
         effective_rev = json.loads(row["revised_payload_json"])
         if review_status == "unreviewed":
-            effective_rev.pop("review_status", None)
+            rs_map = dict(effective_rev.get("review_status") or {})
+            rs_map.pop(row["topic"], None)
+            if rs_map:
+                effective_rev["review_status"] = rs_map
+            else:
+                effective_rev.pop("review_status", None)
         else:
-            effective_rev["review_status"] = {row["topic"]: review_status}
+            rs_map = dict(effective_rev.get("review_status") or {})
+            rs_map[row["topic"]] = review_status
+            effective_rev["review_status"] = rs_map
+        effective_action = "revised"
+    elif (
+        effective_rev is None
+        and action == "accepted"
+        and review_status != str(row["proposed_review_status"] or "complete")
+        and isinstance(prop_payload.get("review_status"), dict)
+        and row["topic"] in prop_payload["review_status"]
+    ):
+        effective_rev = dict(prop_payload)
+        rs_map = dict(effective_rev.get("review_status") or {})
+        if review_status == "unreviewed":
+            rs_map.pop(row["topic"], None)
+        else:
+            rs_map[row["topic"]] = review_status
+        if rs_map:
+            effective_rev["review_status"] = rs_map
+        else:
+            effective_rev.pop("review_status", None)
         effective_action = "revised"
 
     with conn:
@@ -1730,6 +2349,7 @@ def _execute_clip_escalation(
 
     from scripts.tagging.topics.aerials import propose_aerials_for_clip
     from scripts.tagging.topics.catalog_topic import propose_catalog_topic_for_clip
+    from scripts.tagging.topics.music import propose_music_for_clip
     from scripts.tagging.topics.people import propose_people_for_clip
 
     if topic == "people":
@@ -1738,6 +2358,8 @@ def _execute_clip_escalation(
         drafts = propose_people_for_clip(dict(row), ks, repo_root=repo_root, escalate=esc_mode, gemini=gem)
     elif topic == "aerials":
         drafts = propose_aerials_for_clip(dict(row), ks, repo_root=repo_root, escalate="video", gemini=gem)
+    elif topic == "music":
+        drafts = propose_music_for_clip(dict(row), ks, repo_root=repo_root, escalate="video", gemini=gem)
     else:
         drafts = propose_catalog_topic_for_clip(
             dict(row), ks, topic=topic, repo_root=repo_root, escalate="video", gemini=gem
@@ -1773,14 +2395,24 @@ def _execute_clip_escalation(
                 overwrite_reviewed=overwrite,
             ):
                 written += 1
-            g_tags = ((d.proposed_payload.get("global") or {}).get(topic)) or []
+            g_obj = d.proposed_payload.get("global") or {}
             segs = d.proposed_payload.get("segments") or []
-            if g_tags:
-                note_parts.append(f"{d.tier.replace('_', ' ')}: {', '.join(str(x) for x in g_tags)}")
-            elif segs:
-                note_parts.append(f"{len(segs)} segment(s)")
-            elif d.scope_kind == "verify_empty":
-                note_parts.append("0 tags (complete)")
+            if topic == "music":
+                m_parts = [str(g_obj[k]) for k in ("song", "band") if g_obj.get(k)]
+                if m_parts:
+                    note_parts.append(f"{d.tier.replace('_', ' ')}: {' — '.join(m_parts)}")
+                elif segs:
+                    note_parts.append(f"{len(segs)} song segment(s)")
+                elif d.scope_kind == "verify_empty":
+                    note_parts.append("no music (complete)")
+            else:
+                g_tags = g_obj.get(topic) or []
+                if g_tags:
+                    note_parts.append(f"{d.tier.replace('_', ' ')}: {', '.join(str(x) for x in g_tags)}")
+                elif segs:
+                    note_parts.append(f"{len(segs)} segment(s)")
+                elif d.scope_kind == "verify_empty":
+                    note_parts.append("0 tags (complete)")
 
     return {
         "proposals_written": written,
@@ -1935,7 +2567,7 @@ class EscalationJobManager:
             raise ValueError("Web competition results search is only supported for the People topic.")
         batch_lim = max(1, min(200, int(limit or 15)))
 
-        # Auto-seed deterministic Rung-1 proposals for `people` (<0.2s, 0 tokens) when unseeded clips exist
+        # Auto-seed deterministic Rung-1 proposals for `people` or `music` (<0.2s, 0 tokens) when unseeded clips exist
         if topic == "people":
             unseeded = conn.execute(
                 """
@@ -1956,6 +2588,32 @@ class EscalationJobManager:
                     conn,
                     ks,
                     topic="people",
+                    repo_root=self.repo_root,
+                    event_id=event_id,
+                    scope_filter=scope,
+                    escalate="none",
+                )
+        elif topic == "music":
+            unseeded_music = conn.execute(
+                """
+                SELECT 1
+                FROM clips c
+                JOIN clip_topic_status cts ON cts.clip_id = c.clip_id AND cts.topic = 'music'
+                LEFT JOIN proposals p ON p.clip_id = c.clip_id AND p.topic = 'music'
+                WHERE cts.review_status = 'unreviewed'
+                  AND cts.whole_clip_tags_json = '[]'
+                  AND cts.segment_tag_count = 0
+                  AND (c.youtube_id IS NOT NULL OR (c.local_backup_relpath IS NOT NULL AND c.local_backup_relpath != ''))
+                  AND p.proposal_key IS NULL
+                LIMIT 1
+                """
+            ).fetchone()
+            if unseeded_music is not None:
+                ks = load_knowledge_store(self.repo_root)
+                run_proposer_for_topic(
+                    conn,
+                    ks,
+                    topic="music",
                     repo_root=self.repo_root,
                     event_id=event_id,
                     scope_filter=scope,
@@ -2004,6 +2662,27 @@ class EscalationJobManager:
                 if mode == "video" and "gemini_intro" in sig:
                     continue
                 candidate_ids.append(str(r["clip_id"]))
+        elif topic == "music":
+            rows = conn.execute(
+                f"""
+                SELECT p.clip_id
+                FROM proposals p
+                JOIN clips c ON c.clip_id = p.clip_id
+                JOIN clip_topic_status cts ON cts.clip_id = c.clip_id AND cts.topic = p.topic
+                WHERE p.topic = ?
+                  AND p.decision = 'pending'
+                  AND p.revised_payload_json IS NULL
+                  AND cts.review_status = 'unreviewed'
+                  AND cts.whole_clip_tags_json = '[]'
+                  AND cts.segment_tag_count = 0
+                  AND p.rung_used < 3
+                  AND p.tier NOT IN ('high_confidence', 'gemini_verified')
+                  {clip_and}
+                ORDER BY p.confidence DESC, c.clip_id ASC
+                """,
+                params,
+            ).fetchall()
+            candidate_ids = [str(r["clip_id"]) for r in rows]
         else:
             from scripts.tagging.topics.aerials import STRICT_NO_AERIALS_DIV_RE
 
@@ -2489,16 +3168,16 @@ class StudioHandler(BaseHTTPRequestHandler):
                 bootstrap_archive_people(all_clips, ks)
 
                 cat_by_topic: dict[str, list[dict[str, Any]]] = {}
-                for t in TOPICS:
-                    if t == "people":
-                        cat_by_topic[t] = [
+                for col in CATALOG_COLLECTIONS:
+                    if col == "people":
+                        cat_by_topic[col] = [
                             {"id": s, "title": p.title, "in_catalog": ks.is_in_catalog("people", s)}
                             for s, p in sorted(ks.people.items(), key=lambda kv: kv[1].title.lower())
                         ]
                     else:
-                        cat_by_topic[t] = [
+                        cat_by_topic[col] = [
                             {"id": cid, "title": meta["title"], "in_catalog": True}
-                            for cid, meta in sorted((ks.catalog.get(t) or {}).items())
+                            for cid, meta in sorted((ks.catalog.get(col) or {}).items())
                         ]
 
                 ev_rows = conn.execute(
@@ -2587,22 +3266,19 @@ class StudioHandler(BaseHTTPRequestHandler):
                     "SELECT COUNT(*) AS cnt FROM proposals WHERE decision IN ('accepted', 'revised') AND applied_at IS NULL"
                 ).fetchone()["cnt"]
                 ks = load_knowledge_store(self.repo_root)
-                queued_stubs = _collect_queued_stubs(conn, ks, topic)
+                queued_stubs_by_col = _collect_queued_stubs_by_col(conn, ks)
+                queued_stubs = queued_stubs_by_col.get(topic, {})
                 live_backups = scan_local_backups(self.repo_root / "backup")
 
                 items: list[dict[str, Any]] = []
                 if view == "in_process":
                     seen_clip_topics: set[tuple[str, str]] = set()
-                    queued_stubs_by_topic: dict[str, dict[str, dict[str, Any]]] = {topic: queued_stubs}
                     for j in jobs_snap["jobs"]:
                         j_cid = str(j["clip_id"])
                         j_top = str(j["topic"])
                         if (j_cid, j_top) in seen_clip_topics:
                             continue
                         seen_clip_topics.add((j_cid, j_top))
-                        if j_top not in queued_stubs_by_topic:
-                            queued_stubs_by_topic[j_top] = _collect_queued_stubs(conn, ks, j_top)
-                        q_stubs_j = queued_stubs_by_topic[j_top]
 
                         p_rows = conn.execute(
                             """
@@ -2625,7 +3301,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                                 )
                                 sig = json.loads(r["signals_json"])
                                 if r["decision"] == "pending":
-                                    sig = _augment_live_close_matches(eff, sig, ks, q_stubs_j, j_top)
+                                    sig = _augment_live_close_matches(eff, sig, ks, queued_stubs_by_col, j_top)
                                 b_rel = str(r["local_backup_relpath"] or "").strip()
                                 if (not b_rel or not (self.repo_root / b_rel).is_file()) and r["youtube_id"]:
                                     b_rel = live_backups.get(r["youtube_id"], "")
@@ -2667,11 +3343,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                             ).fetchone()
                             if c_row:
                                 existing_tags = json.loads(c_row["whole_clip_tags_json"])
-                                g_block = (
-                                    {"event": existing_tags[0]}
-                                    if (j_top == "events" and existing_tags)
-                                    else ({j_top: existing_tags} if existing_tags else {})
-                                )
+                                g_block = _whole_tags_to_global_block(j_top, existing_tags)
                                 b_rel = str(c_row["local_backup_relpath"] or "").strip()
                                 if (not b_rel or not (self.repo_root / b_rel).is_file()) and c_row["youtube_id"]:
                                     b_rel = live_backups.get(c_row["youtube_id"], "")
@@ -2715,7 +3387,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     ).fetchall()
                     for r in rows:
                         existing_tags = json.loads(r["whole_clip_tags_json"])
-                        g_block = ({"event": existing_tags[0]} if (topic == "events" and existing_tags) else ({topic: existing_tags} if existing_tags else {}))
+                        g_block = _whole_tags_to_global_block(topic, existing_tags)
                         b_rel = str(r["local_backup_relpath"] or "").strip()
                         if (not b_rel or not (self.repo_root / b_rel).is_file()) and r["youtube_id"]:
                             b_rel = live_backups.get(r["youtube_id"], "")
@@ -2770,7 +3442,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                         eff = json.loads(r["revised_payload_json"]) if r["revised_payload_json"] else json.loads(r["proposed_payload_json"])
                         sig = json.loads(r["signals_json"])
                         if r["decision"] == "pending":
-                            sig = _augment_live_close_matches(eff, sig, ks, queued_stubs, topic)
+                            sig = _augment_live_close_matches(eff, sig, ks, queued_stubs_by_col, topic)
                         b_rel = str(r["local_backup_relpath"] or "").strip()
                         if (not b_rel or not (self.repo_root / b_rel).is_file()) and r["youtube_id"]:
                             b_rel = live_backups.get(r["youtube_id"], "")
@@ -2804,6 +3476,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                         "items": items,
                         "counts": counts,
                         "queued_stubs": queued_stubs,
+                        "queued_stubs_by_col": queued_stubs_by_col,
                         "approved_unapplied_total": approved_total,
                         "jobs_snapshot": jobs_snap,
                     }
@@ -2880,7 +3553,10 @@ class StudioHandler(BaseHTTPRequestHandler):
                         )
                     fetched += 1
 
-                upgraded = _refresh_pending_people_siblings(conn, self.repo_root) if fetched > 0 else 0
+                upgraded = (
+                    _refresh_pending_people_siblings(conn, self.repo_root)
+                    + _refresh_pending_music_from_yt(conn, self.repo_root)
+                ) if fetched > 0 else 0
                 self._send_json(
                     {
                         "ok": True,
@@ -2974,27 +3650,201 @@ class StudioHandler(BaseHTTPRequestHandler):
                 ks = load_knowledge_store(self.repo_root)
                 sep = ks.sep_for_topic(topic)
 
+                def _parse_sec(val: Any) -> float:
+                    if isinstance(val, (int, float)):
+                        return float(val)
+                    s = str(val or "0").strip()
+                    if s.lower().endswith("s") and s[:-1].replace(".", "", 1).isdigit():
+                        return float(s[:-1])
+                    parts = s.split(":")
+                    try:
+                        if len(parts) == 2:
+                            return float(parts[0]) * 60.0 + float(parts[1])
+                        if len(parts) == 3:
+                            return float(parts[0]) * 3600.0 + float(parts[1]) * 60.0 + float(parts[2])
+                        return float(s)
+                    except ValueError:
+                        return 0.0
+
+                def _resolve_edit_tags(raw_list: list[str], col: str) -> tuple[list[str], list[dict[str, Any]]]:
+                    col_sep = ks.sep_for_topic(col)
+                    out_slugs: list[str] = []
+                    out_stubs: list[dict[str, Any]] = []
+                    for raw_v in raw_list:
+                        v = str(raw_v or "").strip()
+                        if not v:
+                            continue
+                        norm_v = normalize_ascii(v)
+                        if ks.is_in_catalog(col, v):
+                            s_id = v
+                        elif col == "people" and norm_v in ks.aliases:
+                            s_id = ks.aliases[norm_v]
+                        elif col in ("songs", "bands"):
+                            s_id = ks.resolve_music_alias(col, v) or slugify_id(v, col_sep)
+                        else:
+                            s_id = slugify_id(v, col_sep)
+                        if s_id and s_id not in out_slugs:
+                            out_slugs.append(s_id)
+                            if not ks.is_in_catalog(col, s_id):
+                                if col == "people":
+                                    disp = ks.people[s_id].title if s_id in ks.people else v
+                                elif col in ("songs", "bands"):
+                                    disp = ks.music_display_title(col, s_id, v)
+                                else:
+                                    disp = v
+                                out_stubs.append({"collection": col, "id": s_id, "title": disp})
+                    return out_slugs, out_stubs
+
                 rev_payload: dict[str, Any] = {"review_status": {topic: rs}} if rs != "unreviewed" else {}
                 w_st: float | None = None
                 w_et: float | None = None
 
-                if mode == "whole_clip":
+                if mode == "verify_empty":
+                    pass
+
+                elif topic == "music" and mode in ("whole_clip", "multi_segment", "segment_window"):
+                    pk = body.get("proposal_key") or f"{clip_id}:music"
+                    raw_members = [str(x).strip() for x in (body.get("band_members") or []) if str(x).strip()]
+                    member_slugs, member_stubs = _resolve_edit_tags(raw_members, "people")
+                    for ms in member_stubs:
+                        ms["categories"] = ["musician"]
+
+                    def _attach_members_to_bands(target_band_slugs: list[str], b_stubs: list[dict[str, Any]]) -> None:
+                        if not member_slugs or not target_band_slugs:
+                            return
+                        by_id = {st["id"]: st for st in b_stubs}
+                        for b_slug in target_band_slugs:
+                            if b_slug in by_id:
+                                by_id[b_slug]["people"] = list(member_slugs)
+                            else:
+                                b_stubs.append(
+                                    {
+                                        "collection": "bands",
+                                        "id": b_slug,
+                                        "title": ks.music_display_title("bands", b_slug),
+                                        "people": list(member_slugs),
+                                    }
+                                )
+
+                    if mode == "whole_clip":
+                        clear_song = bool(body.get("clear_song", False))
+                        clear_band = bool(body.get("clear_band", False))
+                        raw_song_str = "" if clear_song else str(body.get("song") or "").strip()
+                        if not raw_song_str and not clear_song and body.get("songs"):
+                            raw_song_str = next((str(x).strip() for x in body["songs"] if str(x).strip()), "")
+                        raw_band_str = "" if clear_band else str(body.get("band") or "").strip()
+                        if not raw_band_str and not clear_band and body.get("bands"):
+                            raw_band_str = next((str(x).strip() for x in body["bands"] if str(x).strip()), "")
+
+                        song_slugs, song_stubs = _resolve_edit_tags([raw_song_str] if raw_song_str else [], "songs")
+                        band_slugs, band_stubs = _resolve_edit_tags([raw_band_str] if raw_band_str else [], "bands")
+                        _attach_members_to_bands(band_slugs[:1], band_stubs)
+
+                        g_obj: dict[str, Any] = {}
+                        if song_slugs:
+                            g_obj["song"] = song_slugs[0]
+                        elif clear_song:
+                            g_obj["song"] = None
+                        if band_slugs:
+                            g_obj["band"] = band_slugs[0]
+                        elif clear_band:
+                            g_obj["band"] = None
+                        if g_obj:
+                            rev_payload["global"] = g_obj
+
+                        all_stubs = [*song_stubs, *band_stubs, *member_stubs]
+                        if all_stubs:
+                            rev_payload["new_stubs"] = all_stubs
+                    else:
+                        raw_segs_in = body.get("segments")
+                        if not isinstance(raw_segs_in, list) or not raw_segs_in:
+                            s_fb = str(body.get("song") or "").strip()
+                            if not s_fb and body.get("songs"):
+                                s_fb = next((str(x).strip() for x in body["songs"] if str(x).strip()), "")
+                            b_fb = str(body.get("band") or "").strip()
+                            if not b_fb and body.get("bands"):
+                                b_fb = next((str(x).strip() for x in body["bands"] if str(x).strip()), "")
+                            raw_segs_in = [
+                                {
+                                    "start_time": body.get("start_time") or "0:00",
+                                    "end_time": body.get("end_time") or "0:30",
+                                    "song": s_fb,
+                                    "band": b_fb,
+                                }
+                            ]
+
+                        seg_objs: list[dict[str, Any]] = []
+                        seen_sids: set[str] = set()
+                        stub_by_col_id: dict[tuple[str, str], dict[str, Any]] = {}
+                        band_stubs_list: list[dict[str, Any]] = []
+                        referenced_bands: list[str] = []
+
+                        for s_idx, rs_item in enumerate(raw_segs_in, 1):
+                            if not isinstance(rs_item, dict):
+                                continue
+                            st_str = str(rs_item.get("start_time") or "0:00").strip()
+                            et_str = str(rs_item.get("end_time") or "0:30").strip()
+                            st_f = _parse_sec(st_str)
+                            et_f = _parse_sec(et_str)
+                            if et_f <= st_f:
+                                et_f = st_f + 2.0
+                                et_str = format_mmss(et_f)
+                            if w_st is None:
+                                w_st = st_f
+                                w_et = et_f
+
+                            raw_s = str(rs_item.get("song") or "").strip()
+                            raw_b = str(rs_item.get("band") or "").strip()
+                            s_slugs, s_stubs = _resolve_edit_tags([raw_s] if raw_s else [], "songs")
+                            b_slugs, b_stubs = _resolve_edit_tags([raw_b] if raw_b else [], "bands")
+                            if not s_slugs and not b_slugs:
+                                continue
+
+                            for st in s_stubs:
+                                stub_by_col_id.setdefault((st["collection"], st["id"]), st)
+                            for st in b_stubs:
+                                if (st["collection"], st["id"]) not in stub_by_col_id:
+                                    stub_by_col_id[(st["collection"], st["id"])] = st
+                                    band_stubs_list.append(st)
+                            if b_slugs and b_slugs[0] not in referenced_bands:
+                                referenced_bands.append(b_slugs[0])
+
+                            seed = s_slugs[0] if s_slugs else b_slugs[0]
+                            raw_sid = slugify_id(str(rs_item.get("id") or f"{seed}_{s_idx}"), "_") or f"music_{s_idx}"
+                            sid = raw_sid
+                            seq = 2
+                            while sid in seen_sids:
+                                sid = f"{raw_sid}_{seq}"
+                                seq += 1
+                            seen_sids.add(sid)
+
+                            seg_entry: dict[str, Any] = {
+                                "id": sid,
+                                "start_time": st_str,
+                                "end_time": et_str,
+                            }
+                            if s_slugs:
+                                seg_entry["song"] = s_slugs[0]
+                            if b_slugs:
+                                seg_entry["band"] = b_slugs[0]
+                            seg_objs.append(seg_entry)
+
+                        _attach_members_to_bands(referenced_bands[:1], band_stubs_list)
+                        for st in band_stubs_list:
+                            stub_by_col_id[(st["collection"], st["id"])] = st
+                        for ms in member_stubs:
+                            stub_by_col_id[(ms["collection"], ms["id"])] = ms
+
+                        rev_payload["global"] = {"song": None, "band": None}
+                        if seg_objs:
+                            rev_payload["segments"] = seg_objs
+                        if stub_by_col_id:
+                            rev_payload["new_stubs"] = list(stub_by_col_id.values())
+                        mode = "multi_segment" if len(seg_objs) != 1 else "segment_window"
+
+                elif mode == "whole_clip":
                     raw_vals = [str(x).strip() for x in (body.get("values") or []) if str(x).strip()]
-                    slugs: list[str] = []
-                    stubs: list[dict[str, str]] = []
-                    for v in raw_vals:
-                        norm_v = normalize_ascii(v)
-                        if ks.is_in_catalog(topic, v):
-                            s_id = v
-                        elif topic == "people" and norm_v in ks.aliases:
-                            s_id = ks.aliases[norm_v]
-                        else:
-                            s_id = slugify_id(v, sep)
-                        if s_id and s_id not in slugs:
-                            slugs.append(s_id)
-                            if not ks.is_in_catalog(topic, s_id):
-                                disp = ks.people[s_id].title if (topic == "people" and s_id in ks.people) else v
-                                stubs.append({"collection": topic, "id": s_id, "title": disp})
+                    slugs, stubs = _resolve_edit_tags(raw_vals, topic)
                     if slugs:
                         rev_payload["global"] = {"event": slugs[0]} if topic == "events" else {topic: slugs}
                     if stubs:
@@ -3005,7 +3855,9 @@ class StudioHandler(BaseHTTPRequestHandler):
                     s_id = raw_tag if ks.is_in_catalog(topic, raw_tag) else slugify_id(raw_tag, sep)
                     st_str = str(body.get("start_time") or "0:00").strip()
                     et_str = str(body.get("end_time") or "0:05").strip()
-                    seg_obj: dict[str, Any] = {
+                    w_st = _parse_sec(st_str)
+                    w_et = _parse_sec(et_str)
+                    seg_obj = {
                         "id": slugify_id(f"{s_id or topic}_{st_str}", "_"),
                         "start_time": st_str,
                         "end_time": et_str,
@@ -3035,6 +3887,12 @@ class StudioHandler(BaseHTTPRequestHandler):
                             window_end_sec=w_et,
                             proposed_review_status=rs,
                             overwrite_reviewed=True,
+                        )
+                elif mode in ("whole_clip", "segment_window", "multi_segment", "verify_empty"):
+                    with conn:
+                        conn.execute(
+                            "UPDATE proposals SET scope_kind = ?, window_start_sec = ?, window_end_sec = ? WHERE proposal_key = ?",
+                            (mode, w_st, w_et, pk),
                         )
 
                 if not approve_now:

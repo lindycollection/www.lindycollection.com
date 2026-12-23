@@ -483,6 +483,14 @@
   @include showcase-theme(#e11d48, #ffe4e6, #9f1239, #fff1f2, #fda4af);
 }
 
+.showcase-section--bands {
+  @include showcase-theme(#4f46e5, #e0e7ff, #3730a3, #eef2ff, #a5b4fc);
+}
+
+.showcase-section--songs {
+  @include showcase-theme(#c026d3, #fae8ff, #86198f, #fdf4ff, #f0abfc);
+}
+
 .showcase-section__header {
   display: flex;
   align-items: baseline;

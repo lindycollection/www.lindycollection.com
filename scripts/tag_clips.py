@@ -5,7 +5,7 @@ Unified, re-entrant multi-topic clip triage, Gemini validation, and review CLI.
 Subcommands:
   status   Show per-topic Complete / Partial / Unreviewed & pending proposal matrix (default)
   sync     Reconcile .tagging/workspace.sqlite3 with _clips/*.md (and optionally fetch YT descriptions)
-  propose  Generate proposals for a topic (people, aerials, jazz, routines, historical_clips, events)
+  propose  Generate proposals for a topic (people, music, aerials, jazz, routines, historical_clips, events)
   review   Open the local browser Review Studio with controlled YouTube IFrame API (YT.Player) embeds
   apply    Write human-approved tags, stubs, and frontmatter review_status to _clips/*.md & _people/*.md
   service  Manage a user-level systemd background service & print LAN URLs on a headless host

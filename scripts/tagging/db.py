@@ -193,6 +193,14 @@ def sync_workspace(conn: sqlite3.Connection, repo_root: Path = REPO_ROOT) -> dic
         row["clip_id"]: (row["frontmatter_sha256"], row["local_backup_relpath"], row["youtube_id"])
         for row in conn.execute("SELECT clip_id, frontmatter_sha256, local_backup_relpath, youtube_id FROM clips")
     }
+    topic_placeholders = ",".join("?" for _ in TOPICS)
+    existing_topic_counts = {
+        row["clip_id"]: int(row["cnt"])
+        for row in conn.execute(
+            f"SELECT clip_id, COUNT(*) AS cnt FROM clip_topic_status WHERE topic IN ({topic_placeholders}) GROUP BY clip_id",
+            TOPICS,
+        )
+    }
 
     seen_ids: set[str] = set()
     updated = 0
@@ -200,6 +208,8 @@ def sync_workspace(conn: sqlite3.Connection, repo_root: Path = REPO_ROOT) -> dic
     now_iso = now_utc_iso()
 
     with conn:
+        conn.execute(f"DELETE FROM clip_topic_status WHERE topic NOT IN ({topic_placeholders})", TOPICS)
+        conn.execute(f"DELETE FROM proposals WHERE topic NOT IN ({topic_placeholders})", TOPICS)
         if clips_dir.is_dir():
             for md_path in sorted(clips_dir.glob("*.md")):
                 if not is_valid_markdown_entry(md_path):
@@ -208,9 +218,9 @@ def sync_workspace(conn: sqlite3.Connection, repo_root: Path = REPO_ROOT) -> dic
                 sha = hashlib.sha256(raw_bytes).hexdigest()
                 clip_id = md_path.stem
 
-                # Skip full YAML parse when frontmatter SHA-256 matches, while still reconciling ./backup/ changes
+                # Skip full YAML parse when frontmatter SHA-256 matches and all TOPICS rows exist
                 prev = existing_hashes.get(clip_id)
-                if prev is not None and prev[0] == sha:
+                if prev is not None and prev[0] == sha and existing_topic_counts.get(clip_id, 0) == len(TOPICS):
                     prev_b_rel, prev_yt_id = prev[1], prev[2]
                     if prev_yt_id:
                         new_b_rel = backups.get(prev_yt_id)
@@ -290,13 +300,26 @@ def sync_workspace(conn: sqlite3.Connection, repo_root: Path = REPO_ROOT) -> dic
                             s_ev = str(extra_ev).strip()
                             if s_ev and s_ev not in whole_tags:
                                 whole_tags.append(s_ev)
+                        seg_cnt = sum(1 for s in segs if s.get("events"))
+                    elif topic == "music":
+                        whole_tags = []
+                        s_val = str(fm.get("song") or "").strip()
+                        b_val = str(fm.get("band") or "").strip()
+                        if s_val:
+                            whole_tags.append(f"song:{s_val}")
+                        if b_val:
+                            whole_tags.append(f"band:{b_val}")
+                        seg_cnt = sum(
+                            1
+                            for s in segs
+                            if str(s.get("song") or "").strip() or str(s.get("band") or "").strip()
+                        )
                     else:
                         raw_list = fm.get(topic) or []
                         if not isinstance(raw_list, list):
                             raw_list = [raw_list]
                         whole_tags = [str(x).strip() for x in raw_list if str(x).strip()]
-
-                    seg_cnt = sum(1 for s in segs if s.get(topic))
+                        seg_cnt = sum(1 for s in segs if s.get(topic))
                     conn.execute(
                         """
                         INSERT INTO clip_topic_status (

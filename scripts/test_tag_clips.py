@@ -1464,5 +1464,956 @@ class TestReEntrantMultiTopicWorkflow(unittest.TestCase):
                 srv.server_close()
 
 
+class TestMusicRecognitionAndJointReview(unittest.TestCase):
+    def _seed_music_repo(self, root: Path) -> None:
+        _seed_temp_repo(root)
+        for existing_clip in (root / "_clips").glob("*.md"):
+            existing_clip.unlink()
+        (root / "_bands").mkdir(exist_ok=True)
+        (root / "_songs").mkdir(exist_ok=True)
+        (root / "scripts" / "tagging" / "data" / "music_aliases.yml").write_text(
+            "schema_version: 1\nsong_aliases: {}\nband_aliases: {}\ndisplay_names: {}\n",
+            encoding="utf-8",
+        )
+        (root / "_songs" / "shiny_stockings.md").write_text(
+            "---\nlayout: post\ntitle: Shiny Stockings\nclips: []\n---\n",
+            encoding="utf-8",
+        )
+        (root / "_bands" / "count_basie_orchestra.md").write_text(
+            "---\nlayout: post\ntitle: Count Basie Orchestra\nclips: []\n---\n",
+            encoding="utf-8",
+        )
+        (root / "_bands" / "gordon_webster_band.md").write_text(
+            "---\nlayout: post\ntitle: Gordon Webster Band\nclips: []\n---\n",
+            encoding="utf-8",
+        )
+
+    def test_rung1_yt_description_parsing_and_music_aliases_learning(self) -> None:
+        from scripts.tagging.topics.music import parse_yt_music_metadata
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._seed_music_repo(root)
+
+            # 1. Rung 1 parser handles YouTube "Music in this video" block & explicit lines
+            yt_block = (
+                "ILHC Finals 2022\n"
+                "Music in this video\n"
+                "Learn more\n"
+                "Listen ad-free with YouTube Premium\n"
+                "Song\n"
+                "Shiny Stockings\n"
+                "Artist\n"
+                "Count Basie Orchestra\n"
+            )
+            parsed = parse_yt_music_metadata(yt_block)
+            self.assertTrue(any(d.get("song_title") == "Shiny Stockings" and d.get("band_name") == "Count Basie Orchestra" for d in parsed))
+
+            multi_yt_block = (
+                "Music in this video\n"
+                "Song\nShiny Stockings\nArtist\nCount Basie Orchestra\n"
+                "Song\nOne O'Clock Jump\nArtist\nGordon Webster Band\n"
+            )
+            parsed_multi = parse_yt_music_metadata(multi_yt_block)
+            self.assertGreaterEqual(len(parsed_multi), 2)
+
+            explicit_desc = "Great showcase! Live music by Gordon Webster Band.\nTune: Shiny Stockings\n"
+            parsed_exp = parse_yt_music_metadata(explicit_desc)
+            self.assertTrue(any(d.get("song_title") == "Shiny Stockings" for d in parsed_exp))
+            self.assertTrue(any(d.get("band_name") == "Gordon Webster Band" for d in parsed_exp))
+            self.assertEqual(parse_yt_music_metadata(""), [])
+
+            # 2. Seed clips -> Rung 1 (`propose --topic music`, `escalate="none"`) plans to iterate through ALL playable clips:
+            #    - single-song YT block -> `high_confidence` whole_clip with singular `global.song` & `global.band`
+            #    - multi-song YT block -> `needs_escalation` whole_clip preserving `yt_music_hints` for timestamp segmentation
+            #    - no-description YouTube clip -> `needs_escalation` queued row (`confidence=0.0`) so every clip is queued!
+            #    - Instagram-only clip with no local video -> skipped
+            (root / "_clips" / "yt_music_single.md").write_text(
+                "---\nlayout: post\ntitle: Basie Showcase\nyoutube_id: YT_DESC_1\nevent: ilhc_2022\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "yt_music_multi.md").write_text(
+                "---\nlayout: post\ntitle: Two Song Showcase\nyoutube_id: YT_DESC_2\nevent: ilhc_2022\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "no_desc_clip.md").write_text(
+                "---\nlayout: post\ntitle: Mystery Clip\nyoutube_id: YT_NODESC\nevent: ilhc_2022\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "ig_no_backup.md").write_text(
+                "---\nlayout: post\ntitle: IG Clip\ninstagram_id: DYMwPIgBh1h\ninstagram_type: reel\n---\n",
+                encoding="utf-8",
+            )
+            db_path = root / ".tagging" / "workspace.sqlite3"
+            conn = open_workspace_db(db_path)
+            sync_workspace(conn, root)
+            with conn:
+                conn.execute(
+                    "INSERT INTO yt_metadata (youtube_id, description, duration_sec, channel, chapters_json, fetched_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    ("YT_DESC_1", yt_block, 180, "ILHC", "[]", "2026-01-01T00:00:00Z"),
+                )
+                conn.execute(
+                    "INSERT INTO yt_metadata (youtube_id, description, duration_sec, channel, chapters_json, fetched_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    ("YT_DESC_2", multi_yt_block, 240, "ILHC", "[]", "2026-01-01T00:00:00Z"),
+                )
+
+            ks = load_knowledge_store(root)
+            run_proposer_for_topic(conn, ks, topic="music", repo_root=root, escalate="none")
+
+            p_single = conn.execute(
+                "SELECT proposal_key, scope_kind, tier, rung_used, proposed_payload_json FROM proposals WHERE clip_id = 'yt_music_single' AND topic = 'music'"
+            ).fetchone()
+            self.assertIsNotNone(p_single)
+            self.assertEqual(p_single["proposal_key"], "yt_music_single:music")
+            self.assertEqual(p_single["scope_kind"], "whole_clip")
+            self.assertEqual(p_single["tier"], "high_confidence")
+            self.assertEqual(p_single["rung_used"], 1)
+            pay_single = json.loads(p_single["proposed_payload_json"])
+            self.assertEqual(pay_single["global"], {"song": "shiny_stockings", "band": "count_basie_orchestra"})
+            self.assertEqual(pay_single["review_status"], {"music": "complete"})
+
+            p_multi = conn.execute(
+                "SELECT proposal_key, scope_kind, tier, rung_used, signals_json FROM proposals WHERE clip_id = 'yt_music_multi' AND topic = 'music'"
+            ).fetchall()
+            self.assertEqual(len(p_multi), 1)
+            self.assertEqual(p_multi[0]["proposal_key"], "yt_music_multi:music")
+            self.assertEqual(p_multi[0]["tier"], "needs_escalation")
+            self.assertEqual(len(json.loads(p_multi[0]["signals_json"])["yt_music_hints"]), 2)
+
+            p_queued = conn.execute(
+                "SELECT proposal_key, tier, confidence, signals_json FROM proposals WHERE clip_id = 'no_desc_clip' AND topic = 'music'"
+            ).fetchone()
+            self.assertIsNotNone(p_queued)
+            self.assertEqual(p_queued["proposal_key"], "no_desc_clip:music")
+            self.assertEqual(p_queued["tier"], "needs_escalation")
+            self.assertEqual(p_queued["confidence"], 0.0)
+            self.assertEqual(json.loads(p_queued["signals_json"])["resolution_method"], "queued_for_music_detection")
+
+            self.assertIsNone(
+                conn.execute("SELECT 1 FROM proposals WHERE clip_id = 'ig_no_backup' AND topic = 'music'").fetchone()
+            )
+            conn.close()
+
+            # 3. Deterministic music_aliases.yml learning & lookup under unified `topic="music"`
+            data_dir = root / "scripts" / "tagging" / "data"
+            s_sum = persist_feedback_learning(
+                topic="music",
+                action="revised",
+                proposed_payload={"global": {"song": "shiny_stocking"}},
+                final_payload={
+                    "global": {"song": "shiny_stockings", "band": "count_basie_orchestra"},
+                    "new_stubs": [
+                        {"collection": "songs", "id": "splanky", "title": "Splanky"},
+                        {"collection": "bands", "id": "jonathan_stout_campus_five", "title": "Jonathan Stout & His Campus Five"},
+                    ],
+                },
+                raw_name_tokens=["songs:Shiny Stockings (1955 Version)", "bands:Basie Band"],
+                data_dir=data_dir,
+            )
+            self.assertTrue(s_sum["aliases"])
+            ks_after = load_knowledge_store(root)
+            self.assertEqual(ks_after.resolve_music_alias("songs", "Shiny Stockings (1955 Version)"), "shiny_stockings")
+            self.assertEqual(ks_after.resolve_music_alias("songs", "Splanky"), "splanky")
+            self.assertEqual(ks_after.resolve_music_alias("bands", "Basie Band"), "count_basie_orchestra")
+            self.assertEqual(ks_after.music_display_title("songs", "splanky"), "Splanky")
+
+    def test_rung3_gemini_music_recognition_cases_and_cache_reuse(self) -> None:
+        from unittest import mock
+        from scripts.tagging.gemini import GeminiValidator
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._seed_music_repo(root)
+
+            (root / "_clips" / "clip_joint_ok.md").write_text(
+                "---\nlayout: post\ntitle: Basie Finals\nyoutube_id: YT_M1\nevent: ilhc_2022\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "clip_uncertain_band.md").write_text(
+                "---\nlayout: post\ntitle: Standard Jam\nyoutube_id: YT_M2\nevent: ilhc_2022\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "clip_multi_song.md").write_text(
+                "---\nlayout: post\ntitle: Medley Showcase\nyoutube_id: YT_M3\nevent: ilhc_2022\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "clip_interview.md").write_text(
+                "---\nlayout: post\ntitle: Frankie Interview\nyoutube_id: YT_M4\nevent: ilhc_2022\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "clip_unclear_music.md").write_text(
+                "---\nlayout: post\ntitle: Muffled Band\nyoutube_id: YT_M5\nevent: ilhc_2022\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "clip_trimmed.md").write_text(
+                "---\nlayout: post\ntitle: Trimmed Clip\nyoutube_id: YT_M6\nstart_time: '1:00'\nend_time: '2:00'\nevent: ilhc_2022\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "clip_ig_only.md").write_text(
+                "---\nlayout: post\ntitle: IG Reel\ninstagram_id: DYMwPIgBh1h\ninstagram_type: reel\nevent: ilhc_2022\n---\n",
+                encoding="utf-8",
+            )
+
+            db_path = root / ".tagging" / "workspace.sqlite3"
+            conn = open_workspace_db(db_path)
+            sync_workspace(conn, root)
+            ks = load_knowledge_store(root)
+            gem = GeminiValidator(conn, "test-dummy-key")
+
+            rest_calls: list[dict] = []
+
+            def fake_music_rest(
+                self_gem: GeminiValidator, method: str, url: str, payload: dict | None = None, timeout: int = 180
+            ) -> dict:
+                p = payload or {}
+                rest_calls.append(p)
+                vid_uri = ((p.get("input") or [{}])[0]).get("uri", "")
+                if "YT_M1" in vid_uri:
+                    body = {
+                        "has_music": True,
+                        "is_multi_song": False,
+                        "detections": [
+                            {
+                                "start_sec": 0,
+                                "end_sec": 0,
+                                "song_title": "Shiny Stockings",
+                                "matched_song_id": "shiny_stockings",
+                                "song_confidence": 0.94,
+                                "song_alternatives": [],
+                                "band_name": "Count Basie Orchestra",
+                                "matched_band_id": "count_basie_orchestra",
+                                "band_confidence": 0.90,
+                                "band_alternatives": [],
+                                "performance_type": "recorded",
+                                "heard_lyrics_or_mc": "",
+                                "arrangement_cue": "Muted trumpet opening + brass shout",
+                            }
+                        ],
+                        "source_url": "",
+                        "evidence": "Classic Basie brass arrangement.",
+                    }
+                    return {
+                        "output_text": json.dumps(body),
+                        "steps": [
+                            {
+                                "type": "model_output",
+                                "content": [
+                                    {
+                                        "type": "text",
+                                        "text": "{}",
+                                        "annotations": [{"url": "https://example.com/basie", "title": "Basie"}],
+                                    }
+                                ],
+                            }
+                        ],
+                        "usage": {"total_tokens": 300},
+                    }
+                if "YT_M2" in vid_uri:
+                    body = {
+                        "has_music": True,
+                        "is_multi_song": False,
+                        "detections": [
+                            {
+                                "start_sec": 0,
+                                "end_sec": 0,
+                                "song_title": "C Jam Blues",
+                                "matched_song_id": "",
+                                "song_confidence": 0.91,
+                                "song_alternatives": ["Duke's Place"],
+                                "band_name": "Gordon Webster Band",
+                                "matched_band_id": "gordon_webster_band",
+                                "band_confidence": 0.45,
+                                "band_alternatives": ["Gordon Webster Band", "Jonathan Stout"],
+                                "performance_type": "live",
+                                "heard_lyrics_or_mc": "MC says C Jam",
+                                "arrangement_cue": "Live piano riff",
+                            }
+                        ],
+                        "source_url": "",
+                        "evidence": "Song is clear, band is uncertain.",
+                    }
+                elif "YT_M3" in vid_uri:
+                    body = {
+                        "has_music": True,
+                        "is_multi_song": True,
+                        "detections": [
+                            {
+                                "start_sec": 0,
+                                "end_sec": 72,
+                                "song_title": "Shiny Stockings",
+                                "matched_song_id": "shiny_stockings",
+                                "song_confidence": 0.90,
+                                "song_alternatives": [],
+                                "band_name": "Count Basie Orchestra",
+                                "matched_band_id": "count_basie_orchestra",
+                                "band_confidence": 0.85,
+                                "band_alternatives": [],
+                                "performance_type": "recorded",
+                                "heard_lyrics_or_mc": "",
+                                "arrangement_cue": "Track 1",
+                            },
+                            {
+                                "start_sec": 72,
+                                "end_sec": 150,
+                                "song_title": "Splanky",
+                                "matched_song_id": "",
+                                "song_confidence": 0.86,
+                                "song_alternatives": [],
+                                "band_name": "",
+                                "matched_band_id": "",
+                                "band_confidence": 0.2,
+                                "band_alternatives": [],
+                                "performance_type": "recorded",
+                                "heard_lyrics_or_mc": "",
+                                "arrangement_cue": "Track 2",
+                            },
+                        ],
+                        "source_url": "",
+                        "evidence": "Two songs played back to back.",
+                    }
+                elif "YT_M4" in vid_uri:
+                    body = {
+                        "has_music": False,
+                        "is_multi_song": False,
+                        "detections": [],
+                        "source_url": "",
+                        "evidence": "Spoken interview only, no music.",
+                    }
+                elif "YT_M5" in vid_uri:
+                    body = {
+                        "has_music": True,
+                        "is_multi_song": False,
+                        "detections": [],
+                        "source_url": "",
+                        "evidence": "Audio too muffled to identify tune.",
+                    }
+                else:
+                    body = {
+                        "has_music": True,
+                        "is_multi_song": False,
+                        "detections": [
+                            {
+                                "start_sec": 60,
+                                "end_sec": 120,
+                                "song_title": "Shiny Stockings",
+                                "matched_song_id": "shiny_stockings",
+                                "song_confidence": 0.88,
+                                "song_alternatives": [],
+                                "band_name": "Count Basie Orchestra",
+                                "matched_band_id": "count_basie_orchestra",
+                                "band_confidence": 0.82,
+                                "band_alternatives": [],
+                                "performance_type": "recorded",
+                                "heard_lyrics_or_mc": "",
+                                "arrangement_cue": "Trimmed showcase",
+                            }
+                        ],
+                        "source_url": "",
+                        "evidence": "Trimmed clip match.",
+                    }
+                return {"output_text": json.dumps(body), "usage": {"total_tokens": 250}}
+
+            with mock.patch.object(GeminiValidator, "_rest_json", new=fake_music_rest):
+                # First seed Rung 1 across all clips, then upgrade in-place via Rung 3 (`--escalate video`)
+                run_proposer_for_topic(conn, ks, topic="music", repo_root=root, escalate="none")
+                run_proposer_for_topic(conn, ks, topic="music", repo_root=root, escalate="video", gemini=gem)
+                calls_after_first = len(rest_calls)
+                # 6 YouTube clips called; clip_ig_only skipped with 0 Gemini calls!
+                self.assertEqual(calls_after_first, 6)
+
+                # Inspect sent API parameters (model, fps 0.2 + frames+audio, google_search, trimmed offsets)
+                m1_payload = next(p for p in rest_calls if "YT_M1" in str(p))
+                self.assertEqual(m1_payload["model"], "gemini-4-hydrogen")
+                self.assertEqual(m1_payload["input"][0]["processing"], {"type": "static", "fps": 0.2, "content_layers": ["frames", "audio"]})
+                self.assertIn({"type": "google_search"}, m1_payload["tools"])
+
+                m6_payload = next(p for p in rest_calls if "YT_M6" in str(p))
+                self.assertEqual(m6_payload["input"][0]["processing"].get("start_offset"), "60s")
+                self.assertEqual(m6_payload["input"][0]["processing"].get("end_offset"), "120s")
+
+                # Re-running `topic="music"` reuses cached recognize_music_in_video() with ZERO extra REST calls!
+                run_proposer_for_topic(conn, ks, topic="music", repo_root=root, escalate="video", gemini=gem)
+                self.assertEqual(len(rest_calls), calls_after_first)
+
+            # Every playable clip has exactly ONE unified `{clip_id}:music` proposal row (no fragmented w1/w2 or stale Rung 1 duplicates!)
+            all_music_rows = conn.execute("SELECT proposal_key, clip_id FROM proposals WHERE topic = 'music'").fetchall()
+            self.assertEqual(len(all_music_rows), 6)
+
+            # Verify Case A: Single-song joint singular `song` + `band` (gemini_verified)
+            r1 = conn.execute("SELECT * FROM proposals WHERE proposal_key = 'clip_joint_ok:music'").fetchone()
+            self.assertEqual(r1["tier"], "gemini_verified")
+            self.assertEqual(r1["scope_kind"], "whole_clip")
+            p1 = json.loads(r1["proposed_payload_json"])
+            self.assertEqual(p1["global"], {"song": "shiny_stockings", "band": "count_basie_orchestra"})
+            self.assertEqual(p1["review_status"], {"music": "complete"})
+            s1 = json.loads(r1["signals_json"])
+            self.assertEqual(s1["source_url"], "https://example.com/basie")
+            self.assertEqual(s1["performance_type"], "recorded")
+
+            # Verify Case B: Uncertain band (<0.65) stays unstaged in band_candidates while singular `song` is staged
+            r2 = conn.execute("SELECT * FROM proposals WHERE proposal_key = 'clip_uncertain_band:music'").fetchone()
+            self.assertEqual(r2["tier"], "gemini_verified")
+            p2 = json.loads(r2["proposed_payload_json"])
+            self.assertEqual(p2["global"], {"song": "c_jam_blues"})
+            self.assertNotIn("band", p2["global"])
+            self.assertEqual(p2["review_status"], {"music": "complete"})
+            s2 = json.loads(r2["signals_json"])
+            self.assertTrue(any(c.get("id") == "gordon_webster_band" for c in (s2.get("band_candidates") or [])))
+
+            # Verify Case C: Multi-song emits ONE `multi_segment` proposal per clip holding ALL `(start_time, end_time, song, band)` segments
+            r3 = conn.execute("SELECT * FROM proposals WHERE proposal_key = 'clip_multi_song:music'").fetchone()
+            self.assertIsNotNone(r3)
+            self.assertEqual(r3["scope_kind"], "multi_segment")
+            self.assertEqual((r3["window_start_sec"], r3["window_end_sec"]), (0.0, 72.0))
+            p3 = json.loads(r3["proposed_payload_json"])
+            self.assertEqual(len(p3["segments"]), 2)
+            self.assertEqual(p3["segments"][0]["song"], "shiny_stockings")
+            self.assertEqual(p3["segments"][0]["band"], "count_basie_orchestra")
+            self.assertEqual(p3["segments"][1]["song"], "splanky")
+            self.assertNotIn("band", p3["segments"][1])
+            self.assertEqual(p3["review_status"], {"music": "complete"})
+
+            # Verify Case D: has_music=False -> verify_empty marking `review_status.music: complete`
+            r4 = conn.execute("SELECT * FROM proposals WHERE proposal_key = 'clip_interview:music'").fetchone()
+            self.assertEqual(r4["scope_kind"], "verify_empty")
+            self.assertEqual(r4["tier"], "gemini_verified")
+            self.assertEqual(json.loads(r4["proposed_payload_json"])["review_status"], {"music": "complete"})
+
+            # Verify Case E: has_music=True with empty detections -> needs_escalation preserving evidence
+            r5 = conn.execute("SELECT * FROM proposals WHERE proposal_key = 'clip_unclear_music:music'").fetchone()
+            self.assertEqual(r5["tier"], "needs_escalation")
+            self.assertIn("muffled", json.loads(r5["signals_json"]).get("evidence", "").lower())
+
+            # Verify Case F: IG-only clip skipped cleanly
+            self.assertIsNone(conn.execute("SELECT 1 FROM proposals WHERE clip_id = 'clip_ig_only' AND topic = 'music'").fetchone())
+            conn.close()
+
+    def test_joint_review_studio_live_fuzzy_dedup_edits_and_apply_end_to_end(self) -> None:
+        from http.server import ThreadingHTTPServer
+        import threading
+        import urllib.request
+        from scripts.tagging.review_ui import StudioHandler
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._seed_music_repo(root)
+
+            (root / "_clips" / "music_clip_a.md").write_text(
+                "---\nlayout: post\ntitle: Clip A\nyoutube_id: YT_A1\nevent: ilhc_2022\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "music_clip_b.md").write_text(
+                "---\nlayout: post\ntitle: Clip B\nyoutube_id: YT_B1\nevent: ilhc_2022\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "music_clip_c.md").write_text(
+                "---\nlayout: post\ntitle: Clip C\nyoutube_id: YT_C1\nevent: ilhc_2022\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "music_clip_multi.md").write_text(
+                "---\nlayout: post\ntitle: Clip Multi\nyoutube_id: YT_M9\nevent: ilhc_2022\n---\n",
+                encoding="utf-8",
+            )
+
+            (root / "_clips" / "music_clip_d_interview.md").write_text(
+                "---\nlayout: post\ntitle: Clip D Interview\nyoutube_id: YT_D1\nevent: ilhc_2022\n---\n",
+                encoding="utf-8",
+            )
+
+            db_path = root / ".tagging" / "workspace.sqlite3"
+            conn = open_workspace_db(db_path)
+            sync_workspace(conn, root)
+            with conn:
+                # Clip A: proposes brand-new song & brand-new band sharing identical slug `blue_skies` (tests zero slug collision!)
+                upsert_proposal(
+                    conn,
+                    proposal_key="music_clip_a:music",
+                    clip_id="music_clip_a",
+                    topic="music",
+                    scope_kind="whole_clip",
+                    tier="gemini_verified",
+                    rung_used=3,
+                    confidence=0.92,
+                    proposed_payload={
+                        "global": {"song": "blue_skies", "band": "blue_skies"},
+                        "new_stubs": [
+                            {"collection": "songs", "id": "blue_skies", "title": "Blue Skies"},
+                            {"collection": "bands", "id": "blue_skies", "title": "Blue Skies"},
+                        ],
+                        "review_status": {"music": "complete"},
+                    },
+                    signals={"resolution_method": "gemini_music_video", "song_confidence": 0.92, "band_confidence": 0.85},
+                )
+                # Clip B: near-duplicate of queued song `blue_skies` ("Blue Skie") and catalog band `count_basie_orchestra` ("Count Basie Orchestras")
+                upsert_proposal(
+                    conn,
+                    proposal_key="music_clip_b:music",
+                    clip_id="music_clip_b",
+                    topic="music",
+                    scope_kind="whole_clip",
+                    tier="needs_escalation",
+                    rung_used=3,
+                    confidence=0.72,
+                    proposed_payload={
+                        "global": {"song": "blue_skie", "band": "count_basie_orchestras"},
+                        "new_stubs": [
+                            {"collection": "songs", "id": "blue_skie", "title": "Blue Skie"},
+                            {"collection": "bands", "id": "count_basie_orchestras", "title": "Count Basie Orchestras"},
+                        ],
+                        "review_status": {"music": "complete"},
+                    },
+                    signals={"resolution_method": "gemini_music_video", "song_confidence": 0.72, "band_confidence": 0.70},
+                )
+                # Clip C: music row for testing `band_members` editing alongside singular `song` + `band`
+                upsert_proposal(
+                    conn,
+                    proposal_key="music_clip_c:music",
+                    clip_id="music_clip_c",
+                    topic="music",
+                    scope_kind="whole_clip",
+                    tier="needs_escalation",
+                    rung_used=3,
+                    confidence=0.75,
+                    proposed_payload={
+                        "global": {"song": "shiny_stockings", "band": "campus_five"},
+                        "new_stubs": [{"collection": "bands", "id": "campus_five", "title": "Campus Five"}],
+                        "review_status": {"music": "complete"},
+                    },
+                    signals={"resolution_method": "gemini_music_video", "band_confidence": 0.75},
+                )
+                # Clip Multi: ONE `multi_segment` card per clip holding multiple `(start_time, end_time, song, band)` segments
+                upsert_proposal(
+                    conn,
+                    proposal_key="music_clip_multi:music",
+                    clip_id="music_clip_multi",
+                    topic="music",
+                    scope_kind="multi_segment",
+                    tier="needs_escalation",
+                    rung_used=3,
+                    confidence=0.82,
+                    window_start_sec=0.0,
+                    window_end_sec=60.0,
+                    proposed_payload={
+                        "segments": [
+                            {
+                                "id": "shiny_stockings_1",
+                                "start_time": "0:00",
+                                "end_time": "1:00",
+                                "song": "shiny_stockings",
+                                "band": "count_basie_orchestra",
+                            },
+                            {
+                                "id": "jump_2",
+                                "start_time": "1:00",
+                                "end_time": "2:00",
+                                "song": "one_oclock_jump",
+                                "band": "gordon_webster_band",
+                            },
+                        ],
+                        "new_stubs": [{"collection": "songs", "id": "one_oclock_jump", "title": "One O'Clock Jump"}],
+                        "review_status": {"music": "complete"},
+                    },
+                    signals={"is_multi_song": True},
+                )
+            conn.close()
+
+            class MusicStudioHandler(StudioHandler):
+                pass
+
+            MusicStudioHandler.db_path = db_path
+            MusicStudioHandler.repo_root = root
+            MusicStudioHandler.auth_token = None
+
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), MusicStudioHandler)
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+
+            def post_json(path: str, payload: dict) -> dict:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}{path}",
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                return json.loads(urllib.request.urlopen(req, timeout=5).read().decode("utf-8"))
+
+            def get_json(path: str) -> dict:
+                return json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5).read().decode("utf-8"))
+
+            try:
+                # 1. HTML datalists & /api/init expose unified `music` topic + `songs` & `bands` catalogs
+                studio_html = urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5).read().decode("utf-8")
+                for dl_id in ("dlSongsCatalog", "dlBandsCatalog", "dlPeopleCatalog"):
+                    self.assertIn(dl_id, studio_html)
+                init_obj = get_json("/api/init")
+                self.assertIn("music", init_obj["topics_meta"])
+                self.assertNotIn("songs", init_obj["topics_meta"])
+                self.assertNotIn("bands", init_obj["topics_meta"])
+                self.assertIn("songs", init_obj["catalog_by_topic"])
+                self.assertIn("bands", init_obj["catalog_by_topic"])
+
+                # 2. Approve Clip A (`blue_skies` song + `blue_skies` band) -> queued_stubs_by_col tracks both without collision,
+                #    and Clip B receives live fuzzy duplicate warnings for BOTH `songs` (queued) and `bands` (catalog)!
+                post_json(
+                    "/api/decide",
+                    {
+                        "proposal_key": "music_clip_a:music",
+                        "clip_id": "music_clip_a",
+                        "topic": "music",
+                        "decision": "accepted",
+                        "review_status": "complete",
+                    },
+                )
+                pending_music = get_json("/api/items?topic=music&view=pending")
+                q_by_col = pending_music.get("queued_stubs_by_col") or {}
+                self.assertIn("blue_skies", q_by_col.get("songs", {}))
+                self.assertIn("blue_skies", q_by_col.get("bands", {}))
+
+                clip_b = next(x for x in pending_music["items"] if x["clip_id"] == "music_clip_b")
+                b_warns = clip_b["signals"].get("typo_warnings") or []
+                self.assertTrue(
+                    any(w.get("collection") == "songs" and w["close_slug"] == "blue_skies" and w.get("close_source") == "queued" for w in b_warns),
+                    f"Expected queued songs close match in {b_warns}",
+                )
+                self.assertTrue(
+                    any(w.get("collection") == "bands" and w["close_slug"] == "count_basie_orchestra" for w in b_warns),
+                    f"Expected catalog bands close match in {b_warns}",
+                )
+
+                # 3. Unified `/api/edit` on Clip B: stage draft (`approve_now=False`), test `clear_band=True`,
+                #    then re-stage singular `song` + `band` and accept via `/api/decide`
+                post_json(
+                    "/api/edit",
+                    {
+                        "proposal_key": "music_clip_b:music",
+                        "clip_id": "music_clip_b",
+                        "topic": "music",
+                        "mode": "whole_clip",
+                        "song": "Blue Skies",
+                        "band": "Count Basie Orchestra",
+                        "review_status": "complete",
+                        "approve_now": False,
+                    },
+                )
+                pending_b1 = next(
+                    x for x in get_json("/api/items?topic=music&view=pending")["items"] if x["clip_id"] == "music_clip_b"
+                )
+                self.assertEqual(pending_b1["effective_payload"]["global"], {"song": "blue_skies", "band": "count_basie_orchestra"})
+                self.assertEqual(pending_b1["effective_payload"]["review_status"], {"music": "complete"})
+
+                # Clear band while keeping song -> sets `band: None` so any prior band is cleared
+                post_json(
+                    "/api/edit",
+                    {
+                        "proposal_key": "music_clip_b:music",
+                        "clip_id": "music_clip_b",
+                        "topic": "music",
+                        "mode": "whole_clip",
+                        "song": "Blue Skies",
+                        "band": "",
+                        "clear_band": True,
+                        "review_status": "complete",
+                        "approve_now": False,
+                    },
+                )
+                pending_b2 = next(
+                    x for x in get_json("/api/items?topic=music&view=pending")["items"] if x["clip_id"] == "music_clip_b"
+                )
+                self.assertEqual(pending_b2["effective_payload"]["global"], {"song": "blue_skies", "band": None})
+                self.assertEqual(pending_b2["effective_payload"]["review_status"], {"music": "complete"})
+
+                # Re-stage joint Song + Band and accept via `/api/decide`
+                post_json(
+                    "/api/edit",
+                    {
+                        "proposal_key": "music_clip_b:music",
+                        "clip_id": "music_clip_b",
+                        "topic": "music",
+                        "mode": "whole_clip",
+                        "song": "Blue Skies",
+                        "band": "Count Basie Orchestra",
+                        "review_status": "complete",
+                        "approve_now": False,
+                    },
+                )
+                post_json(
+                    "/api/decide",
+                    {
+                        "proposal_key": "music_clip_b:music",
+                        "clip_id": "music_clip_b",
+                        "topic": "music",
+                        "decision": "accepted",
+                        "review_status": "complete",
+                    },
+                )
+
+                # 4. `/api/edit` on Clip C (`topic="music"`) with `band_members` creates musician people stub
+                post_json(
+                    "/api/edit",
+                    {
+                        "proposal_key": "music_clip_c:music",
+                        "clip_id": "music_clip_c",
+                        "topic": "music",
+                        "mode": "whole_clip",
+                        "song": "Shiny Stockings",
+                        "band": "Campus Five",
+                        "band_members": ["Jonathan Stout"],
+                        "review_status": "complete",
+                        "approve_now": True,
+                    },
+                )
+
+                # 5. `/api/edit` in `multi_segment` mode edits all song+band segments on one card together,
+                #    and `verify_empty` on `music_clip_d_interview` sets `review_status.music: complete`
+                post_json(
+                    "/api/edit",
+                    {
+                        "proposal_key": "music_clip_multi:music",
+                        "clip_id": "music_clip_multi",
+                        "topic": "music",
+                        "mode": "multi_segment",
+                        "segments": [
+                            {
+                                "id": "shiny_stockings_1",
+                                "start_time": "0:05",
+                                "end_time": "1:02",
+                                "song": "shiny_stockings",
+                                "band": "count_basie_orchestra",
+                            },
+                            {
+                                "id": "jump_2",
+                                "start_time": "1:02",
+                                "end_time": "2:05",
+                                "song": "One O'Clock Jump",
+                                "band": "gordon_webster_band",
+                            },
+                        ],
+                        "review_status": "complete",
+                        "approve_now": True,
+                    },
+                )
+                post_json(
+                    "/api/edit",
+                    {
+                        "clip_id": "music_clip_d_interview",
+                        "topic": "music",
+                        "mode": "verify_empty",
+                        "review_status": "complete",
+                        "approve_now": True,
+                    },
+                )
+
+                # Verify multi_segment SQLite first-segment bounds updated accurately
+                chk_conn = open_workspace_db(db_path)
+                m_row = chk_conn.execute(
+                    "SELECT scope_kind, window_start_sec, window_end_sec FROM proposals WHERE proposal_key = 'music_clip_multi:music'"
+                ).fetchone()
+                chk_conn.close()
+                self.assertEqual((m_row["scope_kind"], m_row["window_start_sec"], m_row["window_end_sec"]), ("multi_segment", 5.0, 62.0))
+
+                # 6. Apply all approved proposals (dry_run=True first, then real /api/apply)
+                dry_conn = open_workspace_db(db_path)
+                dry_res = apply_approved_proposals(dry_conn, repo_root=root, dry_run=True)
+                dry_conn.close()
+                self.assertEqual(dry_res["errors"], [])
+                self.assertFalse((root / "_songs" / "blue_skies.md").exists())
+
+                apply_res = post_json("/api/apply", {})
+                self.assertEqual(apply_res["errors"], [])
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+            # Verify frontmatter-only stubs (`body == ""`) and singular clip/segment frontmatter
+            song_fm, song_body = load_frontmatter(root / "_songs" / "blue_skies.md")
+            self.assertEqual((song_fm["title"], song_body), ("Blue Skies", ""))
+
+            band_fm, band_body = load_frontmatter(root / "_bands" / "blue_skies.md")
+            self.assertEqual((band_fm["title"], band_body), ("Blue Skies", ""))
+
+            campus_fm, campus_body = load_frontmatter(root / "_bands" / "campus_five.md")
+            self.assertEqual(campus_fm["people"], ["jonathan_stout"])
+            self.assertEqual(campus_body, "")
+
+            js_fm, js_body = load_frontmatter(root / "_people" / "jonathan_stout.md")
+            self.assertEqual(js_fm["categories"], ["musician"])
+            self.assertEqual(js_body, "")
+
+            fm_b, _ = load_frontmatter(root / "_clips" / "music_clip_b.md")
+            self.assertEqual(fm_b["song"], "blue_skies")
+            self.assertEqual(fm_b["band"], "count_basie_orchestra")
+            self.assertEqual(fm_b["review_status"], {"music": "complete"})
+
+            fm_c, _ = load_frontmatter(root / "_clips" / "music_clip_c.md")
+            self.assertEqual(fm_c["song"], "shiny_stockings")
+            self.assertEqual(fm_c["band"], "campus_five")
+            self.assertEqual(fm_c["review_status"], {"music": "complete"})
+
+            fm_d, _ = load_frontmatter(root / "_clips" / "music_clip_d_interview.md")
+            self.assertNotIn("song", fm_d)
+            self.assertNotIn("band", fm_d)
+            self.assertEqual(fm_d["review_status"], {"music": "complete"})
+
+            fm_multi, _ = load_frontmatter(root / "_clips" / "music_clip_multi.md")
+            self.assertNotIn("song", fm_multi)
+            self.assertNotIn("band", fm_multi)
+            self.assertEqual(len(fm_multi["segments"]), 2)
+            self.assertEqual(fm_multi["segments"][0]["song"], "shiny_stockings")
+            self.assertEqual(fm_multi["segments"][0]["band"], "count_basie_orchestra")
+            self.assertEqual(fm_multi["segments"][1]["song"], "one_oclock_jump")
+            self.assertEqual(fm_multi["segments"][1]["band"], "gordon_webster_band")
+            self.assertEqual(fm_multi["review_status"], {"music": "complete"})
+
+            ps_mod = load_parse_submission_module(root)
+            self.assertEqual(ps_mod.validate_all_clips(root), [])
+            self.assertEqual(ps_mod.validate_all_bands(root), [])
+
+    def test_unrevised_music_proposal_partial_decision_and_batch_auto_seeding(self) -> None:
+        from http.server import ThreadingHTTPServer
+        import threading
+        import time
+        from unittest import mock
+        import urllib.request
+        from scripts.tagging.gemini import GeminiValidator
+        from scripts.tagging.review_ui import EscalationJobManager, StudioHandler
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._seed_music_repo(root)
+            (root / "_clips" / "partial_joint_clip.md").write_text(
+                "---\nlayout: post\ntitle: Partial Joint Clip\nyoutube_id: YT_PART1\nevent: ilhc_2022\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "unseeded_batch_clip.md").write_text(
+                "---\nlayout: post\ntitle: Unseeded Batch Clip\nyoutube_id: YT_BATCH1\nevent: ilhc_2022\n---\n",
+                encoding="utf-8",
+            )
+
+            db_path = root / ".tagging" / "workspace.sqlite3"
+            conn = open_workspace_db(db_path)
+            sync_workspace(conn, root)
+            with conn:
+                upsert_proposal(
+                    conn,
+                    proposal_key="partial_joint_clip:music",
+                    clip_id="partial_joint_clip",
+                    topic="music",
+                    scope_kind="whole_clip",
+                    tier="gemini_verified",
+                    rung_used=3,
+                    confidence=0.90,
+                    proposed_payload={
+                        "global": {"song": "shiny_stockings", "band": "count_basie_orchestra"},
+                        "review_status": {"music": "complete"},
+                    },
+                    signals={"resolution_method": "gemini_music_video"},
+                )
+            conn.close()
+
+            def fake_batch_music_rest(
+                self_gem: GeminiValidator, method: str, url: str, payload: dict | None = None, timeout: int = 180
+            ) -> dict:
+                return {
+                    "output_text": json.dumps(
+                        {
+                            "has_music": True,
+                            "is_multi_song": False,
+                            "detections": [
+                                {
+                                    "start_sec": 0,
+                                    "end_sec": 0,
+                                    "song_title": "Shiny Stockings",
+                                    "matched_song_id": "shiny_stockings",
+                                    "song_confidence": 0.93,
+                                    "song_alternatives": [],
+                                    "band_name": "Gordon Webster Band",
+                                    "matched_band_id": "gordon_webster_band",
+                                    "band_confidence": 0.89,
+                                    "band_alternatives": [],
+                                    "performance_type": "live",
+                                    "heard_lyrics_or_mc": "",
+                                    "arrangement_cue": "Live horns",
+                                }
+                            ],
+                            "source_url": "",
+                            "evidence": "Live band performance",
+                        }
+                    ),
+                    "usage": {"total_tokens": 210},
+                }
+
+            class PartialTestHandler(StudioHandler):
+                pass
+
+            PartialTestHandler.db_path = db_path
+            PartialTestHandler.repo_root = root
+            PartialTestHandler.auth_token = None
+            PartialTestHandler.job_manager = EscalationJobManager(db_path, root, max_workers=1)
+
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), PartialTestHandler)
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                # 1. Accepting an unrevised `music` proposal as `partial` rewrites `review_status.music` to `partial`
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/decide",
+                    data=json.dumps(
+                        {
+                            "proposal_key": "partial_joint_clip:music",
+                            "clip_id": "partial_joint_clip",
+                            "topic": "music",
+                            "decision": "accepted",
+                            "review_status": "partial",
+                        }
+                    ).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                resp = json.loads(urllib.request.urlopen(req, timeout=5).read().decode("utf-8"))
+                self.assertTrue(resp["ok"])
+
+                # 2. Clicking `✨ Video (+15)` for `topic="music"` auto-seeds Rung-1 proposals for unseeded clips and escalates them!
+                with mock.patch.object(GeminiValidator, "_rest_json", new=fake_batch_music_rest):
+                    q_req = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/queue-escalations",
+                        data=json.dumps({"topic": "music", "mode": "video", "limit": 15, "api_key": "dummy-key"}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    q_res = json.loads(urllib.request.urlopen(q_req, timeout=5).read().decode("utf-8"))
+                    self.assertEqual(q_res["queued_clip_ids"], ["unseeded_batch_clip"])
+                    deadline = time.time() + 5.0
+                    while time.time() < deadline:
+                        snap = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/jobs", timeout=5).read().decode("utf-8"))
+                        if snap["summary"]["in_process_total"] == 0 and snap["summary"]["completed"] == 1:
+                            break
+                        time.sleep(0.05)
+            finally:
+                if PartialTestHandler.job_manager is not None:
+                    PartialTestHandler.job_manager.shutdown()
+                srv.shutdown()
+                srv.server_close()
+
+            apply_conn = open_workspace_db(db_path)
+            upgraded_row = apply_conn.execute(
+                "SELECT tier, rung_used, proposed_payload_json FROM proposals WHERE proposal_key = 'unseeded_batch_clip:music'"
+            ).fetchone()
+            self.assertEqual((upgraded_row["tier"], upgraded_row["rung_used"]), ("gemini_verified", 3))
+            self.assertEqual(
+                json.loads(upgraded_row["proposed_payload_json"])["global"],
+                {"song": "shiny_stockings", "band": "gordon_webster_band"},
+            )
+            apply_res = apply_approved_proposals(apply_conn, repo_root=root, dry_run=False)
+            apply_conn.close()
+            self.assertEqual(apply_res["errors"], [])
+
+            fm, _ = load_frontmatter(root / "_clips" / "partial_joint_clip.md")
+            self.assertEqual(fm["song"], "shiny_stockings")
+            self.assertEqual(fm["band"], "count_basie_orchestra")
+            self.assertEqual(fm["review_status"], {"music": "partial"})
+
+
 if __name__ == "__main__":
     unittest.main()

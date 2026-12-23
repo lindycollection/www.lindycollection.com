@@ -12,7 +12,7 @@ import unicodedata
 
 import yaml
 
-from scripts.tagging import REPO_ROOT, SCHEMA_VERSION, TOPIC_META, TOPICS, TRACKED_DATA_DIR
+from scripts.tagging import CATALOG_COLLECTIONS, REPO_ROOT, SCHEMA_VERSION, TOPIC_META, TOPICS, TRACKED_DATA_DIR
 
 
 def normalize_ascii(text: str) -> str:
@@ -128,6 +128,35 @@ class KnowledgeStore:
     event_series_rosters: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
     clip_counts: dict[str, int] = field(default_factory=lambda: defaultdict(int))
     topic_rules: dict[str, dict[str, list[dict[str, Any]]]] = field(default_factory=dict)
+    song_aliases: dict[str, str] = field(default_factory=dict)
+    band_aliases: dict[str, str] = field(default_factory=dict)
+    music_display_names: dict[str, str] = field(default_factory=dict)
+
+    def resolve_music_alias(self, topic: str, raw_title: str) -> str | None:
+        norm = normalize_ascii(raw_title)
+        if not norm:
+            return None
+        if topic == "songs" and norm in self.song_aliases:
+            return self.song_aliases[norm]
+        if topic == "bands" and norm in self.band_aliases:
+            return self.band_aliases[norm]
+        cat = self.catalog.get(topic) or {}
+        cand_slug = slugify_id(raw_title, self.sep_for_topic(topic))
+        if cand_slug and cand_slug in cat:
+            return cand_slug
+        for slug, meta in cat.items():
+            if normalize_ascii(meta.get("title") or "") == norm:
+                return slug
+        return None
+
+    def music_display_title(self, topic: str, slug: str, fallback: str = "") -> str:
+        cat_entry = (self.catalog.get(topic) or {}).get(slug)
+        if cat_entry and cat_entry.get("title"):
+            return str(cat_entry["title"])
+        disp = self.music_display_names.get(slug)
+        if disp:
+            return str(disp)
+        return fallback or slug
 
     def register_person(
         self,
@@ -179,6 +208,8 @@ class KnowledgeStore:
         return item_id in self.catalog.get(topic, {})
 
     def sep_for_topic(self, topic: str) -> str:
+        if topic == "aerials":
+            return "-"
         return TOPIC_META.get(topic, {}).get("sep", "_")
 
     def find_partial_person_matches(
@@ -300,9 +331,9 @@ def load_knowledge_store(repo_root: Path = REPO_ROOT, data_dir: Path | None = No
     ks = KnowledgeStore(repo_root=repo_root, data_dir=d_dir)
 
     # 1. Load canonical site collections
-    for topic in TOPICS:
-        ks.catalog[topic] = {}
-        col_dir = repo_root / f"_{topic}"
+    for col in CATALOG_COLLECTIONS:
+        ks.catalog[col] = {}
+        col_dir = repo_root / f"_{col}"
         if not col_dir.is_dir():
             continue
         for md_file in sorted(col_dir.rglob("*.md")):
@@ -312,14 +343,14 @@ def load_knowledge_store(repo_root: Path = REPO_ROOT, data_dir: Path | None = No
             stem = md_file.stem
             title = str(fm.get("title") or stem).strip()
             is_hist = "historical_figures" in md_file.parts or bool(fm.get("historical_figure"))
-            ks.catalog[topic][stem] = {
+            ks.catalog[col][stem] = {
                 "id": stem,
                 "title": title,
                 "path": str(md_file.relative_to(repo_root)),
                 "historical_figure": is_hist,
                 "body_excerpt": " ".join(body.strip().split())[:240],
             }
-            if topic == "people":
+            if col == "people":
                 ks.register_person(stem, title, source="catalog", historical_figure=is_hist)
 
     # 2. Load people_aliases.yml
@@ -331,6 +362,24 @@ def load_knowledge_store(repo_root: Path = REPO_ROOT, data_dir: Path | None = No
         clean_s = slugify_id(str(target_slug), "_")
         if norm_a and clean_s:
             ks.aliases[norm_a] = clean_s
+
+    # 2b. Load music_aliases.yml (optional in test repos)
+    music_aliases_doc = _read_yaml_file(d_dir / "music_aliases.yml")
+    for raw_alias, target_slug in (music_aliases_doc.get("song_aliases") or {}).items():
+        norm_a = normalize_ascii(str(raw_alias))
+        clean_s = slugify_id(str(target_slug), "_")
+        if norm_a and clean_s:
+            ks.song_aliases[norm_a] = clean_s
+    for raw_alias, target_slug in (music_aliases_doc.get("band_aliases") or {}).items():
+        norm_a = normalize_ascii(str(raw_alias))
+        clean_s = slugify_id(str(target_slug), "_")
+        if norm_a and clean_s:
+            ks.band_aliases[norm_a] = clean_s
+    for slug, disp in (music_aliases_doc.get("display_names") or {}).items():
+        clean_s = slugify_id(str(slug), "_")
+        disp_s = str(disp).strip()
+        if clean_s and disp_s:
+            ks.music_display_names[clean_s] = disp_s
 
     # 3. Load partnerships.yml
     part_doc = _read_yaml_file(d_dir / "partnerships.yml")
@@ -364,6 +413,10 @@ def load_knowledge_store(repo_root: Path = REPO_ROOT, data_dir: Path | None = No
                     ks.event_series_rosters[ser].update(top_ppl)
             if len(top_ppl) == 2:
                 ks.add_partnership(top_ppl[0], top_ppl[1], weight=3, event_id=ev_id)
+            for mk in ("song", "band"):
+                ms = str(fm.get(mk) or "").strip()
+                if ms:
+                    ks.clip_counts[ms] += 1
             for seg in fm.get("segments") or []:
                 if not isinstance(seg, dict):
                     continue
@@ -376,6 +429,10 @@ def load_knowledge_store(repo_root: Path = REPO_ROOT, data_dir: Path | None = No
                         ks.event_series_rosters[ser].update(seg_ppl)
                 if len(seg_ppl) == 2:
                     ks.add_partnership(seg_ppl[0], seg_ppl[1], weight=3, event_id=ev_id)
+                for mk in ("song", "band"):
+                    ms = str(seg.get(mk) or "").strip()
+                    if ms:
+                        ks.clip_counts[ms] += 1
 
     # 5. Load topic_rules.yml
     rules_doc = _read_yaml_file(d_dir / "topic_rules.yml")
@@ -470,7 +527,100 @@ def persist_feedback_learning(
             },
         )
 
-    elif topic in TOPICS and topic != "people":
+    elif topic == "music":
+        if action in ("accepted", "revised") and isinstance(effective, dict):
+            music_path = data_dir / "music_aliases.yml"
+            m_doc = _read_yaml_file(music_path)
+            song_aliases_map: dict[str, str] = {str(k): str(v) for k, v in (m_doc.get("song_aliases") or {}).items()}
+            band_aliases_map: dict[str, str] = {str(k): str(v) for k, v in (m_doc.get("band_aliases") or {}).items()}
+            disp_map: dict[str, str] = {str(k): str(v) for k, v in (m_doc.get("display_names") or {}).items()}
+
+            for stub in effective.get("new_stubs") or []:
+                if not isinstance(stub, dict):
+                    continue
+                col = str(stub.get("collection") or "").strip()
+                if col not in ("songs", "bands"):
+                    continue
+                sid = slugify_id(str(stub.get("id") or stub.get("title") or ""), "_")
+                disp = str(stub.get("title") or "").strip()
+                if sid and disp:
+                    disp_map[sid] = disp
+                    norm_disp = normalize_ascii(disp)
+                    if norm_disp:
+                        target_map = song_aliases_map if col == "songs" else band_aliases_map
+                        if target_map.get(norm_disp) != sid:
+                            target_map[norm_disp] = sid
+                            summary["aliases"].append(f"{col}:{norm_disp} -> {sid}")
+
+            eff_global = effective.get("global") or {}
+            eff_segs = [s for s in (effective.get("segments") or []) if isinstance(s, dict)]
+            raw_song = str(eff_global.get("song") or "").strip()
+            if not raw_song and len(eff_segs) == 1:
+                raw_song = str(eff_segs[0].get("song") or "").strip()
+            raw_band = str(eff_global.get("band") or "").strip()
+            if not raw_band and len(eff_segs) == 1:
+                raw_band = str(eff_segs[0].get("band") or "").strip()
+
+            final_song = slugify_id(raw_song, "_") if raw_song else ""
+            final_band = slugify_id(raw_band, "_") if raw_band else ""
+
+            for tok in raw_name_tokens or []:
+                tok_s = str(tok or "").strip()
+                if not tok_s:
+                    continue
+                if tok_s.startswith("songs:"):
+                    t_col, raw_val = "songs", tok_s[len("songs:") :].strip()
+                elif tok_s.startswith("bands:"):
+                    t_col, raw_val = "bands", tok_s[len("bands:") :].strip()
+                else:
+                    continue
+                norm_val = normalize_ascii(raw_val)
+                if not norm_val:
+                    continue
+                if t_col == "songs" and final_song:
+                    if (
+                        slugify_id(raw_val, "_") != final_song or norm_val not in song_aliases_map
+                    ) and song_aliases_map.get(norm_val) != final_song:
+                        song_aliases_map[norm_val] = final_song
+                        summary["aliases"].append(f"songs:{norm_val} -> {final_song}")
+                elif t_col == "bands" and final_band:
+                    if (
+                        slugify_id(raw_val, "_") != final_band or norm_val not in band_aliases_map
+                    ) and band_aliases_map.get(norm_val) != final_band:
+                        band_aliases_map[norm_val] = final_band
+                        summary["aliases"].append(f"bands:{norm_val} -> {final_band}")
+
+            _write_yaml_file(
+                music_path,
+                {
+                    "schema_version": SCHEMA_VERSION,
+                    "song_aliases": dict(sorted(song_aliases_map.items())),
+                    "band_aliases": dict(sorted(band_aliases_map.items())),
+                    "display_names": dict(sorted(disp_map.items())),
+                },
+            )
+        elif action == "rejected" and reason_code:
+            rules_path = data_dir / "topic_rules.yml"
+            r_doc = _read_yaml_file(rules_path)
+            topics_map = dict(r_doc.get("topics") or {})
+            t_block = dict(topics_map.get("music") or {})
+            fp_list = list(t_block.get("false_positive_exclusions") or [])
+            existing_codes = {str(x.get("code")) for x in fp_list if isinstance(x, dict)}
+            if reason_code not in existing_codes or notes:
+                fp_list.append({"code": reason_code, "note": notes or ""})
+                summary["topic_rules"].append(f"exclude:{reason_code}")
+                t_block["confusion_pairs"] = list(t_block.get("confusion_pairs") or [])
+                t_block["false_positive_exclusions"] = fp_list
+                topics_map["music"] = t_block
+                _write_yaml_file(
+                    rules_path,
+                    {
+                        "schema_version": SCHEMA_VERSION,
+                        "topics": topics_map,
+                    },
+                )
+
+    elif topic in TOPICS and topic not in ("people", "music"):
         rules_path = data_dir / "topic_rules.yml"
         r_doc = _read_yaml_file(rules_path)
         topics_map: dict[str, Any] = dict(r_doc.get("topics") or {})

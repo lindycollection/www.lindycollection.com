@@ -1,0 +1,115 @@
+{% assign cm_palette = "#2563eb,#059669,#d97706,#7c3aed,#e11d48,#0d9488,#4f46e5,#ea580c,#0284c7,#c026d3" | split: "," %}
+{% assign cm_music = include.clip_music %}
+{% if cm_music == nil and include.band_people == nil and include.person_bands == nil and site.data.backlinks %}
+  {% assign cm_clip = include.clip | default: page %}
+  {% if cm_clip.collection == 'clips' or include.clip %}
+    {% assign cm_cstem = cm_clip.path | split: "/" | last | replace: ".md", "" %}
+    {% assign cm_bkey = "clips/" | append: cm_cstem %}
+    {% if site.data.backlinks[cm_bkey] %}
+      {% assign cm_music = site.data.backlinks[cm_bkey].music %}
+    {% endif %}
+  {% endif %}
+{% endif %}
+{% if cm_music and cm_music.size > 0 %}
+{% include timeline_styles.html %}
+<section class="video-timeline people-timeline people-timeline--chips-only" aria-label="Music in this clip">
+  <div class="video-timeline__header">
+    <h4 class="video-timeline__heading">Music in this clip</h4>
+  </div>
+  <div class="video-timeline__list">
+    {% for cm_item in cm_music %}
+      {% assign cm_cidx = forloop.index0 | modulo: 10 %}
+      {% assign cm_color = cm_palette[cm_cidx] %}
+      {% assign cm_emoji = cm_item.emoji %}
+      {% unless cm_emoji and cm_emoji != "" %}
+        {% if cm_item.collection == 'bands' %}
+          {% assign cm_emoji = "🎺" %}
+        {% else %}
+          {% assign cm_emoji = "🎵" %}
+        {% endif %}
+      {% endunless %}
+      {% if cm_item.url and cm_item.url != "" %}
+      <a class="video-timeline__item"
+         href="{{ cm_item.url | relative_url }}"
+         style="--clip-color: {{ cm_color }};">
+        <span aria-hidden="true">{{ cm_emoji }}</span>
+        <span class="video-timeline__item-title">{{ cm_item.title | escape }}</span>
+      </a>
+      {% else %}
+      <span class="video-timeline__item video-timeline__item--static"
+            style="--clip-color: {{ cm_color }};">
+        <span aria-hidden="true">{{ cm_emoji }}</span>
+        <span class="video-timeline__item-title">{{ cm_item.title | escape }}</span>
+      </span>
+      {% endif %}
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% assign cm_band_people = include.band_people %}
+{% if cm_band_people and cm_band_people.size > 0 %}
+{% include timeline_styles.html %}
+<section class="video-timeline people-timeline people-timeline--chips-only" aria-label="Band members">
+  <div class="video-timeline__header">
+    <h4 class="video-timeline__heading">Band members</h4>
+    <div class="video-timeline__meta">
+      <span>{{ cm_band_people.size }} {% if cm_band_people.size == 1 %}member{% else %}members{% endif %}</span>
+    </div>
+  </div>
+  <div class="video-timeline__list">
+    {% for cm_p in cm_band_people %}
+      {% assign cm_cidx = forloop.index0 | modulo: 10 %}
+      {% assign cm_color = cm_palette[cm_cidx] %}
+      {% if cm_p.url and cm_p.url != "" %}
+      <a class="video-timeline__item"
+         href="{{ cm_p.url | relative_url }}"
+         style="--clip-color: {{ cm_color }};">
+        <span aria-hidden="true">{% if cm_p.historical_figure %}👤{% else %}🧑{% endif %}</span>
+        <span class="video-timeline__item-title">{{ cm_p.title | escape }}</span>
+        {% if cm_p.role and cm_p.role != "" %}<span class="video-timeline__role">{{ cm_p.role | escape }}</span>{% endif %}
+      </a>
+      {% else %}
+      <span class="video-timeline__item video-timeline__item--static"
+            style="--clip-color: {{ cm_color }};">
+        <span aria-hidden="true">🧑</span>
+        <span class="video-timeline__item-title">{{ cm_p.title | escape }}</span>
+        {% if cm_p.role and cm_p.role != "" %}<span class="video-timeline__role">{{ cm_p.role | escape }}</span>{% endif %}
+      </span>
+      {% endif %}
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% assign cm_person_bands = include.person_bands %}
+{% if cm_person_bands and cm_person_bands.size > 0 %}
+{% include timeline_styles.html %}
+<section class="video-timeline people-timeline people-timeline--chips-only" aria-label="Bands">
+  <div class="video-timeline__header">
+    <h4 class="video-timeline__heading">Bands</h4>
+  </div>
+  <div class="video-timeline__list">
+    {% for cm_b in cm_person_bands %}
+      {% assign cm_cidx = forloop.index0 | modulo: 10 %}
+      {% assign cm_color = cm_palette[cm_cidx] %}
+      {% if cm_b.url and cm_b.url != "" %}
+      <a class="video-timeline__item"
+         href="{{ cm_b.url | relative_url }}"
+         style="--clip-color: {{ cm_color }};">
+        <span aria-hidden="true">🎺</span>
+        <span class="video-timeline__item-title">{{ cm_b.title | escape }}</span>
+        {% if cm_b.role and cm_b.role != "" %}<span class="video-timeline__role">{{ cm_b.role | escape }}</span>{% endif %}
+      </a>
+      {% else %}
+      <span class="video-timeline__item video-timeline__item--static"
+            style="--clip-color: {{ cm_color }};">
+        <span aria-hidden="true">🎺</span>
+        <span class="video-timeline__item-title">{{ cm_b.title | escape }}</span>
+        {% if cm_b.role and cm_b.role != "" %}<span class="video-timeline__role">{{ cm_b.role | escape }}</span>{% endif %}
+      </span>
+      {% endif %}
+    {% endfor %}
+  </div>
+</section>
+{% endif %}

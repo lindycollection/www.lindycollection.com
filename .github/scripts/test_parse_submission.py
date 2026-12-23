@@ -937,5 +937,482 @@ class TestParseSubmissionPeopleAndAssociation(unittest.TestCase):
             self.assertIn("review_status.people", errs[0])
 
 
+class TestParseSubmissionBandsAndSongs(unittest.TestCase):
+    def _seed_music_repo(self, repo: Path) -> None:
+        for col in (
+            "_clips",
+            "_people",
+            "_aerials",
+            "_events",
+            "_jazz",
+            "_routines",
+            "_historical_clips",
+            "_bands",
+            "_songs",
+        ):
+            (repo / col).mkdir(parents=True, exist_ok=True)
+        (repo / "_people" / "historical_figures").mkdir(parents=True, exist_ok=True)
+        (repo / "_people" / "historical_figures" / "count_basie.md").write_text(
+            "---\nlayout: post\ntitle: Count Basie\ncategories: [musician]\n---\n",
+            encoding="utf-8",
+        )
+        (repo / "_bands" / "count_basie_orchestra.md").write_text(
+            "---\n"
+            "layout: post\n"
+            "title: Count Basie Orchestra\n"
+            "people:\n"
+            "  - id: count_basie\n"
+            "    role: Piano / Bandleader\n"
+            "clips: []\n"
+            "---\n\n"
+            "Existing curated band history.\n",
+            encoding="utf-8",
+        )
+        (repo / "_songs" / "shiny_stockings.md").write_text(
+            "---\nlayout: post\ntitle: Shiny Stockings\nclips: []\n---\n",
+            encoding="utf-8",
+        )
+        (repo / "_clips" / "music_demo.md").write_text(
+            "---\nlayout: post\ntitle: Music Demo\nyoutube_id: YT_MUSIC_1\n---\n",
+            encoding="utf-8",
+        )
+        (repo / "bands.md").write_text(
+            "---\nlayout: category_home\ntitle: Bands\ncollection: bands\n---\n",
+            encoding="utf-8",
+        )
+        (repo / "songs.md").write_text(
+            "---\nlayout: category_home\ntitle: Songs\ncollection: songs\n---\n",
+            encoding="utf-8",
+        )
+
+    def _run_issue(self, repo: Path, issue_num: str, issue_body: str, title: str = "[Site Suggestion] Music Test") -> str:
+        gh_out = repo / f"gh_out_{issue_num}.txt"
+        prev_cwd = Path.cwd()
+        try:
+            os.chdir(repo)
+            with mock.patch.dict(
+                os.environ,
+                {"ISSUE_NUMBER": issue_num, "ISSUE_TITLE": title, "ISSUE_BODY": issue_body, "GITHUB_OUTPUT": str(gh_out)},
+                clear=False,
+            ):
+                ps.main()
+        finally:
+            os.chdir(prev_cwd)
+        return gh_out.read_text(encoding="utf-8")
+
+    def test_find_target_page_and_validate_all_bands(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self._seed_music_repo(repo)
+            self.assertEqual(
+                ps.find_target_page_file("/bands/count_basie_orchestra/", str(repo)),
+                "_bands/count_basie_orchestra.md",
+            )
+            self.assertEqual(
+                ps.find_target_page_file("/songs/shiny_stockings/", str(repo)),
+                "_songs/shiny_stockings.md",
+            )
+            self.assertEqual(ps.find_target_page_file("/bands/", str(repo)), "bands.md")
+            self.assertEqual(ps.find_target_page_file("/songs/", str(repo)), "songs.md")
+
+            # Valid bands: bare ID, {id, role}, {person, role}, {name, role}
+            (repo / "_bands" / "good_combo.md").write_text(
+                "---\nlayout: post\ntitle: Good Combo\npeople:\n"
+                "  - count_basie\n"
+                "  - id: count_basie\n    role: Piano\n"
+                "  - person: count_basie\n    role: Leader\n"
+                "  - name: Guest Trumpeter\n    role: Trumpet\n"
+                "---\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(ps.validate_all_bands(repo), [])
+
+            # Invalid cases caught by validate_all_bands
+            (repo / "_bands" / "BadBandName.md").write_text(
+                "---\nlayout: post\ntitle: Bad Band Name\n---\n",
+                encoding="utf-8",
+            )
+            (repo / "_bands" / "slug_override.md").write_text(
+                "---\nlayout: post\ntitle: Slug Override\nslug: wrong\n---\n",
+                encoding="utf-8",
+            )
+            (repo / "_bands" / "unknown_member.md").write_text(
+                "---\nlayout: post\ntitle: Unknown Member\npeople:\n  - missing_person_id\n---\n",
+                encoding="utf-8",
+            )
+            (repo / "_bands" / "empty_dict_member.md").write_text(
+                "---\nlayout: post\ntitle: Empty Dict Member\npeople:\n  - role: Drums\n---\n",
+                encoding="utf-8",
+            )
+            (repo / "_bands" / "bad_people_type.md").write_text(
+                "---\nlayout: post\ntitle: Bad People Type\npeople: count_basie\n---\n",
+                encoding="utf-8",
+            )
+            errs = "\n".join(ps.validate_all_bands(repo))
+            self.assertIn("BadBandName", errs)
+            self.assertIn("slug", errs)
+            self.assertIn("missing_person_id", errs)
+            self.assertIn("empty_dict_member", errs)
+            self.assertIn("bad_people_type", errs)
+
+    def test_songs_and_bands_stubs_two_pass_orphan_pruning_and_member_append(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self._seed_music_repo(repo)
+            clip_p = repo / "_clips" / "music_demo.md"
+
+            # 1. Two-pass validation with singular `song` & `band` on whole-clip and segments:
+            #    `bands` stub placed BEFORE its newly created `people` stubs;
+            #    new musician stubs referenced ONLY via the band stub must NOT be orphan-pruned;
+            #    unreferenced song/band stubs MUST be pruned.
+            payload = {
+                "global": {
+                    "song": "one_oclock_jump",
+                    "band": "gordon_webster_band",
+                },
+                "segments": [
+                    {
+                        "id": "shiny_seg",
+                        "start_time": "0:10",
+                        "end_time": "1:20",
+                        "song": "shiny_stockings",
+                        "band": "count_basie_orchestra",
+                    }
+                ],
+                "new_stubs": [
+                    {
+                        "collection": "bands",
+                        "id": "gordon_webster_band",
+                        "title": "Gordon Webster Band",
+                        "people": [
+                            {"id": "gordon_webster", "role": "Piano / Bandleader"},
+                            "naomi_uyeda",
+                        ],
+                    },
+                    {
+                        "collection": "people",
+                        "id": "gordon_webster",
+                        "title": "Gordon Webster",
+                        "categories": ["musician"],
+                    },
+                    {
+                        "collection": "people",
+                        "id": "naomi_uyeda",
+                        "title": "Naomi Uyeda",
+                        "categories": ["musician"],
+                    },
+                    {"collection": "songs", "id": "one_oclock_jump", "title": "One O'Clock Jump"},
+                    {"collection": "songs", "id": "unused_song_stub", "title": "Unused Song"},
+                    {"collection": "bands", "id": "unused_band_stub", "title": "Unused Band"},
+                    # Existing band with new member + duplicate existing member (must deduplicate and keep prose!)
+                    {
+                        "collection": "bands",
+                        "id": "count_basie_orchestra",
+                        "title": "Count Basie Orchestra",
+                        "people": [
+                            "count_basie",
+                            {"id": "freddie_green", "role": "Guitar"},
+                        ],
+                    },
+                    {
+                        "collection": "people",
+                        "id": "freddie_green",
+                        "title": "Freddie Green",
+                        "categories": ["musician"],
+                    },
+                ],
+                "review_status": {"music": "complete"},
+            }
+            created_stubs, clip_modified, summary_md = ps.apply_segments_and_stubs_payload(
+                clip_p, json.dumps(payload), repo_dir=repo
+            )
+            self.assertTrue(clip_modified)
+            self.assertIn("**Band Members Updated:** `_bands/count_basie_orchestra.md`", summary_md)
+
+            # Frontmatter-only stubs (`body == ""`)
+            song_fm, song_body = ps.load_yaml_frontmatter_and_body(repo / "_songs" / "one_oclock_jump.md")
+            self.assertEqual((song_fm["layout"], song_fm["title"], song_fm["clips"], song_body), ("post", "One O'Clock Jump", [], ""))
+
+            gwb_fm, gwb_body = ps.load_yaml_frontmatter_and_body(repo / "_bands" / "gordon_webster_band.md")
+            self.assertEqual(gwb_fm["title"], "Gordon Webster Band")
+            self.assertEqual(gwb_fm["people"], [{"id": "gordon_webster", "role": "Piano / Bandleader"}, "naomi_uyeda"])
+            self.assertEqual(gwb_body, "")
+
+            # Musician stubs preserved from orphan pruning with categories=['musician'] and body=""
+            for mid in ("gordon_webster", "naomi_uyeda", "freddie_green"):
+                m_fm, m_body = ps.load_yaml_frontmatter_and_body(repo / "_people" / f"{mid}.md")
+                self.assertEqual(m_fm["categories"], ["musician"])
+                self.assertEqual(m_body, "")
+                self.assertIn(f"_people/{mid}.md", created_stubs)
+
+            # Unused stubs were pruned
+            self.assertFalse((repo / "_songs" / "unused_song_stub.md").exists())
+            self.assertFalse((repo / "_bands" / "unused_band_stub.md").exists())
+
+            # Existing band appended Freddie Green without duplicating Count Basie, preserving body prose
+            basie_fm, basie_body = ps.load_yaml_frontmatter_and_body(repo / "_bands" / "count_basie_orchestra.md")
+            self.assertEqual(
+                basie_fm["people"],
+                [
+                    {"id": "count_basie", "role": "Piano / Bandleader"},
+                    {"id": "freddie_green", "role": "Guitar"},
+                ],
+            )
+            self.assertIn("Existing curated band history.", basie_body)
+
+            clip_fm, _ = ps.load_yaml_frontmatter_and_body(clip_p)
+            self.assertEqual(clip_fm["song"], "one_oclock_jump")
+            self.assertEqual(clip_fm["band"], "gordon_webster_band")
+            self.assertEqual(clip_fm["segments"][0]["song"], "shiny_stockings")
+            self.assertEqual(clip_fm["segments"][0]["band"], "count_basie_orchestra")
+            self.assertEqual(clip_fm["review_status"], {"music": "complete"})
+            self.assertEqual(ps.validate_all_clips(repo), [])
+            self.assertEqual(ps.validate_all_bands(repo), [])
+
+            # Clearing `global.band` with None removes `band` from clip frontmatter while preserving `song`
+            ps.apply_segments_and_stubs_payload(
+                clip_p,
+                json.dumps({"global": {"band": None}}),
+                repo_dir=repo,
+            )
+            cleared_fm, _ = ps.load_yaml_frontmatter_and_body(clip_p)
+            self.assertEqual(cleared_fm["song"], "one_oclock_jump")
+            self.assertNotIn("band", cleared_fm)
+
+            # 2. Guardrails: reject plural `songs`/`bands`, unknown member ID on band stub, and non-empty body on song/band stubs
+            with self.assertRaisesRegex(ValueError, "global.song"):
+                ps.apply_segments_and_stubs_payload(
+                    clip_p,
+                    json.dumps({"global": {"songs": ["shiny_stockings"]}}),
+                    repo_dir=repo,
+                )
+            with self.assertRaisesRegex(ValueError, "singular `song`"):
+                ps.apply_segments_and_stubs_payload(
+                    clip_p,
+                    json.dumps({"segments": [{"start_time": "0:05", "end_time": "0:20", "songs": ["shiny_stockings"]}]}),
+                    repo_dir=repo,
+                )
+            with self.assertRaises(ValueError):
+                ps.apply_segments_and_stubs_payload(
+                    clip_p,
+                    json.dumps(
+                        {
+                            "global": {"band": "bad_band"},
+                            "new_stubs": [
+                                {"collection": "bands", "id": "bad_band", "title": "Bad Band", "people": ["nonexistent_musician"]}
+                            ],
+                        }
+                    ),
+                    repo_dir=repo,
+                )
+            with self.assertRaisesRegex(ValueError, "frontmatter only"):
+                ps.apply_segments_and_stubs_payload(
+                    clip_p,
+                    json.dumps(
+                        {
+                            "global": {"song": "bad_song"},
+                            "new_stubs": [{"collection": "songs", "id": "bad_song", "title": "Bad Song", "body": "Prose!"}],
+                        }
+                    ),
+                    repo_dir=repo,
+                )
+
+            # 3. ps.main() edit-segments where ONLY band member append occurs must NOT fail as no-op!
+            # First set `band: count_basie_orchestra` so second edit only appends Jo Jones to `_bands/count_basie_orchestra.md`
+            ps.apply_segments_and_stubs_payload(
+                clip_p,
+                json.dumps({"global": {"band": "count_basie_orchestra"}}),
+                repo_dir=repo,
+            )
+            (repo / "_people" / "jo_jones.md").write_text("---\nlayout: post\ntitle: Jo Jones\n---\n", encoding="utf-8")
+            hdr = "---LICENSE AGREEMENT---\nLicense-Identifier: CC-BY-NC-SA-4.0\nAgreed: YES\n\n"
+            edit_only_band_payload = {
+                "global": {"band": "count_basie_orchestra"},
+                "segments": [],
+                "new_stubs": [
+                    {
+                        "collection": "bands",
+                        "id": "count_basie_orchestra",
+                        "title": "Count Basie Orchestra",
+                        "people": [{"id": "jo_jones", "role": "Drums"}],
+                    }
+                ],
+            }
+            out_edit = self._run_issue(
+                repo,
+                "301",
+                f"{hdr}---METADATA---\nSubmission-Type: clip\nClip-Mode: edit-segments\nContributor-Name: Band Editor\n"
+                f"Existing-Clip: music_demo\n\n---SUGGESTED CONTENT---\nAdd Jo Jones to Count Basie Orchestra.\n\n"
+                f"---SEGMENTS JSON---\n{json.dumps(edit_only_band_payload)}\n---END SUBMISSION---\n",
+            )
+            self.assertIn("status=success", out_edit)
+            basie_fm2, _ = ps.load_yaml_frontmatter_and_body(repo / "_bands" / "count_basie_orchestra.md")
+            self.assertEqual(
+                basie_fm2["people"],
+                [
+                    {"id": "count_basie", "role": "Piano / Bandleader"},
+                    {"id": "freddie_green", "role": "Guitar"},
+                    {"id": "jo_jones", "role": "Drums"},
+                ],
+            )
+
+    def test_segment_editor_dom_harness_with_songs_bands_and_music_preset(self):
+        html_text = (REPO_ROOT / "suggest-new-clip.html").read_text(encoding="utf-8")
+        self.assertIn('value="music_recognition"', html_text)
+        self.assertIn('id="segGeminiPromptPreset"', html_text)
+
+        actions_html = (REPO_ROOT / "_includes" / "submission_actions.html").read_text(encoding="utf-8")
+        node_bin = shutil.which("node") or shutil.which("nodejs")
+        gjs_bin = shutil.which("gjs")
+        if not node_bin and not gjs_bin:
+            self.skipTest("Neither node nor gjs runtime available")
+
+        seg_js_path = str(REPO_ROOT / "assets" / "js" / "segment-editor.js")
+        sub_js_path = str(REPO_ROOT / "assets" / "js" / "submission.js")
+        clip_dom_ids = sorted(set(re.findall(r'id="([^"{]+)"', html_text + "\n" + actions_html) + [
+            "err-contributorName", "err-clipYoutubeUrl", "err-clipId", "err-clipTitle",
+            "err-clipStartTime", "err-clipEndTime", "err-existingClipName",
+        ]))
+
+        harness_body = f"const CLIP_DOM_IDS = {json.dumps(clip_dom_ids)};\n" + r"""
+        const byId = {}, radiosByName = {};
+        function makeEl(tag, initId) {
+          let _id = initId || '';
+          const s = new Set(), _l = {};
+          const el = {
+            tagName: String(tag || 'DIV').toUpperCase(),
+            get id() { return _id; },
+            set id(v) { _id = String(v || ''); if (_id) byId[_id] = this; },
+            value: '', textContent: '', innerHTML: '',
+            hidden: false, checked: false, disabled: false, type: 'text', name: '', dataset: {}, attributes: {},
+            style: { setProperty() {} }, children: [], options: [],
+            classList: {
+              add: (...xs) => xs.forEach(x => s.add(x)), remove: (...xs) => xs.forEach(x => s.delete(x)),
+              contains: x => s.has(x), toggle: (x, f) => { const n = f !== undefined ? !!f : !s.has(x); n ? s.add(x) : s.delete(x); return n; }
+            },
+            appendChild(ch) {
+              this.children.push(ch);
+              if (this.tagName === 'SELECT' && ch && ch.tagName === 'OPTION') {
+                this.options.push(ch);
+                if (!this.value && this.options.length === 1) this.value = ch.value || '';
+              }
+              return ch;
+            },
+            setAttribute(k, v) { this.attributes[k] = String(v); },
+            getAttribute(k) { return this.attributes[k] || null; },
+            removeChild() {}, remove() {},
+            addEventListener(ev, fn) { (_l[ev] = _l[ev] || []).push(fn); },
+            dispatchEvent(evObj) { (_l[evObj && evObj.type] || []).forEach(fn => fn.call(this, evObj)); },
+            click() { if (typeof this.onclick === 'function') this.onclick({ preventDefault() {} }); this.dispatchEvent({ type: 'click', preventDefault() {} }); },
+            focus() { document.activeElement = this; this.dispatchEvent({ type: 'focus' }); },
+            select() {}, scrollIntoView() {}, querySelectorAll: () => []
+          };
+          if (_id) byId[_id] = el;
+          return el;
+        }
+        CLIP_DOM_IDS.forEach(id => makeEl((id.includes('Select') || ['segGlobalClipType', 'segGeminiModel', 'segGeminiPromptPreset'].includes(id)) ? 'SELECT' : 'DIV', id));
+        const storage = {};
+        const fakeStore = { getItem: k => storage[k] ?? null, setItem: (k, v) => { storage[k] = String(v); }, removeItem: k => { delete storage[k]; } };
+        globalThis.setInterval = () => 1; globalThis.clearInterval = () => {};
+        globalThis.setTimeout = () => 1; globalThis.clearTimeout = () => {};
+        globalThis.URLSearchParams = class { get() { return null; } };
+        globalThis.Event = class { constructor(t) { this.type = t; } };
+        globalThis.fetch = () => Promise.resolve({ ok: false });
+        try { Object.defineProperty(globalThis, 'navigator', { value: { clipboard: null }, configurable: true }); } catch (e) {}
+        globalThis.document = {
+          readyState: 'complete', referrer: '', activeElement: null, head: makeEl('HEAD'), body: makeEl('BODY'),
+          getElementById: id => byId[id] || null, createElement: tag => makeEl(tag), createTextNode: txt => ({ textContent: txt }),
+          addEventListener: () => {}, execCommand: () => true,
+          querySelector: sel => sel === 'input[name="clipMode"]:checked' ? (radiosByName.clipMode || []).find(r => r.checked) || null
+            : (sel.startsWith('input[name="clipMode"][value="') ? (radiosByName.clipMode || []).find(r => r.value === sel.split('"')[3]) || null : null),
+          querySelectorAll: sel => sel === 'input[name="clipMode"]' ? (radiosByName.clipMode || []) : []
+        };
+        if (!globalThis.window) globalThis.window = globalThis;
+        Object.assign(globalThis.window, {
+          location: { search: '', origin: 'https://www.lindycollection.com', href: '' },
+          localStorage: fakeStore, sessionStorage: fakeStore, addEventListener: () => {}, confirm: () => true, open: () => {},
+          LindyClipFormAdapter: undefined, LindySegmentEditor: undefined
+        });
+        globalThis.getComputedStyle = () => ({ getPropertyValue: () => '215' });
+        Object.assign(byId.modeNewClip, { name: 'clipMode', value: 'new', checked: true });
+        Object.assign(byId.modeEditSegments, { name: 'clipMode', value: 'edit-segments', checked: false });
+        radiosByName.clipMode = [byId.modeNewClip, byId.modeEditSegments];
+        ['', 'competition', 'performance', 'routine', 'social', 'tutorial', 'recap', 'interview', 'historical'].forEach(v => {
+          const o = makeEl('OPTION'); o.value = v; byId.segGlobalClipType.appendChild(o);
+        });
+        ['', 'competition_spotlights', 'showcase_rehearsed', 'classic_routine', 'tutorial_recap', 'social_general', 'music_recognition'].forEach(v => {
+          const o = makeEl('OPTION'); o.value = v; byId.segGeminiPromptPreset.appendChild(o);
+        });
+        byId.siteCatalogData.textContent = JSON.stringify({
+          pages: [
+            { c: 'songs', s: 'shiny_stockings', t: 'Shiny Stockings', u: '/songs/shiny_stockings/' },
+            { c: 'bands', s: 'count_basie_orchestra', t: 'Count Basie Orchestra', u: '/bands/count_basie_orchestra/' }
+          ],
+          clips: [{ id: 'music_demo', t: 'Music Demo', u: '/clips/music_demo/', yt: 'YT_MUSIC_1', song: 'shiny_stockings', band: 'count_basie_orchestra', segments: [] }]
+        });
+        eval(SEG_JS_SRC);
+        eval(SUB_JS_SRC);
+
+        // 1. Test music_recognition preset prompt & schema generation
+        byId.contributorName.value = 'Music Tester';
+        byId.clipYoutubeUrl.value = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+        byId.clipTitle.value = 'Basie Shiny Jam';
+        byId.clipId.value = 'basie_shiny_jam';
+        window.LindySegmentEditor.setNewMediaSource({ platform: 'youtube', youtubeId: 'dQw4w9WgXcQ', title: byId.clipTitle.value, clipId: byId.clipId.value });
+        byId.segBtnOpenGemini.click();
+        byId.segGeminiPromptPreset.value = 'music_recognition';
+        byId.segGeminiPromptPreset.dispatchEvent({ type: 'change' });
+        const promptText = byId.segGeminiPromptText.value;
+
+        // 2. Tag whole-clip existing song + new band stub and verify primary tag / payload
+        window.LindySegmentEditor.addGlobalTag('songs', 'shiny_stockings', 'Shiny Stockings', false);
+        window.LindySegmentEditor.addGlobalTag('bands', 'Gordon Webster Band', 'Gordon Webster Band', false);
+        const primarySlug = window.LindySegmentEditor.getPrimaryTagSlug();
+        byId.segGlobalClipType.value = 'social';
+        byId.ccLicense.checked = true;
+        byId.ccLicense.onchange();
+        byId.btnCopyTemplate.click();
+        const newMusicClipPayload = byId.payloadPreview.textContent;
+
+        // 3. Load existing clip that has songs/bands and verify global songs/bands loaded cleanly
+        byId.modeEditSegments.checked = true;
+        byId.modeNewClip.checked = false;
+        byId.modeEditSegments.dispatchEvent({ type: 'change' });
+        byId.existingClipSelect.value = 'music_demo';
+        byId.existingClipSelect.dispatchEvent({ type: 'change' });
+        const existingLoadedPayload = window.LindySegmentEditor.buildSegmentsPayload();
+
+        const RESULT = { promptText, primarySlug, newMusicClipPayload, existingLoadedPayload };
+        """
+
+        if node_bin:
+            js_runner = f"const fs = require('fs');\nconst SEG_JS_SRC = fs.readFileSync({json.dumps(seg_js_path)}, 'utf8');\nconst SUB_JS_SRC = fs.readFileSync({json.dumps(sub_js_path)}, 'utf8');\n{harness_body}\nconsole.log(JSON.stringify(RESULT));\n"
+            proc = subprocess.run([node_bin, "-e", js_runner], capture_output=True, text=True, check=True)
+        else:
+            js_runner = f"const GLib = imports.gi.GLib;\nconst [, b1] = GLib.file_get_contents({json.dumps(seg_js_path)});\nconst [, b2] = GLib.file_get_contents({json.dumps(sub_js_path)});\nconst SEG_JS_SRC = imports.byteArray.toString(b1);\nconst SUB_JS_SRC = imports.byteArray.toString(b2);\n{harness_body}\nprint(JSON.stringify(RESULT));\n"
+            proc = subprocess.run([gjs_bin, "-c", js_runner], capture_output=True, text=True, check=True)
+
+        result = json.loads(proc.stdout.strip())
+        self.assertIn("song", result["promptText"].lower())
+        self.assertIn("band", result["promptText"].lower())
+        self.assertIn('"song"', result["promptText"])
+        self.assertIn('"band"', result["promptText"])
+        self.assertTrue(bool(result["primarySlug"]))
+        self.assertEqual(result["existingLoadedPayload"]["global"]["song"], "shiny_stockings")
+        self.assertEqual(result["existingLoadedPayload"]["global"]["band"], "count_basie_orchestra")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self._seed_music_repo(repo)
+            self.assertIn("status=success", self._run_issue(repo, "302", result["newMusicClipPayload"]))
+            clip_fm, _ = ps.load_yaml_frontmatter_and_body(repo / "_clips" / "basie_shiny_jam.md")
+            self.assertEqual(clip_fm["song"], "shiny_stockings")
+            self.assertEqual(clip_fm["band"], "gordon_webster_band")
+            band_fm, band_body = ps.load_yaml_frontmatter_and_body(repo / "_bands" / "gordon_webster_band.md")
+            self.assertEqual((band_fm["title"], band_body), ("Gordon Webster Band", ""))
+            self.assertEqual(ps.validate_all_clips(repo), [])
+            self.assertEqual(ps.validate_all_bands(repo), [])
+
+
 if __name__ == "__main__":
     unittest.main()

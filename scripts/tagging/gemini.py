@@ -888,3 +888,132 @@ class GeminiValidator:
             tokens_used=tokens,
         )
         return parsed
+
+    def recognize_music_in_video(
+        self,
+        *,
+        clip_id: str,
+        youtube_id: str | None,
+        local_video_path: Path | None,
+        title: str,
+        description: str = "",
+        event_id: str | None = None,
+        songs_catalog_json: str = "[]",
+        bands_catalog_json: str = "[]",
+        start_sec: float | None = None,
+        end_sec: float | None = None,
+        model: str = "gemini-4-hydrogen",
+    ) -> dict[str, Any]:
+        """Single-pass joint Song + Band recognition via gemini-4-hydrogen (audio + 0.2 fps frames + Google Search)."""
+        raw_ck = f"{clip_id}|music|v1|{model}"
+        if start_sec is not None or end_sec is not None:
+            raw_ck += f"|{start_sec}-{end_sec}"
+        ck = hashlib.sha256(raw_ck.encode("utf-8")).hexdigest()
+        cached = self._lookup_cache(ck)
+        if cached is not None:
+            return cached
+
+        schema = {
+            "type": "object",
+            "properties": {
+                "has_music": {"type": "boolean"},
+                "is_multi_song": {"type": "boolean"},
+                "detections": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "start_sec": {"type": "number"},
+                            "end_sec": {"type": "number"},
+                            "song_title": {"type": "string"},
+                            "matched_song_id": {"type": "string"},
+                            "song_confidence": {"type": "number"},
+                            "song_alternatives": {"type": "array", "items": {"type": "string"}},
+                            "band_name": {"type": "string"},
+                            "matched_band_id": {"type": "string"},
+                            "band_confidence": {"type": "number"},
+                            "band_alternatives": {"type": "array", "items": {"type": "string"}},
+                            "performance_type": {"type": "string", "enum": ["recorded", "live", "unknown"]},
+                            "heard_lyrics_or_mc": {"type": "string"},
+                            "arrangement_cue": {"type": "string"},
+                        },
+                        "required": [
+                            "start_sec",
+                            "end_sec",
+                            "song_title",
+                            "matched_song_id",
+                            "song_confidence",
+                            "song_alternatives",
+                            "band_name",
+                            "matched_band_id",
+                            "band_confidence",
+                            "band_alternatives",
+                            "performance_type",
+                            "heard_lyrics_or_mc",
+                            "arrangement_cue",
+                        ],
+                    },
+                },
+                "source_url": {"type": "string"},
+                "evidence": {"type": "string"},
+            },
+            "required": ["has_music", "is_multi_song", "detections", "source_url", "evidence"],
+        }
+
+        processing: dict[str, Any] = {
+            "type": "static",
+            "fps": 0.2,
+            "content_layers": ["frames", "audio"],
+        }
+        if start_sec is not None:
+            processing["start_offset"] = f"{int(round(start_sec))}s"
+        if end_sec is not None:
+            processing["end_offset"] = f"{int(round(end_sec))}s"
+
+        prompt = (
+            "You are identifying the swing/jazz song(s) and performing band/artist(s) in a Lindy Hop archive video clip.\n"
+            "STRICT ANTI-HALLUCINATION RULES:\n"
+            "1. Report `song_confidence` and `band_confidence` independently (0.0 to 1.0).\n"
+            "2. NEVER guess a specific cover band when a common jazz standard is played and the recording or live band "
+            "cannot be distinguished—leave `band_name: \"\"` (or set `band_confidence < 0.6`) and list plausible bands in `band_alternatives`.\n"
+            "3. Check for live musicians on stage, stage banners/drumhead logos, MC announcements, opening title cards, "
+            "and YouTube description credits (use Google Search to verify lyrics, recording credits, or festival live band lineups).\n"
+            "4. Return a single whole-clip detection (`start_sec: 0, end_sec: 0`, `is_multi_song: false`) when one song "
+            "plays throughout, or distinct `[start_sec, end_sec]` windows when multiple songs play in sequence.\n"
+            "5. Set `has_music: false` and `detections: []` for pure spoken interviews / non-music clips.\n\n"
+            "Prefer existing catalog `id` values in `matched_song_id` / `matched_band_id` when matching an existing entry, "
+            "otherwise leave `matched_song_id` / `matched_band_id` as `\"\"` and provide the canonical title/name.\n\n"
+            f"Clip Title: {title}\n"
+            f"Event ID: {event_id or '(unknown)'}\n"
+            f"YouTube Description: {description[:900] or '(none)'}\n"
+            f"Existing Songs Catalog: {songs_catalog_json}\n"
+            f"Existing Bands Catalog: {bands_catalog_json}\n"
+        )
+
+        resp = self._post_video_interaction(
+            model=model,
+            prompt=prompt,
+            youtube_id=youtube_id,
+            local_video_path=local_video_path,
+            processing=processing,
+            tools=[{"type": "google_search"}],
+            schema=schema,
+            timeout=240,
+        )
+        parsed = parse_json_from_model_text(extract_interaction_text(resp))
+        citations = extract_interaction_citations(resp)
+        if citations and not parsed.get("source_url"):
+            parsed["source_url"] = citations[0]["url"]
+        parsed["citations"] = citations
+        tokens = int((resp.get("usage") or {}).get("total_tokens", 0))
+        parsed["tokens_used"] = tokens
+        self._store_cache(
+            cache_key=ck,
+            clip_id=clip_id,
+            topic="music",
+            rung=3,
+            model=model,
+            response_obj=parsed,
+            tokens_used=tokens,
+        )
+        return parsed

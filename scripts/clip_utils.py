@@ -23,11 +23,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 COLLECTIONS_MAP: dict[str, str] = {
     "aerials": "_aerials",
+    "bands": "_bands",
     "events": "_events",
     "historical_clips": "_historical_clips",
     "people": "_people",
     "jazz": "_jazz",
     "routines": "_routines",
+    "songs": "_songs",
 }
 collections_map = COLLECTIONS_MAP
 
@@ -132,7 +134,7 @@ def parse_meta_pairs(pairs: list[str] | None) -> dict[str, object]:
         if not key:
             raise ValueError(f"Invalid --meta {pair!r}: empty key.")
         parsed = yaml.safe_load(raw_value) if raw_value else ""
-        metadata[key] = raw_value if isinstance(parsed, (dict, list)) or key == "event" else parsed
+        metadata[key] = raw_value if isinstance(parsed, (dict, list)) or key in ("event", "song", "band") else parsed
     return metadata
 
 
@@ -497,6 +499,43 @@ def create_person_page(
     post = frontmatter.Post("", **meta)
     person_path.write_text(frontmatter.dumps(post, sort_keys=False) + "\n", encoding="utf-8")
     return person_path
+
+
+def create_band_page(
+    band_id: str,
+    title: str | None = None,
+    *,
+    people: list[object] | None = None,
+    root_dir: Path = REPO_ROOT,
+) -> Path:
+    """Create a frontmatter-only `_bands/<band_id>.md` stub without generated prose."""
+    bands_dir = root_dir / "_bands"
+    bands_dir.mkdir(parents=True, exist_ok=True)
+    band_path = bands_dir / f"{band_id}.md"
+    display_title = (title or "").strip() or _default_person_title(band_id)
+    meta: dict[str, object] = {"layout": "post", "title": display_title}
+    if people:
+        meta["people"] = list(people)
+    meta["clips"] = []
+    post = frontmatter.Post("", **meta)
+    band_path.write_text(frontmatter.dumps(post, sort_keys=False) + "\n", encoding="utf-8")
+    return band_path
+
+
+def create_song_page(
+    song_id: str,
+    title: str | None = None,
+    *,
+    root_dir: Path = REPO_ROOT,
+) -> Path:
+    """Create a frontmatter-only `_songs/<song_id>.md` stub without generated prose."""
+    songs_dir = root_dir / "_songs"
+    songs_dir.mkdir(parents=True, exist_ok=True)
+    song_path = songs_dir / f"{song_id}.md"
+    display_title = (title or "").strip() or _default_person_title(song_id)
+    post = frontmatter.Post("", layout="post", title=display_title, clips=[])
+    song_path.write_text(frontmatter.dumps(post, sort_keys=False) + "\n", encoding="utf-8")
+    return song_path
 
 
 def ensure_person_page(

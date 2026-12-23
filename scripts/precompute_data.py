@@ -19,8 +19,17 @@ from typing import Any, Optional
 import yaml
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
-TAG_COLLECTIONS = ("aerials", "routines", "jazz", "historical_clips", "events")
-ENTITY_COLLECTIONS = ("people", "aerials", "routines", "jazz", "historical_clips", "events", "posts")
+TAG_COLLECTIONS = ("aerials", "routines", "jazz", "historical_clips", "events", "songs", "bands")
+CLIP_FIELD_FOR_COL = {
+    "aerials": "aerials",
+    "routines": "routines",
+    "jazz": "jazz",
+    "historical_clips": "historical_clips",
+    "events": "events",
+    "songs": "song",
+    "bands": "band",
+}
+ENTITY_COLLECTIONS = ("people", "aerials", "routines", "jazz", "historical_clips", "events", "bands", "songs", "posts")
 TIMELINE_PALETTE = ("#2563eb", "#059669", "#d97706", "#7c3aed", "#e11d48", "#0d9488", "#4f46e5", "#ea580c", "#0284c7", "#c026d3")
 COL_CHIP_EMOJI = {
     "aerials": "🤸",
@@ -28,6 +37,8 @@ COL_CHIP_EMOJI = {
     "jazz": "🎷",
     "historical_clips": "📽️",
     "events": "📅",
+    "bands": "🎺",
+    "songs": "🎵",
 }
 GENERIC_CLIP_TITLES = frozenset({"", "YouTube", "YouTube Video", "Instagram", "Instagram Reel", "Instagram Post"})
 LANE_STEP_PX = 12
@@ -263,7 +274,8 @@ def _derive_segment_title(
         return title
     topic_names: list[str] = []
     for col in TAG_COLLECTIONS:
-        for raw_tid in _as_list(seg.get(col)):
+        field_key = CLIP_FIELD_FOR_COL.get(col, col)
+        for raw_tid in _as_list(seg.get(field_key)):
             tid = str(raw_tid).strip()
             if tid:
                 tdoc = col_lookup[col].get(tid)
@@ -319,7 +331,8 @@ def _normalize_clip_segments(
         if direct_people:
             col_tokens["people"] = frozenset(p.pid for p in direct_people)
         for col in TAG_COLLECTIONS:
-            toks = tuple(t for item in _as_list(seg.get(col)) if (t := str(item).strip()))
+            field_key = CLIP_FIELD_FOR_COL.get(col, col)
+            toks = tuple(t for item in _as_list(seg.get(field_key)) if (t := str(item).strip()))
             if toks:
                 direct_tags[col] = toks
                 col_tokens[col] = frozenset(toks)
@@ -719,6 +732,32 @@ def generate_entity_index(
     }
     clips_by_routine_sync: defaultdict[str, list[str]] = defaultdict(list)
     valid_sync_clip_slugs: set[str] = set()
+    explicit_music_wide: dict[str, defaultdict[str, set[str]]] = {
+        "songs": defaultdict(set),
+        "bands": defaultdict(set),
+    }
+    explicit_music_seg: dict[str, defaultdict[str, defaultdict[str, set[str]]]] = {
+        "songs": defaultdict(lambda: defaultdict(set)),
+        "bands": defaultdict(lambda: defaultdict(set)),
+    }
+
+    for mcol in ("songs", "bands"):
+        for mrec in arc.by_col[mcol]:
+            for raw_c in _as_list(mrec.fm.get("clips")):
+                cs = str(raw_c).strip()
+                if "#" in cs:
+                    base, sid = cs.split("#", 1)
+                    if base in clips_by_slug and sid:
+                        explicit_music_seg[mcol][clips_by_slug[base].slug][sid].add(mrec.stem)
+                elif cs in clips_by_slug:
+                    explicit_music_wide[mcol][clips_by_slug[cs].slug].add(mrec.stem)
+
+    def _canon_music_id(mcol: str, tok: str) -> str:
+        mrec = arc.col_lookup[mcol].get(tok)
+        return mrec.stem if mrec else tok
+
+    song_to_bands: defaultdict[str, defaultdict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+    band_to_songs: defaultdict[str, defaultdict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
 
     for crec in arc.clips:
         fm = crec.fm
@@ -736,10 +775,26 @@ def generate_entity_index(
                 clips_by_col_token["people"][pref.pid].append(cslug)
 
         for col in TAG_COLLECTIONS:
-            for item in _as_list(fm.get(col)):
+            field_key = CLIP_FIELD_FOR_COL.get(col, col)
+            for item in _as_list(fm.get(field_key)):
                 tok = str(item).strip()
                 if tok:
                     clips_by_col_token[col][tok].append(cslug)
+
+        clip_whole_songs = {
+            _canon_music_id("songs", str(item).strip())
+            for item in _as_list(fm.get("song"))
+            if str(item).strip()
+        } | explicit_music_wide["songs"].get(cslug, set())
+        clip_whole_bands = {
+            _canon_music_id("bands", str(item).strip())
+            for item in _as_list(fm.get("band"))
+            if str(item).strip()
+        } | explicit_music_wide["bands"].get(cslug, set())
+        for s_id in clip_whole_songs:
+            for b_id in clip_whole_bands:
+                song_to_bands[s_id][b_id].add(cslug)
+                band_to_songs[b_id][s_id].add(cslug)
 
         rsync = fm.get("routine_sync")
         if isinstance(rsync, dict) and rsync.get("routine"):
@@ -751,12 +806,34 @@ def generate_entity_index(
 
         if crec.segments:
             seen_seg_toks: defaultdict[str, set[str]] = defaultdict(set)
+            seg_songs_direct: list[set[str]] = []
+            seg_bands_direct: list[set[str]] = []
             for pseg in crec.segments:
                 for col, fset in pseg.col_tokens.items():
                     seen_seg_toks[col].update(fset)
+                ss = {_canon_music_id("songs", t) for t in pseg.direct_tags.get("songs", ())}
+                ss |= explicit_music_seg["songs"][cslug].get(pseg.sid, set())
+                sb = {_canon_music_id("bands", t) for t in pseg.direct_tags.get("bands", ())}
+                sb |= explicit_music_seg["bands"][cslug].get(pseg.sid, set())
+                seg_songs_direct.append(ss)
+                seg_bands_direct.append(sb)
             for col, toks in seen_seg_toks.items():
                 for tok in toks:
                     seg_clips_by_col_token[col][tok].append(crec)
+            for pseg in crec.segments:
+                eff_s = set(seg_songs_direct[pseg.idx])
+                eff_b = set(seg_bands_direct[pseg.idx])
+                for oidx in pseg.outer_indices:
+                    eff_s |= seg_songs_direct[oidx]
+                    eff_b |= seg_bands_direct[oidx]
+                if not eff_s:
+                    eff_s = clip_whole_songs
+                if not eff_b:
+                    eff_b = clip_whole_bands
+                for s_id in eff_s:
+                    for b_id in eff_b:
+                        song_to_bands[s_id][b_id].add(cslug)
+                        band_to_songs[b_id][s_id].add(cslug)
 
     output: dict[str, Any] = {}
 
@@ -935,6 +1012,50 @@ def generate_entity_index(
                 ftoks.append("synchronized_practice")
             if ftoks:
                 entry["filter_tokens"] = " ".join(ftoks)
+        elif col == "songs":
+            merged_bands: defaultdict[str, set[str]] = defaultdict(set)
+            for tok in match_tokens:
+                for bid, cset in song_to_bands.get(tok, {}).items():
+                    brec = arc.col_lookup["bands"].get(bid)
+                    canon_bid = brec.stem if brec else bid
+                    merged_bands[canon_bid].update(cset)
+            if merged_bands:
+                xref_items = []
+                for bid, cset in merged_bands.items():
+                    brec = arc.col_lookup["bands"].get(bid)
+                    xref_items.append(
+                        {
+                            "id": bid,
+                            "title": brec.title if brec else _humanize_slug(bid),
+                            "url": brec.url if brec else "",
+                            "count": len(cset),
+                            "clips": sorted(cset),
+                        }
+                    )
+                xref_items.sort(key=lambda x: (-x["count"], x["title"].lower(), x["id"]))
+                entry["bands_xref"] = xref_items
+        elif col == "bands":
+            merged_songs: defaultdict[str, set[str]] = defaultdict(set)
+            for tok in match_tokens:
+                for sid, cset in band_to_songs.get(tok, {}).items():
+                    srec = arc.col_lookup["songs"].get(sid)
+                    canon_sid = srec.stem if srec else sid
+                    merged_songs[canon_sid].update(cset)
+            if merged_songs:
+                xref_items = []
+                for sid, cset in merged_songs.items():
+                    srec = arc.col_lookup["songs"].get(sid)
+                    xref_items.append(
+                        {
+                            "id": sid,
+                            "title": srec.title if srec else _humanize_slug(sid),
+                            "url": srec.url if srec else "",
+                            "count": len(cset),
+                            "clips": sorted(cset),
+                        }
+                    )
+                xref_items.sort(key=lambda x: (-x["count"], x["title"].lower(), x["id"]))
+                entry["songs_xref"] = xref_items
 
         output[key] = entry
 
@@ -966,6 +1087,10 @@ def generate_backlinks(
 
     explicit_non_people_by_clip: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
     explicit_people_by_clip: defaultdict[str, list[EntityRecord]] = defaultdict(list)
+    explicit_music_by_clip: dict[str, defaultdict[str, list[EntityRecord]]] = {
+        "songs": defaultdict(list),
+        "bands": defaultdict(list),
+    }
     xref_by_field_val: defaultdict[tuple[str, str], list[EntityRecord]] = defaultdict(list)
     active_xref_fields: set[str] = set()
 
@@ -985,6 +1110,8 @@ def generate_backlinks(
                 explicit_people_by_clip[cobj.stem].append(rec)
             else:
                 explicit_non_people_by_clip[cobj.stem].append(_ref_obj(rec))
+                if rec.collection in ("songs", "bands"):
+                    explicit_music_by_clip[rec.collection][cobj.stem].append(rec)
 
     for rpage in arc.root_pages:
         for raw_c in _as_list(rpage["fm"].get("clips")):
@@ -1026,7 +1153,8 @@ def generate_backlinks(
                         add_ref(_ref_obj(xrec))
 
         for ct_col in TAG_COLLECTIONS:
-            for raw_tid in _as_list(cfm.get(ct_col)):
+            field_key = CLIP_FIELD_FOR_COL.get(ct_col, ct_col)
+            for raw_tid in _as_list(cfm.get(field_key)):
                 target_rec = arc.col_lookup[ct_col].get(str(raw_tid).strip())
                 if target_rec:
                     add_ref(_ref_obj(target_rec))
@@ -1065,16 +1193,57 @@ def generate_backlinks(
         for pdoc in explicit_people_by_clip.get(cstem, ()):
             add_clip_person(PersonRef(pid=pdoc.target_id))
 
+        clip_music: list[dict[str, Any]] = []
+        seen_music_songs: set[str] = set()
+        seen_music_bands: set[str] = set()
+
+        def add_music_token(mcol: str, tok: str, seen_set: set[str]) -> None:
+            tid = str(tok).strip()
+            if not tid:
+                return
+            mdoc = arc.col_lookup[mcol].get(tid)
+            canon_id = mdoc.stem if mdoc else tid
+            if canon_id in seen_set:
+                return
+            seen_set.add(canon_id)
+            clip_music.append(
+                {
+                    "collection": mcol,
+                    "id": canon_id,
+                    "title": mdoc.title if mdoc else _humanize_slug(tid),
+                    "url": mdoc.url if mdoc else "",
+                    "emoji": COL_CHIP_EMOJI[mcol],
+                }
+            )
+
+        for raw_sid in _as_list(cfm.get("song")):
+            add_music_token("songs", str(raw_sid), seen_music_songs)
+        for pseg in crec.segments:
+            for raw_sid in pseg.direct_tags.get("songs", ()):
+                add_music_token("songs", raw_sid, seen_music_songs)
+        for srec in explicit_music_by_clip["songs"].get(cstem, ()):
+            add_music_token("songs", srec.stem, seen_music_songs)
+
+        for raw_bid in _as_list(cfm.get("band")):
+            add_music_token("bands", str(raw_bid), seen_music_bands)
+        for pseg in crec.segments:
+            for raw_bid in pseg.direct_tags.get("bands", ()):
+                add_music_token("bands", raw_bid, seen_music_bands)
+        for brec in explicit_music_by_clip["bands"].get(cstem, ()):
+            add_music_token("bands", brec.stem, seen_music_bands)
+
         clip_entry: dict[str, Any] = {}
         if refs:
             clip_entry["refs"] = refs
         if clip_people:
             clip_entry["people"] = clip_people
+        if clip_music:
+            clip_entry["music"] = clip_music
         if clip_entry:
             output[f"clips/{cstem}"] = clip_entry
 
     link_re = re.compile(
-        r"/(people|historical_figures|routines|solo_jazz|jazz|aerials|events|historical_clips)/([a-zA-Z0-9_-]+)"
+        r"/(people|historical_figures|routines|solo_jazz|jazz|aerials|events|historical_clips|bands|songs)/([a-zA-Z0-9_-]+)"
     )
     url_prefix_to_entity: dict[str, EntityRecord] = {}
     for rec in arc.entities.values():
@@ -1117,9 +1286,120 @@ def generate_backlinks(
                 if stem_low in leaves or (title_low and title_low in leaves):
                     add_entity_bl(mv_rec, r_rec)
 
-    for ekey, refs in entity_backlinks.items():
-        if refs:
-            output[ekey] = {"refs": refs}
+    band_people_map: dict[str, list[dict[str, Any]]] = {}
+    band_people_seen: dict[str, dict[str, int]] = {}
+    person_bands_map: dict[str, list[dict[str, Any]]] = {}
+    person_bands_seen: dict[str, dict[str, int]] = {}
+
+    for brec in arc.by_col["bands"]:
+        b_people: list[dict[str, Any]] = []
+        b_seen: dict[str, int] = {}
+        for pe in _as_list(brec.fm.get("people")):
+            pref = _parse_person_ref(pe)
+            if not pref:
+                continue
+            canon = arc.person_alias.get(pref.pid, pref.pid)
+            pdoc = arc.people_by_pid.get(canon)
+            if canon in b_seen:
+                existing = b_people[b_seen[canon]]
+                if pref.role and not existing.get("role"):
+                    existing["role"] = pref.role
+                if pdoc:
+                    pb_list = person_bands_map.get(pdoc.key)
+                    pb_idx_map = person_bands_seen.get(pdoc.key)
+                    if pb_list is not None and pb_idx_map is not None and brec.stem in pb_idx_map:
+                        pb_entry = pb_list[pb_idx_map[brec.stem]]
+                        if pref.role and not pb_entry.get("role"):
+                            pb_entry["role"] = pref.role
+                continue
+            item: dict[str, Any] = {
+                "title": pref.custom_name or (pdoc.title if pdoc else _humanize_slug(pref.pid, split_hyphens=False))
+            }
+            if pdoc:
+                item["url"] = pdoc.url
+                if pdoc.is_historical_figure:
+                    item["historical_figure"] = True
+            if pref.role:
+                item["role"] = pref.role
+            b_seen[canon] = len(b_people)
+            b_people.append(item)
+            if pdoc:
+                add_entity_bl(pdoc, brec)
+                add_entity_bl(brec, pdoc)
+                pb_list = person_bands_map.setdefault(pdoc.key, [])
+                pb_idx_map = person_bands_seen.setdefault(pdoc.key, {})
+                if brec.stem not in pb_idx_map:
+                    pb_entry: dict[str, Any] = {
+                        "id": brec.stem,
+                        "title": brec.title,
+                        "url": brec.url,
+                    }
+                    if pref.role:
+                        pb_entry["role"] = pref.role
+                    pb_idx_map[brec.stem] = len(pb_list)
+                    pb_list.append(pb_entry)
+        if b_people:
+            band_people_map[brec.key] = b_people
+            band_people_seen[brec.key] = b_seen
+
+    for prec in arc.by_col["people"]:
+        for raw_b in _as_list(prec.fm.get("bands")):
+            b_role = ""
+            if isinstance(raw_b, dict):
+                bid = str(raw_b.get("id") or raw_b.get("band") or "").strip()
+                b_role = str(raw_b.get("role") or "").strip()
+            else:
+                bid = str(raw_b).strip()
+            if not bid:
+                continue
+            brec = arc.col_lookup["bands"].get(bid)
+            canon_bid = brec.stem if brec else bid
+            pb_list = person_bands_map.setdefault(prec.key, [])
+            pb_idx_map = person_bands_seen.setdefault(prec.key, {})
+            if canon_bid in pb_idx_map:
+                if b_role and not pb_list[pb_idx_map[canon_bid]].get("role"):
+                    pb_list[pb_idx_map[canon_bid]]["role"] = b_role
+            else:
+                pb_entry = {
+                    "id": canon_bid,
+                    "title": brec.title if brec else _humanize_slug(bid),
+                    "url": brec.url if brec else "",
+                }
+                if b_role:
+                    pb_entry["role"] = b_role
+                pb_idx_map[canon_bid] = len(pb_list)
+                pb_list.append(pb_entry)
+            if brec:
+                add_entity_bl(brec, prec)
+                add_entity_bl(prec, brec)
+                b_people = band_people_map.setdefault(brec.key, [])
+                b_seen = band_people_seen.setdefault(brec.key, {})
+                if prec.target_id in b_seen:
+                    if b_role and not b_people[b_seen[prec.target_id]].get("role"):
+                        b_people[b_seen[prec.target_id]]["role"] = b_role
+                else:
+                    p_item: dict[str, Any] = {
+                        "title": prec.title,
+                        "url": prec.url,
+                    }
+                    if prec.is_historical_figure:
+                        p_item["historical_figure"] = True
+                    if b_role:
+                        p_item["role"] = b_role
+                    b_seen[prec.target_id] = len(b_people)
+                    b_people.append(p_item)
+
+    all_ekeys = set(entity_backlinks.keys()) | set(band_people_map.keys()) | set(person_bands_map.keys())
+    for ekey in sorted(all_ekeys):
+        ent_out: dict[str, Any] = {}
+        if entity_backlinks.get(ekey):
+            ent_out["refs"] = entity_backlinks[ekey]
+        if band_people_map.get(ekey):
+            ent_out["people"] = band_people_map[ekey]
+        if person_bands_map.get(ekey):
+            ent_out["bands"] = person_bands_map[ekey]
+        if ent_out:
+            output[ekey] = ent_out
 
     _write_data_json(data_dir, "backlinks.json", output)
     return output
@@ -1282,6 +1562,8 @@ def generate_homepage_showcase(
         ("historical_figures", "Historical Figures", "/historical_figures/", "historical-figures"),
         ("people", "People", "/people/", "people"),
         ("aerials", "Aerials", "/aerials/", "aerials"),
+        ("songs", "Songs", "/songs/", "songs"),
+        ("bands", "Bands", "/bands/", "bands"),
         ("events", "Events", "/events/", "events"),
     ]
     thresholds = seo_thresholds if seo_thresholds is not None else _load_seo_thresholds(project_dir)
@@ -1339,6 +1621,8 @@ def generate_homepage_showcase(
         "indexed_pages": indexed_pages,
         "indexed_counts": indexed_counts,
         "has_non_hist_people": len(_docs_for_group("people")) > 0,
+        "has_bands": len(_docs_for_group("bands")) > 0,
+        "has_songs": len(_docs_for_group("songs")) > 0,
     }
     _write_data_json(data_dir, "homepage_showcase.json", output)
     return output
@@ -1655,11 +1939,13 @@ SEARCH_COL_ORDER = {
     "routines": 0,
     "jazz": 1,
     "aerials": 2,
-    "historical_figures": 3,
-    "people": 4,
-    "events": 5,
-    "historical_clips": 6,
-    "posts": 7,
+    "songs": 3,
+    "bands": 4,
+    "historical_figures": 5,
+    "people": 6,
+    "events": 7,
+    "historical_clips": 8,
+    "posts": 9,
 }
 
 
@@ -1782,8 +2068,31 @@ def generate_search_catalog(
             partners = [p["title"] for p in pp_idx.get(rec.target_id, [])[:10] if p.get("title")]
             if partners:
                 item["p"] = ", ".join(partners)
+        elif rec.collection == "bands":
+            members = [m["title"] for m in bl_idx.get(rec.key, {}).get("people", [])[:10] if m.get("title")]
+            if members:
+                item["p"] = ", ".join(members)
 
         b_refs = [r["title"] for r in bl_idx.get(rec.key, {}).get("refs", [])[:12] if r.get("title")]
+        seen_g = {t.lower() for t in b_refs}
+        if rec.collection == "songs":
+            for bx in ei.get("bands_xref", ()):
+                bt = str(bx.get("title") or "").strip()
+                if bt and bt.lower() not in seen_g:
+                    seen_g.add(bt.lower())
+                    b_refs.append(bt)
+        elif rec.collection == "bands":
+            for sx in ei.get("songs_xref", ()):
+                st = str(sx.get("title") or "").strip()
+                if st and st.lower() not in seen_g:
+                    seen_g.add(st.lower())
+                    b_refs.append(st)
+        elif rec.collection == "people":
+            for pb in bl_idx.get(rec.key, {}).get("bands", ()):
+                bt = str(pb.get("title") or "").strip()
+                if bt and bt.lower() not in seen_g:
+                    seen_g.add(bt.lower())
+                    b_refs.append(bt)
         if b_refs:
             item["g"] = ", ".join(b_refs)
 
