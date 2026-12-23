@@ -35,6 +35,9 @@ LANE_TOP_PX = 8
 TRACK_PAD_PX = 12
 OPEN_SEGMENT_PAD_SEC = 15
 FALLBACK_SPAN_SEC = 100
+DEFAULT_SEO_MIN_PROSE_WORDS = 20
+DEFAULT_SEO_MIN_CLIPS_OR_SEGMENTS = 3
+DEFAULT_SEO_MIN_CLIP_REFS_OR_SEGMENTS = 2
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 _FM_RE = re.compile(r"\A---[ \t]*\r?\n(?:(.*?)\r?\n)??---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
 # Jekyll's DataReader parses `_data/*.json` via SafeYAML/Psych (libyaml), which rejects
@@ -1122,6 +1125,72 @@ def generate_backlinks(
     return output
 
 
+@dataclass(frozen=True)
+class SeoThresholds:
+    min_prose_words: int = DEFAULT_SEO_MIN_PROSE_WORDS
+    min_clips_or_segments: int = DEFAULT_SEO_MIN_CLIPS_OR_SEGMENTS
+    min_clip_refs_or_segments: int = DEFAULT_SEO_MIN_CLIP_REFS_OR_SEGMENTS
+
+
+def _coerce_seo_int(val: Any, default: int) -> int:
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _load_seo_thresholds(project_dir: Path) -> SeoThresholds:
+    cfg_path = project_dir / "_config.yml"
+    if not cfg_path.is_file():
+        return SeoThresholds()
+    loaded = yaml.load(cfg_path.read_text(encoding="utf-8", errors="replace"), Loader=_YAML_LOADER)
+    if not isinstance(loaded, dict):
+        return SeoThresholds()
+    return SeoThresholds(
+        min_prose_words=_coerce_seo_int(loaded.get("seo_min_prose_words"), DEFAULT_SEO_MIN_PROSE_WORDS),
+        min_clips_or_segments=_coerce_seo_int(
+            loaded.get("seo_min_clips_or_segments"), DEFAULT_SEO_MIN_CLIPS_OR_SEGMENTS
+        ),
+        min_clip_refs_or_segments=_coerce_seo_int(
+            loaded.get("seo_min_clip_refs_or_segments"), DEFAULT_SEO_MIN_CLIP_REFS_OR_SEGMENTS
+        ),
+    )
+
+
+def is_entity_seo_indexable(
+    rec: EntityRecord,
+    ent: dict[str, Any],
+    thresholds: SeoThresholds = SeoThresholds(),
+) -> bool:
+    fm = rec.fm
+    if fm.get("published") is False:
+        return False
+    if fm.get("sitemap") is False:
+        return False
+    layout = str(fm.get("layout") or "").strip()
+    if layout == "redirect":
+        return False
+    if rec.url in ("/404.html", "/404/"):
+        return False
+    noindex = fm.get("noindex")
+    if noindex is True:
+        return False
+    if noindex is False:
+        return True
+    if layout in ("category_home", "page", "default"):
+        return True
+    prose_words = int(ent.get("prose_words") or 0)
+    if ent.get("media_count") is not None:
+        topic_items = int(ent["media_count"])
+    elif ent.get("clip_count") is not None:
+        topic_items = int(ent["clip_count"])
+    else:
+        topic_items = 0
+    return prose_words >= thresholds.min_prose_words or topic_items >= thresholds.min_clips_or_segments
+
+
 def _pick_rotating_index(period_num: int, count: int, salt: int) -> int:
     if count <= 1:
         return 0
@@ -1142,6 +1211,7 @@ def generate_homepage_showcase(
     entity_index: Optional[dict[str, Any]] = None,
     out_dir: Optional[Path] = None,
     now_utc: Optional[datetime] = None,
+    seo_thresholds: Optional[SeoThresholds] = None,
 ) -> dict[str, Any]:
     arc = archive or _load_archive(project_dir)
     data_dir = out_dir if out_dir is not None else (project_dir / "_data")
@@ -1214,19 +1284,24 @@ def generate_homepage_showcase(
         ("aerials", "Aerials", "/aerials/", "aerials"),
         ("events", "Events", "/events/", "events"),
     ]
+    thresholds = seo_thresholds if seo_thresholds is not None else _load_seo_thresholds(project_dir)
     categories: list[dict[str, Any]] = []
+    indexed_counts: dict[str, int] = {ckey: 0 for ckey, _, _, _ in showcase_specs}
     total_pages = 0
+    indexed_pages = 0
     for ckey, ctitle, curl, ctheme in showcase_specs:
         docs = _docs_for_group(ckey)
         if not docs:
             continue
         cat_clips = 0
         cat_segs = 0
+        cat_indexed = 0
         topics: list[dict[str, Any]] = []
         for rec in docs:
             ent = ent_idx.get(rec.key, {})
             cc = ent.get("clip_count", 0)
             sc = ent.get("segment_count", 0)
+            is_idx = is_entity_seo_indexable(rec, ent, thresholds)
             cat_clips += cc
             cat_segs += sc
             t_item: dict[str, Any] = {"title": rec.title, "url": rec.url}
@@ -1234,8 +1309,13 @@ def generate_homepage_showcase(
                 t_item["clips"] = cc
             if sc > 0:
                 t_item["segments"] = sc
+            if is_idx:
+                t_item["indexed"] = True
+                cat_indexed += 1
             topics.append(t_item)
         total_pages += len(topics)
+        indexed_pages += cat_indexed
+        indexed_counts[ckey] = cat_indexed
         categories.append(
             {
                 "key": ckey,
@@ -1243,6 +1323,7 @@ def generate_homepage_showcase(
                 "url": curl,
                 "theme": ctheme,
                 "topic_count": len(topics),
+                "indexed_topic_count": cat_indexed,
                 "clip_count": cat_clips,
                 "segment_count": cat_segs,
                 "topics": topics,
@@ -1255,6 +1336,8 @@ def generate_homepage_showcase(
         "categories": categories,
         "total_categories": len(categories),
         "total_pages": total_pages,
+        "indexed_pages": indexed_pages,
+        "indexed_counts": indexed_counts,
         "has_non_hist_people": len(_docs_for_group("people")) > 0,
     }
     _write_data_json(data_dir, "homepage_showcase.json", output)
@@ -1958,7 +2041,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     )
     print(
         f"[DATA] Precomputed person_partners ({len(partners)}), entity_index ({len(entities) - 1}), "
-        f"backlinks ({len(backlinks)}), homepage_showcase ({showcase['total_pages']} pages), "
+        f"backlinks ({len(backlinks)}), homepage_showcase ({showcase['total_pages']} pages, {showcase['indexed_pages']} indexed), "
         f"video_timelines ({len(vtimelines)}), clip_segments ({len(csegments)}), "
         f"clip_cards ({len(ccards)}), and search_catalog "
         f"({len(scatalog['tier1']['entities'])} entities, {len(scatalog['tier1']['segments'])} segments, "

@@ -274,12 +274,158 @@ class TestPrecomputeHomepageShowcase(unittest.TestCase):
         self.assertEqual(set(hs["spotlights"].keys()), {"jazz", "historical_figures", "routines"})
         self.assertEqual(hs["total_categories"], 7)
         self.assertGreater(hs["total_pages"], 500)
+        self.assertGreater(hs["indexed_pages"], 150)
+        self.assertLess(hs["indexed_pages"], hs["total_pages"])
+        self.assertEqual(sum(hs["indexed_counts"].values()), hs["indexed_pages"])
+        for cat in hs["categories"]:
+            counted = sum(1 for tp in cat["topics"] if tp.get("indexed"))
+            self.assertEqual(cat["indexed_topic_count"], counted)
+            self.assertEqual(hs["indexed_counts"][cat["key"]], counted)
+            self.assertGreater(counted, 0, f"Expected at least one indexed page in {cat['key']}")
         for fig in hs["spotlights"]["historical_figures"]:
             self.assertNotIn("Wikipedia)", fig.get("excerpt", ""))
             self.assertNotIn("choreography", fig)
 
         inc_txt = (REPO_ROOT / "_includes" / "homepage_showcase.html").read_text(encoding="utf-8")
         self.assertIn("replace: '</', '<\\/'", inc_txt)
+        self.assertIn('.showcase-tag[data-indexed="1"]', inc_txt)
+
+    def test_homepage_showcase_indexed_filtering_thresholds_overrides_and_lucky_selector_js(self):
+        prose_22 = " ".join(f"word{i}" for i in range(22))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "_config.yml").write_text(
+                "seo_min_prose_words: 20\nseo_min_clips_or_segments: 3\nseo_min_clip_refs_or_segments: 2\n",
+                encoding="utf-8",
+            )
+            (root / "_people").mkdir()
+            (root / "_aerials").mkdir()
+            (root / "_jazz").mkdir()
+            (root / "_clips").mkdir()
+
+            (root / "_people" / "stub_one_clip.md").write_text("---\ntitle: Stub Dancer\n---\n", encoding="utf-8")
+            (root / "_people" / "rich_prose.md").write_text(
+                f"---\ntitle: Rich Prose Dancer\n---\n{prose_22}\n",
+                encoding="utf-8",
+            )
+            (root / "_people" / "three_segs.md").write_text("---\ntitle: Three Segs Dancer\n---\n", encoding="utf-8")
+            (root / "_people" / "forced_noindex.md").write_text(
+                f"---\ntitle: Forced Noindex\nnoindex: true\n---\n{prose_22}\n",
+                encoding="utf-8",
+            )
+            (root / "_people" / "forced_index.md").write_text(
+                "---\ntitle: Forced Index\nnoindex: false\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_people" / "excluded_sitemap.md").write_text(
+                f"---\ntitle: Excluded Sitemap\nsitemap: false\n---\n{prose_22}\n",
+                encoding="utf-8",
+            )
+            (root / "_aerials" / "stub_aerial.md").write_text("---\ntitle: Stub Aerial\n---\n", encoding="utf-8")
+            (root / "_jazz" / "boogie_back.md").write_text(
+                f"---\ntitle: Boogie Back\n---\n{prose_22}\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "c1.md").write_text(
+                "---\ntitle: Clip 1\nyoutube_id: YT1\npeople: [stub_one_clip, rich_prose, forced_noindex, forced_index, excluded_sitemap]\n"
+                "aerials: [stub_aerial]\njazz: [boogie_back]\n"
+                "segments:\n"
+                "  - id: s1\n    start_time: 5\n    end_time: 10\n    people: [three_segs]\n"
+                "  - id: s2\n    start_time: 15\n    end_time: 20\n    people: [three_segs]\n"
+                "  - id: s3\n    start_time: 25\n    end_time: 30\n    people: [three_segs]\n"
+                "---\n",
+                encoding="utf-8",
+            )
+
+            out = root / "_out"
+            arc = precompute_data._load_archive(root)
+            ent_idx = precompute_data.generate_entity_index(root, archive=arc, out_dir=out)
+            hs = precompute_data.generate_homepage_showcase(root, archive=arc, entity_index=ent_idx, out_dir=out)
+
+        by_cat = {c["key"]: c for c in hs["categories"]}
+        people_topics = {t["url"]: bool(t.get("indexed")) for t in by_cat["people"]["topics"]}
+        self.assertEqual(
+            people_topics,
+            {
+                "/people/excluded_sitemap/": False,
+                "/people/forced_index/": True,
+                "/people/forced_noindex/": False,
+                "/people/rich_prose/": True,
+                "/people/stub_one_clip/": False,
+                "/people/three_segs/": True,
+            },
+        )
+        self.assertEqual(hs["indexed_counts"]["people"], 3)
+        self.assertEqual(hs["indexed_counts"]["aerials"], 0)
+        self.assertEqual(hs["indexed_counts"]["jazz"], 1)
+        self.assertEqual(hs["indexed_pages"], 4)
+
+        node_bin = shutil.which("node") or shutil.which("nodejs")
+        gjs_bin = shutil.which("gjs")
+        if not node_bin and not gjs_bin:
+            return
+
+        inc_txt = (REPO_ROOT / "_includes" / "homepage_showcase.html").read_text(encoding="utf-8")
+        lucky_script = inc_txt.rsplit("<script>", 1)[1].split("</script>", 1)[0]
+        js_harness = f"""
+        var listeners = {{}};
+        var btns = ["people", "aerials", "jazz", "all"].map(function(cat) {{
+          return {{
+            getAttribute: function(n) {{ return n === "data-lucky" ? cat : null; }},
+            addEventListener: function(ev, fn) {{ if (ev === "click") listeners[cat] = fn; }}
+          }};
+        }});
+        var allTags = [
+          {{ cat: "people", href: "/people/stub_one_clip/", indexed: false }},
+          {{ cat: "people", href: "/people/rich_prose/", indexed: true }},
+          {{ cat: "people", href: "/people/forced_noindex/", indexed: false }},
+          {{ cat: "people", href: "/people/three_segs/", indexed: true }},
+          {{ cat: "aerials", href: "/aerials/stub_aerial/", indexed: false }},
+          {{ cat: "jazz", href: "/jazz/boogie_back/", indexed: true }}
+        ].map(function(t) {{
+          return {{
+            cat: t.cat,
+            indexed: t.indexed,
+            getAttribute: function(n) {{ return n === "href" ? t.href : (n === "data-indexed" && t.indexed ? "1" : null); }}
+          }};
+        }});
+        var document = {{
+          querySelectorAll: function(sel) {{
+            if (sel === "[data-lucky]") return btns;
+            if (sel === '.showcase-tag[data-indexed="1"]') return allTags.filter(function(t) {{ return t.indexed; }});
+            var m = sel.match(/^\\.showcase-section\\[data-category="([^"]+)"\\] \\.showcase-tag\\[data-indexed="1"\\]$/);
+            if (m) return allTags.filter(function(t) {{ return t.cat === m[1] && t.indexed; }});
+            throw new Error("Unexpected selector: " + sel);
+          }}
+        }};
+        var window = {{ location: {{ href: "" }} }};
+        {lucky_script}
+
+        var allowedPeople = {{"/people/rich_prose/": true, "/people/three_segs/": true}};
+        var allowedAll = {{"/people/rich_prose/": true, "/people/three_segs/": true, "/jazz/boogie_back/": true}};
+        var samples = [0.0, 0.24, 0.49, 0.51, 0.74, 0.99];
+        var origRandom = Math.random;
+        for (var i = 0; i < samples.length; i++) {{
+          Math.random = (function(v) {{ return function() {{ return v; }}; }})(samples[i]);
+          window.location.href = "";
+          listeners["people"].call(btns[0]);
+          if (!allowedPeople[window.location.href]) throw new Error("Bad people pick: " + window.location.href);
+
+          window.location.href = "";
+          listeners["aerials"].call(btns[1]);
+          if (window.location.href !== "") throw new Error("Expected no pick for unindexed aerials, got: " + window.location.href);
+
+          window.location.href = "";
+          listeners["all"].call(btns[3]);
+          if (!allowedAll[window.location.href]) throw new Error("Bad all pick: " + window.location.href);
+        }}
+        Math.random = origRandom;
+        """
+        if node_bin:
+            proc = subprocess.run([node_bin, "-e", js_harness + '\nconsole.log("LUCKY_OK");'], capture_output=True, text=True, check=True)
+        else:
+            proc = subprocess.run([gjs_bin, "-c", js_harness + '\nprint("LUCKY_OK");'], capture_output=True, text=True, check=True)
+        self.assertEqual(proc.stdout.strip(), "LUCKY_OK")
 
 
 class TestPrecomputeVideoTimelines(unittest.TestCase):
