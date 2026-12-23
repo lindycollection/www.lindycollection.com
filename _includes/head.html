@@ -4,6 +4,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
 
   {% seo %}
+  {% include resolve_seo_indexable.html doc=page %}
+  {% unless seo_is_indexable %}
+  <meta name="robots" content="noindex, follow">
+  {% endunless %}
   {% include open_graph.html %}
 
   <link rel="apple-touch-icon" sizes="180x180" href="{{ '/assets/img/icons/apple-touch-icon.png?v=lc1' | relative_url }}">

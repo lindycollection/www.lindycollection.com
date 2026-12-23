@@ -1,0 +1,116 @@
+{% comment %}
+  Shared search-engine indexability resolver (Jekyll 3.10 / Liquid 4.0 compatible).
+  Sets `seo_is_indexable` (boolean) for `include.doc` (defaults to `page`) using
+  the three top-level threshold parameters in `_config.yml`:
+    - `seo_min_prose_words` (default 20)
+    - `seo_min_clips_or_segments` (default 3)
+    - `seo_min_clip_refs_or_segments` (default 2)
+{% endcomment %}
+{% assign seo_doc = include.doc | default: page %}
+{% assign seo_is_indexable = true %}
+
+{% if site.seo_min_prose_words != nil %}
+  {% assign seo_cfg_min_words = site.seo_min_prose_words | plus: 0 %}
+{% else %}
+  {% assign seo_cfg_min_words = 20 %}
+{% endif %}
+{% if site.seo_min_clips_or_segments != nil %}
+  {% assign seo_cfg_min_topic_items = site.seo_min_clips_or_segments | plus: 0 %}
+{% else %}
+  {% assign seo_cfg_min_topic_items = 3 %}
+{% endif %}
+{% if site.seo_min_clip_refs_or_segments != nil %}
+  {% assign seo_cfg_min_clip_items = site.seo_min_clip_refs_or_segments | plus: 0 %}
+{% else %}
+  {% assign seo_cfg_min_clip_items = 2 %}
+{% endif %}
+
+{% if seo_doc.published == false %}
+  {% assign seo_is_indexable = false %}
+{% elsif seo_doc.layout == "redirect" or seo_doc.name == "redirect.html" %}
+  {% assign seo_is_indexable = false %}
+{% elsif seo_doc.url == "/404.html" or seo_doc.url == "/404/" %}
+  {% assign seo_is_indexable = false %}
+{% elsif seo_doc.noindex == true %}
+  {% assign seo_is_indexable = false %}
+{% elsif seo_doc.noindex == false %}
+  {% assign seo_is_indexable = true %}
+{% elsif seo_doc.collection == nil or seo_doc.collection == "" %}
+  {% assign seo_is_indexable = true %}
+{% elsif seo_doc.layout == "category_home" or seo_doc.layout == "page" or seo_doc.layout == "default" %}
+  {% assign seo_is_indexable = true %}
+{% elsif seo_doc.collection == "clips" %}
+  {% assign seo_doc_stem = seo_doc.path | split: "/" | last | replace: ".md", "" %}
+  {% assign seo_ccard = nil %}
+  {% if site.data.clip_cards %}
+    {% assign seo_ccard = site.data.clip_cards[seo_doc_stem] %}
+    {% if seo_ccard == nil and seo_doc.slug %}
+      {% assign seo_ccard = site.data.clip_cards[seo_doc.slug] %}
+    {% endif %}
+  {% endif %}
+  {% if seo_ccard %}
+    {% assign seo_prose_words = seo_ccard.prose_words | default: 0 | plus: 0 %}
+    {% assign seo_seg_count = seo_ccard.total_segs | default: 0 | plus: 0 %}
+  {% else %}
+    {% assign seo_prose_words = seo_doc.content | strip_html | number_of_words %}
+    {% assign seo_seg_count = 0 %}
+    {% if seo_doc.segments %}
+      {% assign seo_seg_count = seo_doc.segments | size %}
+    {% elsif seo_doc.subclips %}
+      {% assign seo_seg_count = seo_doc.subclips | size %}
+    {% endif %}
+  {% endif %}
+  {% assign seo_inbound_refs = 0 %}
+  {% assign seo_bl_key = "clips/" | append: seo_doc_stem %}
+  {% if site.data.backlinks %}
+    {% assign seo_bl_entry = site.data.backlinks[seo_bl_key] %}
+    {% if seo_bl_entry %}
+      {% if seo_bl_entry.refs %}
+        {% assign seo_bl_refs_n = seo_bl_entry.refs | size %}
+        {% assign seo_inbound_refs = seo_inbound_refs | plus: seo_bl_refs_n %}
+      {% endif %}
+      {% if seo_bl_entry.people %}
+        {% assign seo_bl_ppl_n = seo_bl_entry.people | size %}
+        {% assign seo_inbound_refs = seo_inbound_refs | plus: seo_bl_ppl_n %}
+      {% endif %}
+    {% endif %}
+  {% else %}
+    {% if seo_doc.people %}
+      {% assign seo_bl_ppl_n = seo_doc.people | size %}
+      {% assign seo_inbound_refs = seo_inbound_refs | plus: seo_bl_ppl_n %}
+    {% endif %}
+    {% if seo_doc.event and seo_doc.event != "" %}
+      {% assign seo_inbound_refs = seo_inbound_refs | plus: 1 %}
+    {% endif %}
+  {% endif %}
+  {% assign seo_clip_items = seo_seg_count | plus: seo_inbound_refs %}
+  {% assign seo_is_indexable = false %}
+  {% if seo_prose_words >= seo_cfg_min_words %}
+    {% assign seo_is_indexable = true %}
+  {% elsif seo_clip_items >= seo_cfg_min_clip_items %}
+    {% assign seo_is_indexable = true %}
+  {% endif %}
+{% else %}
+  {% assign seo_doc_stem = seo_doc.path | split: "/" | last | replace: ".md", "" %}
+  {% assign seo_ent_key = seo_doc.collection | append: "/" | append: seo_doc_stem %}
+  {% assign seo_ent = nil %}
+  {% if site.data.entity_index %}
+    {% assign seo_ent = site.data.entity_index[seo_ent_key] %}
+  {% endif %}
+  {% if seo_ent %}
+    {% assign seo_prose_words = seo_ent.prose_words | default: 0 | plus: 0 %}
+    {% assign seo_topic_items = seo_ent.media_count | default: seo_ent.clip_count | default: 0 | plus: 0 %}
+  {% else %}
+    {% assign seo_prose_words = seo_doc.content | strip_html | number_of_words %}
+    {% assign seo_topic_items = 0 %}
+    {% if seo_doc.clips %}
+      {% assign seo_topic_items = seo_doc.clips | size %}
+    {% endif %}
+  {% endif %}
+  {% assign seo_is_indexable = false %}
+  {% if seo_prose_words >= seo_cfg_min_words %}
+    {% assign seo_is_indexable = true %}
+  {% elsif seo_topic_items >= seo_cfg_min_topic_items %}
+    {% assign seo_is_indexable = true %}
+  {% endif %}
+{% endif %}

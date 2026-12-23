@@ -223,6 +223,17 @@ def _strip_markdown_excerpt(raw: str, title: str = "", max_words: int = 22) -> s
     return (" ".join(words[:max_words]) + "...") if len(words) > max_words else cleaned
 
 
+def _count_prose_words(raw: str) -> int:
+    plain = _strip_markdown_excerpt(raw, "", max_words=999999)
+    if not plain:
+        return 0
+    cleaned = re.sub(r"\bdirect link to (?:youtube|instagram)\b", " ", plain, flags=re.IGNORECASE)
+    cleaned = " ".join(cleaned.split()).strip()
+    if not cleaned or cleaned.lower() in ("youtube", "instagram"):
+        return 0
+    return sum(1 for tok in cleaned.split() if any(ch.isalnum() for ch in tok))
+
+
 def _resolve_doc_url(collection: str, rel_parts: tuple[str, ...], stem: str, fm: dict[str, Any]) -> str:
     perm = str(fm.get("permalink") or "").strip()
     if perm:
@@ -855,6 +866,7 @@ def generate_entity_index(
         if ordered_clips:
             entry["clips"] = ordered_clips
             entry["clip_count"] = len(ordered_clips)
+            entry["media_count"] = sum(max(1, len(segments_by_clip.get(cid, ()))) for cid in ordered_clips)
         if total_segs > 0:
             entry["segment_count"] = total_segs
             entry["segments_by_clip"] = segments_by_clip
@@ -868,6 +880,9 @@ def generate_entity_index(
         excerpt = _strip_markdown_excerpt(str(fm.get("summary") or rec.body or ""), "", max_words=20)
         if excerpt:
             entry["excerpt"] = excerpt
+        prose_words = _count_prose_words(f"{fm.get('summary') or ''} {rec.body}")
+        if prose_words > 0:
+            entry["prose_words"] = prose_words
 
         if col == "people":
             if rec.is_historical_figure:
@@ -1502,6 +1517,10 @@ def generate_clip_cards(
         rsync = cfm.get("routine_sync")
         if yt and isinstance(rsync, dict) and str(rsync.get("routine") or "").strip() in arc.routine_data_keys:
             card["has_sync"] = True
+
+        prose_words = _count_prose_words(crec.body)
+        if prose_words > 0:
+            card["prose_words"] = prose_words
 
         full_plain = _strip_markdown_excerpt(crec.body, "", max_words=9999)
         low_plain = full_plain.lower()
