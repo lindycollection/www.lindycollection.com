@@ -20,6 +20,14 @@ social:
 
 google_tag_manager: G-0M294S0P28
 
+# Search engine indexing thresholds.
+# Collection pages below these thresholds emit `<meta name="robots" content="noindex, follow">`
+# and are omitted from `sitemap.xml` until enriched. Any page can override this
+# explicitly in frontmatter via `noindex: true` or `noindex: false`.
+seo_min_prose_words: 20
+seo_min_clips_or_segments: 3
+seo_min_clip_refs_or_segments: 2
+
 # disqus:
 #   shortname: janczizikow # to enable comments replace with your_disqus_shortname
 

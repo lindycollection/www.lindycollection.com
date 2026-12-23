@@ -1,0 +1,47 @@
+---
+layout: null
+sitemap: false
+---
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.sitemaps.org/schemas/sitemap/0.9 http://www.sitemaps.org/schemas/sitemap/0.9/sitemap.xsd" xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+{%- for collection in site.collections -%}
+  {%- unless collection.output == false -%}
+    {%- for doc in collection.docs -%}
+      {%- include resolve_seo_indexable.html doc=doc -%}
+      {%- if seo_is_indexable and doc.sitemap != false -%}
+        {%- assign loc_url = doc.url -%}
+        {%- assign loc_tail = loc_url | slice: -11, 11 -%}
+        {%- if loc_tail == "/index.html" -%}
+          {%- assign loc_keep = loc_url.size | minus: 10 -%}
+          {%- assign loc_url = loc_url | slice: 0, loc_keep -%}
+        {%- endif %}
+<url>
+<loc>{{ loc_url | absolute_url | xml_escape }}</loc>
+{%- if doc.last_modified_at %}
+<lastmod>{{ doc.last_modified_at | date_to_xmlschema }}</lastmod>
+{%- elsif doc.collection == "posts" and doc.date %}
+<lastmod>{{ doc.date | date_to_xmlschema }}</lastmod>
+{%- endif %}
+</url>
+      {%- endif -%}
+    {%- endfor -%}
+  {%- endunless -%}
+{%- endfor -%}
+{%- for doc in site.html_pages -%}
+  {%- include resolve_seo_indexable.html doc=doc -%}
+  {%- if seo_is_indexable and doc.sitemap != false -%}
+    {%- assign loc_url = doc.url -%}
+    {%- assign loc_tail = loc_url | slice: -11, 11 -%}
+    {%- if loc_tail == "/index.html" -%}
+      {%- assign loc_keep = loc_url.size | minus: 10 -%}
+      {%- assign loc_url = loc_url | slice: 0, loc_keep -%}
+    {%- endif %}
+<url>
+<loc>{{ loc_url | absolute_url | xml_escape }}</loc>
+{%- if doc.last_modified_at %}
+<lastmod>{{ doc.last_modified_at | date_to_xmlschema }}</lastmod>
+{%- endif %}
+</url>
+  {%- endif -%}
+{%- endfor %}
+</urlset>

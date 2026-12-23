@@ -42,6 +42,9 @@ def iter_liquid_template_files(root: Path):
     for p in sorted(root.glob("*.md")):
         if p.name not in excluded:
             yield p
+    for p in sorted(root.glob("*.xml")):
+        if p.name not in excluded:
+            yield p
 
 
 def check_liquid_text(text: str, rel_path: str) -> list[str]:

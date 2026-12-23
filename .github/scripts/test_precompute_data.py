@@ -79,6 +79,7 @@ class TestPrecomputeEntityIndex(unittest.TestCase):
             alice_ent = idx["people/alice"]
             self.assertEqual(alice_ent["clips"], ["valid_clip"])
             self.assertEqual(alice_ent["clip_count"], 1)
+            self.assertEqual(alice_ent["media_count"], 2)
             # Alice inherits inner_move (strictly inside spot1), NOT untimed_note
             self.assertEqual([s["id"] for s in alice_ent["segments_by_clip"]["valid_clip"]], ["spot1", "inner_move"])
             self.assertEqual(alice_ent["thumb_youtube_id"], "YT111")
@@ -365,9 +366,11 @@ class TestPhase6ClipCardsAndSpotlightSSR(unittest.TestCase):
             self.assertEqual(cards["yt_boilerplate"]["title"], "Yt Boilerplate")
             self.assertTrue(cards["yt_boilerplate"]["has_sync"])
             self.assertNotIn("excerpt", cards["yt_boilerplate"])
+            self.assertNotIn("prose_words", cards["yt_boilerplate"])
 
             self.assertEqual(cards["ig_prose"]["instagram_type"], "reel")
             self.assertEqual(cards["ig_prose"]["excerpt"], "Amazing swingout variations performed live with a big band!")
+            self.assertEqual(cards["ig_prose"]["prose_words"], 9)
 
         clip_view_txt = (REPO_ROOT / "_includes" / "clip_view.html").read_text(encoding="utf-8")
         self.assertNotIn("site.clips | where:", clip_view_txt.split("{% else %}")[0])
@@ -422,6 +425,44 @@ class TestPhase6ClipCardsAndSpotlightSSR(unittest.TestCase):
         else:
             proc = subprocess.run([gjs_bin, "-c", js_check + "\nprint(mismatches);"], capture_output=True, text=True, check=True)
         self.assertEqual(int(proc.stdout.strip()), 0)
+
+    def test_seo_indexing_config_thresholds_prose_words_and_utility_page_exclusions(self):
+        self.assertEqual(precompute_data._count_prose_words(""), 0)
+        self.assertEqual(precompute_data._count_prose_words("[Direct link to YouTube](https://youtu.be/abc)"), 0)
+        self.assertEqual(precompute_data._count_prose_words("[Direct link to Instagram](https://instagram.com/p/abc)"), 0)
+        self.assertEqual(
+            precompute_data._count_prose_words("Historical **clip** from *1955*. [Direct link to YouTube](https://youtu.be/abc)"),
+            4,
+        )
+
+        cfg = yaml.safe_load((REPO_ROOT / "_config.yml").read_text(encoding="utf-8"))
+        for required_key in (
+            "seo_min_prose_words",
+            "seo_min_clips_or_segments",
+            "seo_min_clip_refs_or_segments",
+        ):
+            self.assertIn(required_key, cfg, f"Missing top-level SEO threshold `{required_key}` in _config.yml")
+        for removed_key in (
+            "seo_min_clip_segments",
+            "seo_index_routine_sync_clips",
+            "seo_index_historical_figures",
+            "seo_min_people_clips",
+            "seo_min_event_clips",
+            "seo_min_topic_clips",
+        ):
+            self.assertNotIn(removed_key, cfg)
+
+        for util_page in (
+            "404.md",
+            "search.html",
+            "suggest-changes.html",
+            "suggest-new-clip.html",
+            "suggest-routine-sequence.html",
+            "calibrate-routine-sync.html",
+        ):
+            fm, _ = precompute_data._load_doc(REPO_ROOT / util_page)
+            self.assertIs(fm.get("noindex"), True, f"{util_page} should set `noindex: true`")
+            self.assertIs(fm.get("sitemap"), False, f"{util_page} should set `sitemap: false`")
 
 
 class TestSearchCatalogAndLazyClient(unittest.TestCase):
