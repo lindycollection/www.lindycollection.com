@@ -81,6 +81,7 @@ python3 scripts/tag_clips.py review --topic people --event ilhc_2022 --open
 ```
 
 - **Switch Topics Live**: Click `🧑 People`, `🤸 Aerials`, `🎷 Solo Jazz`, `📋 Routines`, `🎞️ Historical Clips`, or `📅 Events` in the top bar at any time—including browsing `Unreviewed Clips` or `◐ Partial Clips` directly for manual tagging.
+- **Non-Overlapping Background Batches & `⏳ In Process` Tab**: Click **`🌐 Web (+15)`** or **`✨ Video (+15)`** in the top bar (click multiple times to enqueue additional 15-clip batches with zero overlap) and monitor running, queued, and completed jobs in the **`⏳ In Process`** tab while continuing to review clips at full speed.
 - **Keyboard Shortcuts**:
   - `J` / `K` (or `↓` / `↑`): Move between clips
   - `Space`: Load clip (or loop `[start, end]` aerial/move window) in the docked YouTube player (`1x`, `0.5x`, `0.25x` speed buttons, `[` / `]` live timestamp capture)

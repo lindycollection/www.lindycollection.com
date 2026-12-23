@@ -50,7 +50,9 @@ def propose_aerials_for_clip(
     clip_id = clip_row["clip_id"]
     title = clip_row["title"]
     yt_id = clip_row.get("youtube_id")
-    if not yt_id:
+    local_vid = (repo_root / clip_row["local_backup_relpath"]) if clip_row.get("local_backup_relpath") else None
+    has_local = bool(local_vid and local_vid.is_file())
+    if not yt_id and not has_local:
         return []
 
     # 1. Explicit catalog aerial name mentioned in clip title (Rung 1 deterministic check)
@@ -94,10 +96,16 @@ def propose_aerials_for_clip(
     if gemini is None:
         raise ValueError("GeminiValidator is required when --escalate is 'decisions' or 'video'.")
 
-    local_vid = (repo_root / clip_row["local_backup_relpath"]) if clip_row.get("local_backup_relpath") else None
     p_aerial = clip_row.get("p_has_aerials")
 
-    if p_aerial is None and local_vid and local_vid.is_file():
+    # Only run `gemini-decision-1` (which requires a Files API URI) when explicitly requested via `--escalate decisions`,
+    # when no YouTube URL exists, or when `./backup/` already has a fresh (<46h) uploaded Files API URI cached in SQLite—
+    # avoiding multi-hundred-MB local uploads when `--escalate video` can pass the public YouTube URL directly.
+    should_run_decisions = has_local and (
+        escalate == "decisions" or not yt_id or gemini.has_cached_uploaded_file_uri(local_vid)
+    )
+    if p_aerial is None and should_run_decisions:
+        assert local_vid is not None
         dec = gemini.check_clip_decisions(
             clip_id=clip_id,
             local_video_path=local_vid,

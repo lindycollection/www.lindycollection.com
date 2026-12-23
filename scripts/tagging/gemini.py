@@ -271,26 +271,51 @@ class GeminiValidator:
             )
         return file_uri, mime_type
 
+    def has_cached_uploaded_file_uri(self, local_path: Path | None) -> bool:
+        """Return True if `local_path` already has a fresh (<46h) Gemini Files API URI cached in SQLite."""
+        if local_path is None or not local_path.is_file():
+            return False
+        canon_key = str(local_path.resolve())
+        row = self.conn.execute(
+            "SELECT uploaded_at FROM gemini_files WHERE local_abspath = ?",
+            (canon_key,),
+        ).fetchone()
+        return bool(row and (time.time() - float(row["uploaded_at"])) < FILE_TTL_SECONDS)
+
     def _video_block(
         self,
         *,
         youtube_id: str | None,
         local_video_path: Path | None,
         require_files_api: bool = False,
+        prefer_local: bool = False,
         processing: dict[str, Any] | str | None = None,
         resolution: str | None = None,
     ) -> dict[str, Any]:
         """
         Build a video input block:
-        - Uses public YouTube URL directly on Interactions API when ./backup/ is absent or custom processing isn't needed.
-        - Uses local ./backup/ via Files API (or inline <14MB) when custom FPS/offset processing or Decisions API is used.
+        - Prioritizes passing public YouTube URLs directly (`https://www.youtube.com/watch?v=...`) so Google fetches
+          and parses the video server-side with zero local upload bandwidth (including `processing` clip intervals/FPS).
+        - Falls back to local `./backup/` via Files API (or inline <14MB) only when `youtube_id` is absent,
+          `prefer_local=True` (e.g., fallback for unlisted/private/deleted YouTube videos), or `require_files_api=True`.
         """
         has_local = local_video_path is not None and local_video_path.is_file()
+        yt_clean = (youtube_id or "").strip() or None
         block: dict[str, Any] = {"type": "video"}
-        if has_local and (require_files_api or processing is not None or not youtube_id):
+
+        use_youtube = bool(yt_clean) and not require_files_api and not prefer_local
+        if use_youtube:
+            block["uri"] = f"https://www.youtube.com/watch?v={yt_clean}"
+            if processing is not None:
+                block["processing"] = processing
+        elif has_local:
             assert local_video_path is not None
             mime_type = guess_video_mime_type(local_video_path)
-            if local_video_path.stat().st_size <= INLINE_MAX_BYTES and processing is None:
+            if (
+                local_video_path.stat().st_size <= INLINE_MAX_BYTES
+                and processing is None
+                and local_video_path.suffix.lower() != ".mkv"
+            ):
                 block["data"] = base64.b64encode(local_video_path.read_bytes()).decode("ascii")
                 block["mime_type"] = mime_type
             else:
@@ -299,16 +324,99 @@ class GeminiValidator:
                 block["mime_type"] = resolved_mime
             if processing is not None:
                 block["processing"] = processing
-        elif youtube_id:
+        elif yt_clean:
             if require_files_api:
                 raise ValueError("gemini-decision-1 requires a local ./backup/ file; use --escalate video for YouTube-URL-only clips.")
-            block["uri"] = f"https://www.youtube.com/watch?v={youtube_id}"
+            block["uri"] = f"https://www.youtube.com/watch?v={yt_clean}"
+            if processing is not None:
+                block["processing"] = processing
         else:
             raise ValueError("Clip has neither a youtube_id nor a local ./backup/ file.")
 
         if resolution is not None:
             block["resolution"] = resolution
         return block
+
+    def _post_video_interaction(
+        self,
+        *,
+        model: str,
+        prompt: str,
+        youtube_id: str | None,
+        local_video_path: Path | None,
+        processing: dict[str, Any] | str | None = None,
+        resolution: str | None = None,
+        tools: list[dict[str, Any]] | None = None,
+        schema: dict[str, Any] | None = None,
+        timeout: int = 180,
+    ) -> dict[str, Any]:
+        """
+        Execute a video `interactions` request prioritizing YouTube URLs first with automatic resilient fallback:
+        1. If `youtube_id` is set, try YouTube URL directly (with `processing` and `tools`).
+        2. On HTTP 400/403/404 with a YouTube URL:
+           - If `tools` were attached, retry YouTube URL without `tools` (or without `processing` if rejected).
+           - If the YouTube video itself is private, unlisted, region-blocked, or deleted and a local `./backup/`
+             file exists, automatically fall back to uploading `./backup/` via Files API.
+        3. If `youtube_id` is absent, use local `./backup/` via Files API.
+        """
+        has_local = local_video_path is not None and local_video_path.is_file()
+        yt_clean = (youtube_id or "").strip() or None
+
+        def _call(*, prefer_local: bool, proc: dict[str, Any] | str | None, use_tools: bool) -> dict[str, Any]:
+            v_blk = self._video_block(
+                youtube_id=yt_clean,
+                local_video_path=local_video_path,
+                prefer_local=prefer_local,
+                processing=proc,
+                resolution=resolution,
+            )
+            payload: dict[str, Any] = {
+                "model": model,
+                "input": [v_blk, {"type": "text", "text": prompt}],
+                "store": False,
+            }
+            if use_tools and tools:
+                payload["tools"] = tools
+            if schema is not None:
+                payload["response_format"] = {"type": "text", "mime_type": "application/json", "schema": schema}
+            return self._rest_json("POST", f"{GEMINI_API_BASE}/v1beta/interactions", payload=payload, timeout=timeout)
+
+        def _is_recoverable_video_http_err(err: RuntimeError) -> bool:
+            msg = str(err)
+            return any(code in msg for code in ("HTTP 400", "HTTP 403", "HTTP 404"))
+
+        if yt_clean:
+            try:
+                return _call(prefer_local=False, proc=processing, use_tools=bool(tools))
+            except RuntimeError as exc:
+                if not _is_recoverable_video_http_err(exc):
+                    raise
+                # Retry YouTube URL without `processing` if custom offsets/FPS were rejected on YouTube URI
+                if processing is not None:
+                    try:
+                        return _call(prefer_local=False, proc=None, use_tools=bool(tools))
+                    except RuntimeError as exc_no_proc:
+                        if not _is_recoverable_video_http_err(exc_no_proc):
+                            raise
+                        exc = exc_no_proc
+                # Retry YouTube URL without search tools if video + tools combination caused HTTP 400
+                if tools and "HTTP 400" in str(exc):
+                    try:
+                        return _call(prefer_local=False, proc=None, use_tools=False)
+                    except RuntimeError as exc_no_tools:
+                        if not _is_recoverable_video_http_err(exc_no_tools):
+                            raise
+                        exc = exc_no_tools
+                # Finally, if YouTube video is unlisted/private/deleted and ./backup/ exists, fall back to local file
+                if not has_local:
+                    raise exc
+
+        try:
+            return _call(prefer_local=True, proc=processing, use_tools=bool(tools))
+        except RuntimeError as exc_local:
+            if tools and "HTTP 400" in str(exc_local):
+                return _call(prefer_local=True, proc=processing, use_tools=False)
+            raise
 
     def check_clip_decisions(
         self,
@@ -492,12 +600,6 @@ class GeminiValidator:
         if cached is not None:
             return cached
 
-        has_local = local_video_path is not None and local_video_path.is_file()
-        v_block = self._video_block(
-            youtube_id=youtube_id,
-            local_video_path=local_video_path,
-            processing={"type": "static", "start_offset": "0s", "end_offset": "35s", "fps": 1.0} if has_local else None,
-        )
         ev_hint = get_event_results_search_hint(event_id, event_title)
         schema = {
             "type": "object",
@@ -543,32 +645,16 @@ class GeminiValidator:
             f"Description: {description[:700] or '(none)'}\n"
             f"Existing Archive Corpus Partial Matches:\n{candidate_hint or '(none)'}\n"
         )
-        base_payload: dict[str, Any] = {
-            "model": model,
-            "input": [v_block, {"type": "text", "text": prompt}],
-            "tools": [{"type": "google_search"}, {"type": "url_context"}],
-            "response_format": {"type": "text", "mime_type": "application/json", "schema": schema},
-            "store": False,
-        }
-        try:
-            resp = self._rest_json(
-                "POST",
-                f"{GEMINI_API_BASE}/v1beta/interactions",
-                payload=base_payload,
-                timeout=180,
-            )
-        except RuntimeError as exc:
-            # Graceful fallback if video + built-in search tools are rejected on a given model/input variant
-            if "HTTP 400" in str(exc):
-                fallback_payload = {k: v for k, v in base_payload.items() if k != "tools"}
-                resp = self._rest_json(
-                    "POST",
-                    f"{GEMINI_API_BASE}/v1beta/interactions",
-                    payload=fallback_payload,
-                    timeout=180,
-                )
-            else:
-                raise
+        resp = self._post_video_interaction(
+            model=model,
+            prompt=prompt,
+            youtube_id=youtube_id,
+            local_video_path=local_video_path,
+            processing={"type": "static", "start_offset": "0s", "end_offset": "35s", "fps": 1.0},
+            tools=[{"type": "google_search"}, {"type": "url_context"}],
+            schema=schema,
+            timeout=180,
+        )
         parsed = parse_json_from_model_text(extract_interaction_text(resp))
         citations = extract_interaction_citations(resp)
         if citations and not parsed.get("source_url"):
@@ -603,12 +689,6 @@ class GeminiValidator:
         if cached is not None:
             return cached
 
-        has_local = local_video_path is not None and local_video_path.is_file()
-        v_block = self._video_block(
-            youtube_id=youtube_id,
-            local_video_path=local_video_path,
-            processing={"type": "static", "fps": 2.0, "content_layers": ["frames", "audio"]} if has_local else None,
-        )
         schema = {
             "type": "object",
             "properties": {
@@ -635,15 +715,13 @@ class GeminiValidator:
             "Return tight `start_sec` and `end_sec` timestamps in seconds plus a brief `kinematic_summary`.\n"
             f"Clip title: {title}"
         )
-        resp = self._rest_json(
-            "POST",
-            f"{GEMINI_API_BASE}/v1beta/interactions",
-            payload={
-                "model": model,
-                "input": [v_block, {"type": "text", "text": prompt}],
-                "response_format": {"type": "text", "mime_type": "application/json", "schema": schema},
-                "store": False,
-            },
+        resp = self._post_video_interaction(
+            model=model,
+            prompt=prompt,
+            youtube_id=youtube_id,
+            local_video_path=local_video_path,
+            processing={"type": "static", "fps": 2.0, "content_layers": ["frames", "audio"]},
+            schema=schema,
             timeout=240,
         )
         parsed = parse_json_from_model_text(extract_interaction_text(resp))
@@ -673,7 +751,7 @@ class GeminiValidator:
         confusion_notes: str,
         model: str = "gemini-4-hydrogen",
     ) -> dict[str, Any]:
-        """Step 2B: Zoom into a single candidate aerial window (at 6.0 FPS when local file exists)."""
+        """Step 2B: Zoom into a single candidate aerial window at 6.0 FPS (YouTube URL first, ./backup/ fallback)."""
         pad_st = max(0.0, round(start_sec - 1.0, 1))
         pad_et = round(end_sec + 1.2, 1)
         ck = hashlib.sha256(
@@ -683,20 +761,6 @@ class GeminiValidator:
         if cached is not None:
             return cached
 
-        has_local = local_video_path is not None and local_video_path.is_file()
-        v_block = self._video_block(
-            youtube_id=youtube_id,
-            local_video_path=local_video_path,
-            processing={
-                "type": "static",
-                "start_offset": f"{pad_st}s",
-                "end_offset": f"{pad_et}s",
-                "fps": 6.0,
-                "content_layers": ["frames"],
-            }
-            if has_local
-            else None,
-        )
         schema = {
             "type": "object",
             "properties": {
@@ -725,15 +789,19 @@ class GeminiValidator:
             f"DISAMBIGUATION RULES:\n{confusion_notes or '(none)'}\n"
             "If slow-motion review shows this is a dip/drop rather than an airborne lift, set `is_valid_aerial: false`."
         )
-        resp = self._rest_json(
-            "POST",
-            f"{GEMINI_API_BASE}/v1beta/interactions",
-            payload={
-                "model": model,
-                "input": [v_block, {"type": "text", "text": prompt}],
-                "response_format": {"type": "text", "mime_type": "application/json", "schema": schema},
-                "store": False,
+        resp = self._post_video_interaction(
+            model=model,
+            prompt=prompt,
+            youtube_id=youtube_id,
+            local_video_path=local_video_path,
+            processing={
+                "type": "static",
+                "start_offset": f"{pad_st}s",
+                "end_offset": f"{pad_et}s",
+                "fps": 6.0,
+                "content_layers": ["frames"],
             },
+            schema=schema,
             timeout=180,
         )
         parsed = parse_json_from_model_text(extract_interaction_text(resp))
@@ -770,7 +838,6 @@ class GeminiValidator:
         if cached is not None:
             return cached
 
-        v_block = self._video_block(youtube_id=youtube_id, local_video_path=local_video_path)
         schema = {
             "type": "object",
             "properties": {
@@ -800,15 +867,12 @@ class GeminiValidator:
             f"Disambiguation rules:\n{rules_notes or '(none)'}\n"
             f"Title: {title}\nDescription: {description[:600] or '(none)'}"
         )
-        resp = self._rest_json(
-            "POST",
-            f"{GEMINI_API_BASE}/v1beta/interactions",
-            payload={
-                "model": model,
-                "input": [v_block, {"type": "text", "text": prompt}],
-                "response_format": {"type": "text", "mime_type": "application/json", "schema": schema},
-                "store": False,
-            },
+        resp = self._post_video_interaction(
+            model=model,
+            prompt=prompt,
+            youtube_id=youtube_id,
+            local_video_path=local_video_path,
+            schema=schema,
             timeout=240,
         )
         parsed = parse_json_from_model_text(extract_interaction_text(resp))

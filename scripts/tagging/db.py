@@ -126,20 +126,23 @@ def now_utc_iso() -> str:
 
 
 def open_workspace_db(db_path: Path = DEFAULT_SQLITE_PATH) -> sqlite3.Connection:
-    """Open (and initialize if needed) the SQLite operational workspace in WAL mode."""
+    """Open (and initialize once if needed) the SQLite operational workspace in WAL mode."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path))
+    conn = sqlite3.connect(str(db_path), timeout=30.0)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA busy_timeout=30000;")
     conn.execute("PRAGMA foreign_keys=ON;")
-    conn.executescript(SCHEMA_SQL)
-    conn.execute("PRAGMA user_version=1;")
-    conn.commit()
+    user_ver = int(conn.execute("PRAGMA user_version;").fetchone()[0])
+    if user_ver < 1:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.executescript(SCHEMA_SQL)
+        conn.execute("PRAGMA user_version=1;")
+        conn.commit()
     return conn
 
 
 def scan_local_backups(backup_dir: Path) -> dict[str, str]:
-    """Index optional ./backup/<youtube_id>.* files for opportunistic Gemini Files API reuse."""
+    """Index optional ./backup/<youtube_id>.* files for local player streaming and Gemini Files API fallback."""
     found: dict[str, tuple[int, str]] = {}
     if not backup_dir.is_dir():
         return {}
@@ -340,11 +343,14 @@ def upsert_proposal(
     Returns True if inserted/updated, False if skipped to protect human review state.
     """
     existing = conn.execute(
-        "SELECT decision, revised_payload_json FROM proposals WHERE proposal_key = ?",
+        "SELECT decision, revised_payload_json, rung_used FROM proposals WHERE proposal_key = ?",
         (proposal_key,),
     ).fetchone()
-    if existing and (existing["decision"] != "pending" or existing["revised_payload_json"] is not None) and not overwrite_reviewed:
-        return False
+    if existing and not overwrite_reviewed:
+        if existing["decision"] != "pending" or existing["revised_payload_json"] is not None:
+            return False
+        if int(existing["rung_used"] or 0) > int(rung_used):
+            return False
 
     now_iso = now_utc_iso()
     conn.execute(

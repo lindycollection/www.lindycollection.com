@@ -1078,6 +1078,391 @@ class TestReEntrantMultiTopicWorkflow(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
+    def test_youtube_url_first_priority_and_local_backup_fallback(self) -> None:
+        from unittest import mock
+        from scripts.tagging.gemini import GeminiValidator
+        from scripts.tagging.topics.aerials import propose_aerials_for_clip
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _seed_temp_repo(root)
+            (root / "backup").mkdir()
+            # Create a >14 MB fake local .mkv backup so Files API upload would be triggered if local took priority
+            local_mkv = root / "backup" / "ccccccccccc.mkv"
+            local_mkv.write_bytes(b"\x00" * (15 * 1024 * 1024))
+
+            db_path = root / ".tagging" / "workspace.sqlite3"
+            conn = open_workspace_db(db_path)
+            sync_workspace(conn, root)
+            ks = load_knowledge_store(root)
+            gem = GeminiValidator(conn, "test-dummy-key")
+
+            sent_payloads: list[dict] = []
+
+            def fake_rest_ok(
+                self_gem: GeminiValidator, method: str, url: str, payload: dict | None = None, timeout: int = 180
+            ) -> dict:
+                sent_payloads.append(payload or {})
+                return {
+                    "output_text": json.dumps(
+                        {
+                            "dancer_arrangement": "two_dancers",
+                            "on_screen_text": "Coline Morel & Tom Dupont",
+                            "mc_announced_names": "Coline Morel and Tom Dupont",
+                            "competition_results_match": "",
+                            "source_url": "",
+                            "visual_cue": "Title card at 0:04",
+                            "identified_full_names": ["Coline Morel", "Tom Dupont"],
+                            "unresolved_first_names": [],
+                            "evidence": "On-screen lower third",
+                        }
+                    ),
+                    "usage": {"total_tokens": 310},
+                }
+
+            # 1. Public YouTube clip WITH a 15 MB local .mkv backup -> sends YouTube URL directly (0 local uploads!)
+            with (
+                mock.patch.object(GeminiValidator, "_rest_json", new=fake_rest_ok),
+                mock.patch.object(
+                    GeminiValidator,
+                    "ensure_uploaded_file_uri",
+                    side_effect=AssertionError("Must not upload local backup when YouTube URL succeeds!"),
+                ),
+            ):
+                intro = gem.inspect_people_intro_video(
+                    clip_id="ambig_coline_tom",
+                    youtube_id="ccccccccccc",
+                    local_video_path=local_mkv,
+                    title="1st Place: Coline & Tom - Open Lindy Hop Draw Finals - ILHC 2022",
+                    description="",
+                    event_id="ilhc_2022",
+                    candidate_hint="",
+                )
+
+            self.assertEqual(intro["identified_full_names"], ["Coline Morel", "Tom Dupont"])
+            self.assertEqual(len(sent_payloads), 1)
+            vid_part = sent_payloads[0]["input"][0]
+            self.assertEqual(vid_part["uri"], "https://www.youtube.com/watch?v=ccccccccccc")
+            self.assertEqual(vid_part["processing"]["end_offset"], "35s")
+
+            # 2. Aerials `--escalate video` WITH a local .mkv backup -> skips `gemini-decision-1` upload and uses YouTube URL!
+            aerial_calls: list[tuple[str, dict]] = []
+
+            def fake_aerial_rest(
+                self_gem: GeminiValidator, method: str, url: str, payload: dict | None = None, timeout: int = 180
+            ) -> dict:
+                aerial_calls.append((url, payload or {}))
+                prompt_txt = (payload or {}).get("input", [{}, {}])[1].get("text", "")
+                if "Locate every partner AERIAL" in prompt_txt:
+                    return {
+                        "output_text": json.dumps(
+                            {"windows": [{"start_sec": 18.0, "end_sec": 21.5, "kinematic_summary": "Hip flip"}]}
+                        ),
+                        "usage": {"total_tokens": 250},
+                    }
+                return {
+                    "output_text": json.dumps(
+                        {
+                            "is_valid_aerial": True,
+                            "primary_aerial_id": "kaye-flip",
+                            "refined_start_sec": 18.2,
+                            "refined_end_sec": 21.2,
+                            "confidence": 0.92,
+                            "candidate_options": ["kaye-flip"],
+                            "visual_cue": "Rotation over hip",
+                        }
+                    ),
+                    "usage": {"total_tokens": 180},
+                }
+
+            clip_row = dict(conn.execute("SELECT * FROM clips WHERE clip_id = 'ambig_coline_tom'").fetchone())
+            with (
+                mock.patch.object(GeminiValidator, "_rest_json", new=fake_aerial_rest),
+                mock.patch.object(
+                    GeminiValidator,
+                    "ensure_uploaded_file_uri",
+                    side_effect=AssertionError("Must not upload local backup for aerials when YouTube URL exists!"),
+                ),
+            ):
+                a_drafts = propose_aerials_for_clip(
+                    clip_row, ks, repo_root=root, escalate="video", gemini=gem
+                )
+
+            self.assertEqual(len(a_drafts), 1)
+            self.assertTrue(all("/v1beta/interactions" in u for u, _ in aerial_calls))
+            self.assertTrue(
+                all(p["input"][0]["uri"] == "https://www.youtube.com/watch?v=ccccccccccc" for _, p in aerial_calls)
+            )
+
+            # 3. Unlisted/private/removed YouTube URL (HTTP 403) -> automatically falls back to uploading ./backup/!
+            fallback_uris: list[str] = []
+
+            def fake_unlisted_yt_rest(
+                self_gem: GeminiValidator, method: str, url: str, payload: dict | None = None, timeout: int = 180
+            ) -> dict:
+                v_uri = ((payload or {}).get("input") or [{}])[0].get("uri", "")
+                fallback_uris.append(v_uri)
+                if "youtube.com" in v_uri:
+                    raise RuntimeError("Gemini API HTTP 403: YouTube video is private or unlisted")
+                return {
+                    "output_text": json.dumps(
+                        {
+                            "dancer_arrangement": "two_dancers",
+                            "on_screen_text": "",
+                            "mc_announced_names": "Pamela Gaizutyte and Tadas Vasiliauskas",
+                            "competition_results_match": "",
+                            "source_url": "",
+                            "visual_cue": "",
+                            "identified_full_names": ["Pamela Gaizutyte", "Tadas Vasiliauskas"],
+                            "unresolved_first_names": [],
+                            "evidence": "Fallback local file",
+                        }
+                    ),
+                    "usage": {"total_tokens": 290},
+                }
+
+            with (
+                mock.patch.object(GeminiValidator, "_rest_json", new=fake_unlisted_yt_rest),
+                mock.patch.object(
+                    GeminiValidator,
+                    "ensure_uploaded_file_uri",
+                    return_value=("https://generativelanguage.googleapis.com/v1beta/files/fb123", "video/webm"),
+                ) as mock_upload,
+            ):
+                fb_res = gem.inspect_people_intro_video(
+                    clip_id="first_name_couple",
+                    youtube_id="bbbbbbbbbbb",
+                    local_video_path=local_mkv,
+                    title="Unlisted clip",
+                    description="",
+                    event_id="ilhc_2022",
+                    candidate_hint="",
+                )
+
+            self.assertEqual(fb_res["identified_full_names"], ["Pamela Gaizutyte", "Tadas Vasiliauskas"])
+            mock_upload.assert_called_once_with(local_mkv)
+            self.assertEqual(fallback_uris[-1], "https://generativelanguage.googleapis.com/v1beta/files/fb123")
+            conn.close()
+
+    def test_non_overlapping_batch_queue_and_in_process_view_for_web_and_video(self) -> None:
+        from http.server import ThreadingHTTPServer
+        import threading
+        import time
+        from unittest import mock
+        import urllib.request
+        from scripts.tagging.gemini import GeminiValidator
+        from scripts.tagging.review_ui import EscalationJobManager, StudioHandler
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _seed_temp_repo(root)
+            # Add 2 more unresolved first-name couple clips so we have 5 total eligible non-high_confidence clips:
+            # 4 `needs_escalation` (`ambig_coline_tom`, `ambig_coline_tom_2`, `ambig_pair_3`, `ambig_pair_4`)
+            # + 1 `partnership_inferred` (`first_name_couple`). (`full_name_couple` is `high_confidence` and skipped!)
+            (root / "_clips" / "ambig_pair_3.md").write_text(
+                "---\nlayout: post\ntitle: Alex & Sam - Open Classic - ILHC 2022\n"
+                "youtube_id: kkkkkkkkkkk\nevent: ilhc_2022\nclip_type: competition\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "ambig_pair_4.md").write_text(
+                "---\nlayout: post\ntitle: Robin & Jordan - Open Showcase - ILHC 2022\n"
+                "youtube_id: mmmmmmmmmmm\nevent: ilhc_2022\nclip_type: competition\n---\n",
+                encoding="utf-8",
+            )
+
+            db_path = root / ".tagging" / "workspace.sqlite3"
+            sync_conn = open_workspace_db(db_path)
+            sync_workspace(sync_conn, root)
+            sync_conn.close()
+
+            gate = threading.Event()
+            two_running = threading.Event()
+            started_lock = threading.Lock()
+            started_count = 0
+
+            def gated_rest_json(
+                self_gem: GeminiValidator, method: str, url: str, payload: dict | None = None, timeout: int = 180
+            ) -> dict:
+                nonlocal started_count
+                with started_lock:
+                    started_count += 1
+                    if started_count >= 2:
+                        two_running.set()
+                gate.wait(timeout=5.0)
+                tools = (payload or {}).get("tools") or []
+                inp = (payload or {}).get("input")
+                is_video = isinstance(inp, list) and any(isinstance(p, dict) and p.get("type") == "video" for p in inp)
+                if is_video:
+                    return {
+                        "output_text": json.dumps(
+                            {
+                                "dancer_arrangement": "two_dancers",
+                                "on_screen_text": "Coline Morel & Tom Dupont",
+                                "mc_announced_names": "",
+                                "competition_results_match": "",
+                                "source_url": "",
+                                "visual_cue": "Lower third",
+                                "identified_full_names": ["Coline Morel", "Tom Dupont"],
+                                "unresolved_first_names": [],
+                                "evidence": "Title card",
+                            }
+                        ),
+                        "usage": {"total_tokens": 200},
+                    }
+                self.assertTrue(any(t.get("type") == "google_search" for t in tools))
+                return {
+                    "output_text": json.dumps(
+                        {
+                            "matched_in_results": True,
+                            "identified_full_names": ["Pamela Gaizutyte", "Tadas Vasiliauskas"],
+                            "unresolved_first_names": [],
+                            "matched_result_entry": "1st: Pamela Gaizutyte & Tadas Vasiliauskas",
+                            "source_url": "https://ilhc.com/results",
+                            "evidence": "Official results",
+                        }
+                    ),
+                    "usage": {"total_tokens": 150},
+                }
+
+            class BatchTestHandler(StudioHandler):
+                pass
+
+            BatchTestHandler.db_path = db_path
+            BatchTestHandler.repo_root = root
+            BatchTestHandler.auth_token = None
+            # Use max_workers=2 so queueing 5 items deterministically holds 2 in `running` and 3 in `queued`
+            BatchTestHandler.job_manager = EscalationJobManager(db_path, root, max_workers=2)
+
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), BatchTestHandler)
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+
+            def post_json(path: str, payload: dict) -> dict:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}{path}",
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                return json.loads(urllib.request.urlopen(req, timeout=5).read().decode("utf-8"))
+
+            def get_json(path: str) -> dict:
+                return json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5).read().decode("utf-8"))
+
+            try:
+                with mock.patch.object(GeminiValidator, "_rest_json", new=gated_rest_json):
+                    # 1. First click on `✨ Video (+15)` (with limit=2): auto-seeds Rung-1 proposals, skips `full_name_couple`, queues 2 unique clips
+                    b1 = post_json(
+                        "/api/queue-escalations",
+                        {"topic": "people", "mode": "video", "limit": 2, "api_key": "dummy-test-key"},
+                    )
+                    self.assertEqual(b1["queued_added"], 2)
+                    self.assertEqual(b1["remaining_eligible"], 3)
+                    c_batch1 = set(b1["queued_clip_ids"])
+                    self.assertEqual(len(c_batch1), 2)
+                    self.assertNotIn("full_name_couple", c_batch1)
+
+                    # 2. Second click on `✨ Video (+15)` while batch 1 is still active: queues 2 brand-new unique clips (ZERO overlap!)
+                    b2 = post_json(
+                        "/api/queue-escalations",
+                        {"topic": "people", "mode": "video", "limit": 2, "api_key": "dummy-test-key"},
+                    )
+                    self.assertEqual(b2["queued_added"], 2)
+                    self.assertEqual(b2["remaining_eligible"], 1)
+                    c_batch2 = set(b2["queued_clip_ids"])
+                    self.assertEqual(len(c_batch2), 2)
+                    self.assertTrue(c_batch1.isdisjoint(c_batch2))
+
+                    # 3. Click `🌐 Web (+15)` while those 4 video jobs are active: queues ONLY the 1 remaining clip (ZERO overlap across web & video!)
+                    b3 = post_json(
+                        "/api/queue-escalations",
+                        {"topic": "people", "mode": "web", "limit": 2, "api_key": "dummy-test-key"},
+                    )
+                    self.assertEqual(b3["queued_added"], 1)
+                    self.assertEqual(b3["remaining_eligible"], 0)
+                    c_batch3 = set(b3["queued_clip_ids"])
+                    self.assertTrue(c_batch3.isdisjoint(c_batch1 | c_batch2))
+
+                    # 4. Fourth click when all 5 eligible clips are already active: queues 0
+                    b4 = post_json(
+                        "/api/queue-escalations",
+                        {"topic": "people", "mode": "video", "limit": 2, "api_key": "dummy-test-key"},
+                    )
+                    self.assertEqual(b4["queued_added"], 0)
+                    self.assertEqual(b4["remaining_eligible"], 0)
+
+                    # Wait until both worker threads have picked up their running jobs
+                    self.assertTrue(two_running.wait(timeout=3.0))
+
+                    # 5. Inspect `/api/jobs` and `/api/items?topic=people&view=in_process`: shows BOTH web and video jobs!
+                    jobs_live = get_json("/api/jobs")
+                    self.assertEqual(jobs_live["summary"]["running"], 2)
+                    self.assertEqual(jobs_live["summary"]["queued"], 3)
+                    self.assertEqual(jobs_live["summary"]["queued_web"], 1)
+                    self.assertEqual(jobs_live["summary"]["in_process_total"], 5)
+                    self.assertTrue(all("_api_key" not in j for j in jobs_live["jobs"]))
+
+                    in_proc = get_json("/api/items?topic=people&view=in_process")
+                    self.assertEqual(in_proc["counts"]["in_process"], 5)
+                    self.assertEqual(len(in_proc["items"]), 5)
+                    modes_seen = {it["job_info"]["mode"] for it in in_proc["items"]}
+                    statuses_seen = {it["job_info"]["status"] for it in in_proc["items"]}
+                    self.assertEqual(modes_seen, {"video", "web"})
+                    self.assertEqual(statuses_seen, {"running", "queued"})
+
+                    # 6. Cancel the queued `web` job individually -> drops in_process_total to 4 and makes that clip eligible again!
+                    web_job = next(j for j in jobs_live["jobs"] if j["mode"] == "web" and j["status"] == "queued")
+                    c_res = post_json("/api/jobs/cancel", {"job_id": web_job["job_id"]})
+                    self.assertEqual(c_res["cancelled"], 1)
+                    self.assertEqual(c_res["jobs_snapshot"]["summary"]["in_process_total"], 4)
+
+                    # Re-queueing `web` now picks that cancelled clip right back up
+                    b_requeue = post_json(
+                        "/api/queue-escalations",
+                        {"topic": "people", "mode": "web", "limit": 2, "api_key": "dummy-test-key"},
+                    )
+                    self.assertEqual(b_requeue["queued_added"], 1)
+                    self.assertEqual(b_requeue["queued_clip_ids"], [web_job["clip_id"]])
+
+                    # 7. Release gate so all 5 jobs complete -> verify `In Process` transitions to `completed`
+                    gate.set()
+                    deadline = time.time() + 5.0
+                    while time.time() < deadline:
+                        snap_done = get_json("/api/jobs")
+                        if snap_done["summary"]["in_process_total"] == 0 and snap_done["summary"]["completed"] == 5:
+                            break
+                        time.sleep(0.05)
+
+                    snap_done = get_json("/api/jobs")
+                    self.assertEqual(snap_done["summary"]["in_process_total"], 0)
+                    self.assertEqual(snap_done["summary"]["completed"], 5)
+                    self.assertEqual(snap_done["summary"]["errors"], 0)
+
+                    # Re-clicking batch after completion STILL queues 0 because all 5 clips now have gemini_intro / gemini_web_results!
+                    b_after = post_json(
+                        "/api/queue-escalations",
+                        {"topic": "people", "mode": "video", "limit": 2, "api_key": "dummy-test-key"},
+                    )
+                    # Only the 1 clip that ran `web` (without `gemini_intro`) would be eligible if still unresolved,
+                    # except `web` upgraded it to `gemini_verified` — so 0 clips remain eligible!
+                    self.assertEqual(b_after["queued_added"], 0)
+
+                    in_proc_done = get_json("/api/items?topic=people&view=in_process")
+                    self.assertEqual(len(in_proc_done["items"]), 5)
+                    self.assertTrue(all(it["job_info"]["status"] == "completed" for it in in_proc_done["items"]))
+
+                    # Clear finished history
+                    clr = post_json("/api/jobs/cancel", {"clear_finished": True})
+                    self.assertEqual(clr["cleared"], 5)
+                    self.assertEqual(clr["jobs_snapshot"]["summary"]["completed"], 0)
+            finally:
+                gate.set()
+                if BatchTestHandler.job_manager is not None:
+                    BatchTestHandler.job_manager.shutdown()
+                srv.shutdown()
+                srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()
