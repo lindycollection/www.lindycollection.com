@@ -126,20 +126,23 @@ def now_utc_iso() -> str:
 
 
 def open_workspace_db(db_path: Path = DEFAULT_SQLITE_PATH) -> sqlite3.Connection:
-    """Open (and initialize if needed) the SQLite operational workspace in WAL mode."""
+    """Open (and initialize once if needed) the SQLite operational workspace in WAL mode."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path))
+    conn = sqlite3.connect(str(db_path), timeout=30.0)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA busy_timeout=30000;")
     conn.execute("PRAGMA foreign_keys=ON;")
-    conn.executescript(SCHEMA_SQL)
-    conn.execute("PRAGMA user_version=1;")
-    conn.commit()
+    user_ver = int(conn.execute("PRAGMA user_version;").fetchone()[0])
+    if user_ver < 1:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.executescript(SCHEMA_SQL)
+        conn.execute("PRAGMA user_version=1;")
+        conn.commit()
     return conn
 
 
 def scan_local_backups(backup_dir: Path) -> dict[str, str]:
-    """Index optional ./backup/<youtube_id>.* files for opportunistic Gemini Files API reuse."""
+    """Index optional ./backup/<youtube_id>.* files for local player streaming and Gemini Files API fallback."""
     found: dict[str, tuple[int, str]] = {}
     if not backup_dir.is_dir():
         return {}
