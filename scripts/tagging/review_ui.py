@@ -209,14 +209,38 @@ STUDIO_HTML = r"""<!DOCTYPE html>
 
 <script src="https://www.youtube.com/iframe_api"></script>
 <script>
+const MAX_CONCURRENT_GEMINI = 3;
 let state = {
   topic: "people", event: "", scope: "", view: "pending",
   topicsMeta: {}, events: [], catalogByTopic: {}, queuedStubs: {}, items: [],
   approvedUnappliedTotal: 0, focusIdx: 0, editingKey: null,
   ytPlayer: null, ytReady: false, activeVideoId: "", activeClipItem: null,
-  playerMode: "none", activeLocalClipId: "", unsupportedLocalExts: new Set(),
-  loopBounds: null, pollTimer: null
+  playerMode: "none", activeLocalClipId: "", unsupportedLocalClips: new Set(), localLoadSeq: 0,
+  loopBounds: null, pollTimer: null,
+  geminiActiveCount: 0, geminiQueue: [], inflightEscalations: new Map()
 };
+
+function runEscalationTask(jobKey, taskFn) {
+  if (state.inflightEscalations.has(jobKey)) return;
+  state.inflightEscalations.set(jobKey, state.geminiActiveCount >= MAX_CONCURRENT_GEMINI ? "queued" : "running");
+  renderRows();
+  const pump = () => {
+    while (state.geminiActiveCount < MAX_CONCURRENT_GEMINI && state.geminiQueue.length > 0) {
+      const next = state.geminiQueue.shift();
+      state.geminiActiveCount += 1;
+      state.inflightEscalations.set(next.jobKey, "running");
+      renderRows();
+      Promise.resolve().then(next.taskFn).finally(() => {
+        state.geminiActiveCount -= 1;
+        state.inflightEscalations.delete(next.jobKey);
+        renderRows();
+        pump();
+      });
+    }
+  };
+  state.geminiQueue.push({ jobKey, taskFn });
+  pump();
+}
 
 window.onYouTubeIframeAPIReady = function() { state.ytReady = true; };
 
@@ -333,7 +357,7 @@ function loadInYtDock(it, forcedMode = null) {
   const defaultRate = (state.topic === "aerials" && hasWin) ? 0.5 : 1.0;
 
   const canUseLocal = Boolean(it.has_local_backup) && (
-    forcedMode === "local" || !state.unsupportedLocalExts.has(it.local_backup_ext || "")
+    forcedMode === "local" || !state.unsupportedLocalClips.has(it.clip_id)
   );
   const targetMode = forcedMode ? forcedMode : (canUseLocal ? "local" : "youtube");
 
@@ -350,18 +374,29 @@ function loadInYtDock(it, forcedMode = null) {
     updateSourceToggleButton(it);
 
     const videoUrl = `/api/backup-video/${encodeURIComponent(it.clip_id)}`;
-    if (state.activeLocalClipId !== it.clip_id) {
+    if (state.activeLocalClipId !== it.clip_id || localVid.error || localVid.readyState === 0) {
+      const seq = ++state.localLoadSeq;
       state.activeLocalClipId = it.clip_id;
       localVid.onerror = () => {
-        if (it.local_backup_ext) state.unsupportedLocalExts.add(it.local_backup_ext);
+        if (seq !== state.localLoadSeq || !state.activeClipItem || state.activeClipItem.clip_id !== it.clip_id) return;
+        const errCode = localVid.error ? localVid.error.code : 0;
+        if (errCode === 1) return; // MEDIA_ERR_ABORTED (user switched clips quickly)
+        state.activeLocalClipId = "";
+        if (errCode === 3 || errCode === 4) {
+          // Per-clip codec issue only — never blacklist the whole .mkv/.webm/.mp4 extension
+          state.unsupportedLocalClips.add(it.clip_id);
+        }
         if (it.youtube_id) {
-          showBanner(`Browser could not decode local ${it.local_backup_ext || "backup"} container — falling back to YouTube embed.`);
+          const reason = errCode === 2 ? "Local video stream interrupted" : `Browser could not decode local ${it.local_backup_ext || "backup"} codec`;
+          showBanner(`${reason} — falling back to YouTube embed (click ▶ YT ⇄ Local to retry).`);
           loadInYtDock(it, "youtube");
         } else {
-          showBanner(`Browser could not decode local ${it.local_backup_ext || "backup"} file.`);
+          showBanner(`Browser could not load local ${it.local_backup_ext || "backup"} file.`);
         }
       };
       localVid.onloadedmetadata = () => {
+        if (seq !== state.localLoadSeq) return;
+        state.unsupportedLocalClips.delete(it.clip_id);
         localVid.currentTime = startAt;
         localVid.playbackRate = defaultRate;
         localVid.play().catch(() => {});
@@ -380,6 +415,8 @@ function loadInYtDock(it, forcedMode = null) {
 
   if (!it.youtube_id) return;
   state.playerMode = "youtube";
+  localVid.onerror = null;
+  localVid.onloadedmetadata = null;
   try { localVid.pause(); } catch (_) {}
   localVid.hidden = true;
   ytMount.hidden = false;
@@ -840,40 +877,50 @@ function renderRows() {
 
     let bWeb = null;
     if (state.topic === "people") {
+      const webJobKey = `${it.clip_id}:${state.topic}:web`;
+      const webStatus = state.inflightEscalations.get(webJobKey);
       bWeb = document.createElement("button");
-      bWeb.className = "btn-gemini"; bWeb.style.fontSize = "11.5px"; bWeb.textContent = "🌐 Results";
+      bWeb.className = "btn-gemini"; bWeb.style.fontSize = "11.5px";
+      bWeb.disabled = Boolean(webStatus);
+      bWeb.textContent = webStatus === "queued" ? "⏳ Queued…" : (webStatus === "running" ? "⏳…" : "🌐 Results");
       bWeb.title = "Search official event website & posted competition results via Gemini Google Search";
-      bWeb.onclick = async (ev) => {
+      bWeb.onclick = (ev) => {
         ev.stopPropagation();
-        bWeb.disabled = true; bWeb.textContent = "⏳…";
-        try {
-          const key = document.getElementById("inpApiKey").value.trim();
-          const res = await api("/api/escalate-clip", "POST", { clip_id: it.clip_id, topic: state.topic, escalate: "web", api_key: key });
-          showBanner(`Checked web competition results for ${it.clip_id} (${res.proposals_written} proposal updated).`);
-          await fetchItems();
-        } catch (err) {
-          showBanner("Web results lookup error: " + err.message);
-          bWeb.disabled = false; bWeb.textContent = "🌐 Results";
-        }
+        const topicSnap = state.topic;
+        runEscalationTask(webJobKey, async () => {
+          try {
+            const key = document.getElementById("inpApiKey").value.trim();
+            const res = await api("/api/escalate-clip", "POST", { clip_id: it.clip_id, topic: topicSnap, escalate: "web", api_key: key });
+            showBanner(`Checked web competition results for ${it.clip_id} (${res.proposals_written} proposal updated).`);
+            await fetchItems();
+          } catch (err) {
+            showBanner("Web results lookup error: " + err.message);
+          }
+        });
       };
     }
 
+    const gemJobKey = `${it.clip_id}:${state.topic}:video`;
+    const gemStatus = state.inflightEscalations.get(gemJobKey);
     const bGem = document.createElement("button");
     bGem.className = "btn-gemini"; bGem.style.fontSize = "11.5px";
-    bGem.textContent = state.topic === "people" ? "✨ Video" : "✨ Gemini";
-    bGem.title = state.topic === "people" ? "Inspect video intro (MC audio + lower-thirds) & web competition results via Gemini" : "Inspect video via Gemini";
-    bGem.onclick = async (ev) => {
+    bGem.disabled = Boolean(gemStatus);
+    const defaultGemLbl = state.topic === "people" ? "✨ Video" : "✨ Gemini";
+    bGem.textContent = gemStatus === "queued" ? "⏳ Queued…" : (gemStatus === "running" ? "⏳…" : defaultGemLbl);
+    bGem.title = state.topic === "people" ? "Inspect YouTube video intro (MC audio + lower-thirds) & web competition results via Gemini" : "Inspect YouTube video via Gemini";
+    bGem.onclick = (ev) => {
       ev.stopPropagation();
-      bGem.disabled = true; bGem.textContent = "⏳…";
-      try {
-        const key = document.getElementById("inpApiKey").value.trim();
-        const res = await api("/api/escalate-clip", "POST", { clip_id: it.clip_id, topic: state.topic, escalate: "video", api_key: key });
-        showBanner(`Gemini updated ${res.proposals_written} ${state.topic} proposal(s) on ${it.clip_id}.`);
-        await fetchItems();
-      } catch (err) {
-        showBanner("Gemini error: " + err.message);
-        bGem.disabled = false; bGem.textContent = state.topic === "people" ? "✨ Video" : "✨ Gemini";
-      }
+      const topicSnap = state.topic;
+      runEscalationTask(gemJobKey, async () => {
+        try {
+          const key = document.getElementById("inpApiKey").value.trim();
+          const res = await api("/api/escalate-clip", "POST", { clip_id: it.clip_id, topic: topicSnap, escalate: "video", api_key: key });
+          showBanner(`Gemini updated ${res.proposals_written} ${topicSnap} proposal(s) on ${it.clip_id}.`);
+          await fetchItems();
+        } catch (err) {
+          showBanner("Gemini error: " + err.message);
+        }
+      });
     };
 
     r2.appendChild(bEd);

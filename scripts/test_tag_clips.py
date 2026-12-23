@@ -1078,6 +1078,172 @@ class TestReEntrantMultiTopicWorkflow(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
+    def test_youtube_url_first_priority_and_local_backup_fallback(self) -> None:
+        from unittest import mock
+        from scripts.tagging.gemini import GeminiValidator
+        from scripts.tagging.topics.aerials import propose_aerials_for_clip
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _seed_temp_repo(root)
+            (root / "backup").mkdir()
+            # Create a >14 MB fake local .mkv backup so Files API upload would be triggered if local took priority
+            local_mkv = root / "backup" / "ccccccccccc.mkv"
+            local_mkv.write_bytes(b"\x00" * (15 * 1024 * 1024))
+
+            db_path = root / ".tagging" / "workspace.sqlite3"
+            conn = open_workspace_db(db_path)
+            sync_workspace(conn, root)
+            ks = load_knowledge_store(root)
+            gem = GeminiValidator(conn, "test-dummy-key")
+
+            sent_payloads: list[dict] = []
+
+            def fake_rest_ok(
+                self_gem: GeminiValidator, method: str, url: str, payload: dict | None = None, timeout: int = 180
+            ) -> dict:
+                sent_payloads.append(payload or {})
+                return {
+                    "output_text": json.dumps(
+                        {
+                            "dancer_arrangement": "two_dancers",
+                            "on_screen_text": "Coline Morel & Tom Dupont",
+                            "mc_announced_names": "Coline Morel and Tom Dupont",
+                            "competition_results_match": "",
+                            "source_url": "",
+                            "visual_cue": "Title card at 0:04",
+                            "identified_full_names": ["Coline Morel", "Tom Dupont"],
+                            "unresolved_first_names": [],
+                            "evidence": "On-screen lower third",
+                        }
+                    ),
+                    "usage": {"total_tokens": 310},
+                }
+
+            # 1. Public YouTube clip WITH a 15 MB local .mkv backup -> sends YouTube URL directly (0 local uploads!)
+            with (
+                mock.patch.object(GeminiValidator, "_rest_json", new=fake_rest_ok),
+                mock.patch.object(
+                    GeminiValidator,
+                    "ensure_uploaded_file_uri",
+                    side_effect=AssertionError("Must not upload local backup when YouTube URL succeeds!"),
+                ),
+            ):
+                intro = gem.inspect_people_intro_video(
+                    clip_id="ambig_coline_tom",
+                    youtube_id="ccccccccccc",
+                    local_video_path=local_mkv,
+                    title="1st Place: Coline & Tom - Open Lindy Hop Draw Finals - ILHC 2022",
+                    description="",
+                    event_id="ilhc_2022",
+                    candidate_hint="",
+                )
+
+            self.assertEqual(intro["identified_full_names"], ["Coline Morel", "Tom Dupont"])
+            self.assertEqual(len(sent_payloads), 1)
+            vid_part = sent_payloads[0]["input"][0]
+            self.assertEqual(vid_part["uri"], "https://www.youtube.com/watch?v=ccccccccccc")
+            self.assertEqual(vid_part["processing"]["end_offset"], "35s")
+
+            # 2. Aerials `--escalate video` WITH a local .mkv backup -> skips `gemini-decision-1` upload and uses YouTube URL!
+            aerial_calls: list[tuple[str, dict]] = []
+
+            def fake_aerial_rest(
+                self_gem: GeminiValidator, method: str, url: str, payload: dict | None = None, timeout: int = 180
+            ) -> dict:
+                aerial_calls.append((url, payload or {}))
+                prompt_txt = (payload or {}).get("input", [{}, {}])[1].get("text", "")
+                if "Locate every partner AERIAL" in prompt_txt:
+                    return {
+                        "output_text": json.dumps(
+                            {"windows": [{"start_sec": 18.0, "end_sec": 21.5, "kinematic_summary": "Hip flip"}]}
+                        ),
+                        "usage": {"total_tokens": 250},
+                    }
+                return {
+                    "output_text": json.dumps(
+                        {
+                            "is_valid_aerial": True,
+                            "primary_aerial_id": "kaye-flip",
+                            "refined_start_sec": 18.2,
+                            "refined_end_sec": 21.2,
+                            "confidence": 0.92,
+                            "candidate_options": ["kaye-flip"],
+                            "visual_cue": "Rotation over hip",
+                        }
+                    ),
+                    "usage": {"total_tokens": 180},
+                }
+
+            clip_row = dict(conn.execute("SELECT * FROM clips WHERE clip_id = 'ambig_coline_tom'").fetchone())
+            with (
+                mock.patch.object(GeminiValidator, "_rest_json", new=fake_aerial_rest),
+                mock.patch.object(
+                    GeminiValidator,
+                    "ensure_uploaded_file_uri",
+                    side_effect=AssertionError("Must not upload local backup for aerials when YouTube URL exists!"),
+                ),
+            ):
+                a_drafts = propose_aerials_for_clip(
+                    clip_row, ks, repo_root=root, escalate="video", gemini=gem
+                )
+
+            self.assertEqual(len(a_drafts), 1)
+            self.assertTrue(all("/v1beta/interactions" in u for u, _ in aerial_calls))
+            self.assertTrue(
+                all(p["input"][0]["uri"] == "https://www.youtube.com/watch?v=ccccccccccc" for _, p in aerial_calls)
+            )
+
+            # 3. Unlisted/private/removed YouTube URL (HTTP 403) -> automatically falls back to uploading ./backup/!
+            fallback_uris: list[str] = []
+
+            def fake_unlisted_yt_rest(
+                self_gem: GeminiValidator, method: str, url: str, payload: dict | None = None, timeout: int = 180
+            ) -> dict:
+                v_uri = ((payload or {}).get("input") or [{}])[0].get("uri", "")
+                fallback_uris.append(v_uri)
+                if "youtube.com" in v_uri:
+                    raise RuntimeError("Gemini API HTTP 403: YouTube video is private or unlisted")
+                return {
+                    "output_text": json.dumps(
+                        {
+                            "dancer_arrangement": "two_dancers",
+                            "on_screen_text": "",
+                            "mc_announced_names": "Pamela Gaizutyte and Tadas Vasiliauskas",
+                            "competition_results_match": "",
+                            "source_url": "",
+                            "visual_cue": "",
+                            "identified_full_names": ["Pamela Gaizutyte", "Tadas Vasiliauskas"],
+                            "unresolved_first_names": [],
+                            "evidence": "Fallback local file",
+                        }
+                    ),
+                    "usage": {"total_tokens": 290},
+                }
+
+            with (
+                mock.patch.object(GeminiValidator, "_rest_json", new=fake_unlisted_yt_rest),
+                mock.patch.object(
+                    GeminiValidator,
+                    "ensure_uploaded_file_uri",
+                    return_value=("https://generativelanguage.googleapis.com/v1beta/files/fb123", "video/webm"),
+                ) as mock_upload,
+            ):
+                fb_res = gem.inspect_people_intro_video(
+                    clip_id="first_name_couple",
+                    youtube_id="bbbbbbbbbbb",
+                    local_video_path=local_mkv,
+                    title="Unlisted clip",
+                    description="",
+                    event_id="ilhc_2022",
+                    candidate_hint="",
+                )
+
+            self.assertEqual(fb_res["identified_full_names"], ["Pamela Gaizutyte", "Tadas Vasiliauskas"])
+            mock_upload.assert_called_once_with(local_mkv)
+            self.assertEqual(fallback_uris[-1], "https://generativelanguage.googleapis.com/v1beta/files/fb123")
+            conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()
