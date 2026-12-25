@@ -19,6 +19,18 @@ from yt_dlp.extractor.instagram import InstagramIE
 from yt_dlp.extractor.youtube import YoutubeIE
 from yt_dlp.utils import ExtractorError, parse_duration
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from youtube_api import (  # noqa: E402
+    YouTubeApiError,
+    fetch_youtube_playlist_api,
+    fetch_youtube_videos_batch,
+    is_youtube_rate_limit_error,
+    resolve_youtube_api_key,
+)
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 COLLECTIONS_MAP: dict[str, str] = {
@@ -202,9 +214,41 @@ def is_unavailable_video_error(message: str) -> bool:
     )
 
 
-def fetch_clip_metadata(raw_source: str, ydl: yt_dlp.YoutubeDL | None = None) -> dict[str, str]:
-    """Fetch platform IDs, title, and upload_date for a YouTube or Instagram clip."""
+def fetch_clip_metadata(
+    raw_source: str,
+    ydl: yt_dlp.YoutubeDL | None = None,
+    *,
+    youtube_api_key: str | None = None,
+    use_youtube_api: bool = True,
+) -> dict[str, str]:
+    """
+    Fetch platform IDs, title, and upload_date for a YouTube or Instagram clip.
+    Prefers official YouTube Data API v3 (`YOUTUBE_API_KEY` or `--youtube-api-key`) when configured
+    to avoid unauthenticated `yt-dlp` scraping, falling back transparently to `yt-dlp`.
+    """
     media = parse_media_source(raw_source)
+    if media["platform"] == "youtube" and use_youtube_api:
+        eff_key = resolve_youtube_api_key(youtube_api_key)
+        if eff_key:
+            try:
+                batch = fetch_youtube_videos_batch([media["youtube_id"]], eff_key)
+                item = batch.get(media["youtube_id"])
+                if item is None:
+                    media["unavailable"] = "Video unavailable or private (not returned by YouTube Data API v3)"
+                    return media
+                raw_title = str(item.get("title") or "").strip()
+                privacy = str(item.get("privacy_status") or "").strip().lower()
+                if raw_title.lower() in UNPLAYABLE_TITLES or privacy == "private":
+                    media["unavailable"] = privacy or raw_title or "unavailable"
+                    return media
+                if raw_title:
+                    media["title"] = raw_title
+                if item.get("upload_date"):
+                    media["upload_date"] = str(item["upload_date"])
+                return media
+            except YouTubeApiError as api_exc:
+                print(f"Note: YouTube Data API v3 unavailable ({api_exc}); falling back to yt-dlp.", file=sys.stderr)
+
     url = (
         f"https://www.instagram.com/{media['instagram_type']}/{media['instagram_id']}/"
         if media["platform"] == "instagram"
@@ -227,7 +271,9 @@ def fetch_clip_metadata(raw_source: str, ydl: yt_dlp.YoutubeDL | None = None) ->
             media["upload_date"] = upload_date
     except Exception as exc:
         err_msg = str(exc)
-        if is_unavailable_video_error(err_msg):
+        if is_youtube_rate_limit_error(err_msg):
+            media["rate_limited"] = err_msg
+        elif is_unavailable_video_error(err_msg):
             media["unavailable"] = err_msg
         print(f"Could not auto-fetch metadata from {media['platform']} ({exc}).")
     return media
@@ -281,9 +327,29 @@ def _collect_entries(entries: object) -> list[dict]:
     return collected
 
 
-def fetch_playlist_videos(raw_playlist: str) -> tuple[str, list[dict[str, str]]]:
-    """Return (playlist_title, playable_videos) for a YouTube playlist URL or ID."""
+def fetch_playlist_videos(
+    raw_playlist: str,
+    *,
+    youtube_api_key: str | None = None,
+    use_youtube_api: bool = True,
+) -> tuple[str, list[dict[str, str]]]:
+    """
+    Return (playlist_title, playable_videos) for a YouTube playlist URL or ID.
+    Prefers official YouTube Data API v3 (`YOUTUBE_API_KEY` or `--youtube-api-key`) when configured,
+    falling back transparently to `yt-dlp`.
+    """
     url = normalize_playlist_url(raw_playlist)
+    if use_youtube_api:
+        eff_key = resolve_youtube_api_key(youtube_api_key)
+        if eff_key:
+            try:
+                return fetch_youtube_playlist_api(url, eff_key)
+            except YouTubeApiError as api_exc:
+                print(
+                    f"Note: YouTube Data API v3 playlist lookup unavailable ({api_exc}); falling back to yt-dlp.",
+                    file=sys.stderr,
+                )
+
     logger = _YDLLogger()
     ydl_opts = {
         "quiet": True,

@@ -8,6 +8,7 @@ import re
 from typing import Any
 
 from scripts.tagging import REPO_ROOT
+from scripts.tagging.db import resolve_backup_media_path
 from scripts.tagging.gemini import GeminiValidator
 from scripts.tagging.knowledge import KnowledgeStore, infer_performer_collection, load_frontmatter, normalize_ascii, slugify_id
 from scripts.tagging.topics import ProposalDraft, format_mmss
@@ -695,7 +696,7 @@ def propose_music_for_clip(
     desc = clip_row.get("yt_description") or ""
 
     yt_id = clip_row.get("youtube_id")
-    local_vid = (repo_root / clip_row["local_backup_relpath"]) if clip_row.get("local_backup_relpath") else None
+    local_vid = resolve_backup_media_path(clip_row.get("local_backup_relpath"), repo_root=repo_root)
     has_local = bool(local_vid and local_vid.is_file())
 
     # 1. Rung 1: deterministic YouTube description parsing + full-archive clip-by-clip queue seeding

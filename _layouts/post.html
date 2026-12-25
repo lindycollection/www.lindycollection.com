@@ -189,10 +189,19 @@ layout: compress
 
           {% if page.youtube_id or page.youtube_playlist %}
           <script>
-            var tag = document.createElement('script');
-            tag.src = "https://www.youtube.com/iframe_api";
-            var firstScriptTag = document.getElementsByTagName('script')[0];
-            firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
+            (function() {
+              var h = window.location && window.location.hostname;
+              var useLocal = (h === 'localhost' || h === '127.0.0.1' || h === '[::1]');
+              try {
+                var ov = window.localStorage && window.localStorage.getItem('lc_local_backup_server');
+                if (ov && !/^(0|off|false|none)$/i.test(ov)) useLocal = true;
+                else if (ov && /^(0|off|false|none)$/i.test(ov)) useLocal = false;
+              } catch (e) {}
+              var tag = document.createElement('script');
+              tag.src = useLocal ? "{{ '/assets/js/local-backup-player.js' | relative_url }}" : "https://www.youtube.com/iframe_api";
+              var firstScriptTag = document.getElementsByTagName('script')[0];
+              firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
+            })();
             var players = {};
             var ytplayers = {};
             function onYouTubeIframeAPIReady() {

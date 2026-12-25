@@ -16,8 +16,16 @@ from typing import Any
 
 from scripts.tagging import DEFAULT_SQLITE_PATH, REPO_ROOT, TOPICS
 from scripts.tagging.knowledge import is_valid_markdown_entry, load_frontmatter
+from scripts.youtube_api import (
+    MEDIA_EXT_PRIORITY,
+    YouTubeApiError,
+    fetch_youtube_videos_batch,
+    index_backup_files_by_id,
+    is_youtube_rate_limit_error,
+    resolve_backup_dir,
+    resolve_youtube_api_key,
+)
 
-MEDIA_EXT_PRIORITY = (".mp4", ".webm", ".mkv", ".m4v", ".mov")
 DEFAULT_YT_COOKIES_PATH = Path.home() / "yt-cookies.txt"
 
 TEAM_TITLE_RE = re.compile(
@@ -141,30 +149,82 @@ def open_workspace_db(db_path: Path = DEFAULT_SQLITE_PATH) -> sqlite3.Connection
     return conn
 
 
-def scan_local_backups(backup_dir: Path) -> dict[str, str]:
-    """Index optional ./backup/<youtube_id>.* files for local player streaming and Gemini Files API fallback."""
-    found: dict[str, tuple[int, str]] = {}
-    if not backup_dir.is_dir():
+def scan_local_backups(
+    backup_dir: Path,
+    *,
+    repo_root: Path | None = None,
+) -> dict[str, str]:
+    """
+    Index optional `./backup/<youtube_id>.*` (or external/worktree `--backup-dir`) files
+    for local player streaming and Gemini Files API fallback.
+    """
+    by_id = index_backup_files_by_id(backup_dir)
+    if not by_id:
         return {}
-    for entry in os.scandir(backup_dir):
-        if not entry.is_file() or entry.name.startswith("."):
-            continue
-        if any(entry.name.endswith(suf) for suf in (".part", ".ytdl", ".temp", ".tmp")):
-            continue
-        stem, ext = os.path.splitext(entry.name)
-        ext_l = ext.lower()
-        if ext_l not in MEDIA_EXT_PRIORITY:
-            continue
+
+    if repo_root is None:
+        return {media_id: f"{backup_dir.name}/{abs_p.name}" for media_id, abs_p in by_id.items()}
+
+    root_resolved = repo_root.resolve()
+    local_backup_slot = repo_root / "backup"
+    is_symlinked_repo_backup = False
+    try:
+        if local_backup_slot.exists() and local_backup_slot.resolve() == backup_dir.resolve():
+            is_symlinked_repo_backup = True
+    except OSError:
+        is_symlinked_repo_backup = False
+
+    out: dict[str, str] = {}
+    for media_id, abs_p in by_id.items():
+        if abs_p.is_relative_to(root_resolved):
+            out[media_id] = abs_p.relative_to(root_resolved).as_posix()
+        elif is_symlinked_repo_backup:
+            out[media_id] = f"backup/{abs_p.name}"
+        else:
+            out[media_id] = str(abs_p)
+    return out
+
+
+def resolve_backup_media_path(
+    stored_path: str | None,
+    *,
+    repo_root: Path = REPO_ROOT,
+    backup_dir: Path | None = None,
+) -> Path | None:
+    """
+    Safely resolve a stored `local_backup_relpath` (repo-relative, symlinked `./backup`,
+    worktree backup, or explicit `--backup-dir`) while enforcing directory confinement.
+    """
+    raw = str(stored_path or "").strip()
+    if not raw:
+        return None
+
+    root_resolved = repo_root.resolve()
+    eff_backup_dir = resolve_backup_dir(repo_root, backup_dir)
+    allowed_roots: list[Path] = [eff_backup_dir, root_resolved]
+    try:
+        local_slot = repo_root / "backup"
+        if local_slot.exists():
+            allowed_roots.append(local_slot.resolve())
+    except OSError:
+        pass
+
+    cand = Path(raw)
+    candidates: list[Path] = []
+    if cand.is_absolute():
+        candidates.append(cand)
+    else:
+        candidates.append(root_resolved / cand)
+        candidates.append(eff_backup_dir / cand.name)
+
+    for c_path in candidates:
         try:
-            if entry.stat().st_size <= 0:
-                continue
+            resolved = c_path.resolve()
         except OSError:
             continue
-        prio = MEDIA_EXT_PRIORITY.index(ext_l)
-        prev = found.get(stem)
-        if prev is None or prio < prev[0]:
-            found[stem] = (prio, f"{backup_dir.name}/{entry.name}")
-    return {k: v[1] for k, v in found.items()}
+        if any(resolved.is_relative_to(ar) for ar in allowed_roots) and resolved.is_file():
+            return resolved
+    return None
 
 
 def infer_quick_structural_scope(title: str) -> str:
@@ -182,13 +242,19 @@ def infer_quick_structural_scope(title: str) -> str:
     return mapping.get(parsed["bucket"], "other")
 
 
-def sync_workspace(conn: sqlite3.Connection, repo_root: Path = REPO_ROOT) -> dict[str, int]:
+def sync_workspace(
+    conn: sqlite3.Connection,
+    repo_root: Path = REPO_ROOT,
+    *,
+    backup_dir: Path | None = None,
+) -> dict[str, int]:
     """
     Idempotently reconcile SQLite `clips` and `clip_topic_status` with `_clips/*.md`.
     Uses SHA-256 content hashes so unchanged clips skip YAML parsing on subsequent runs.
     """
     clips_dir = repo_root / "_clips"
-    backups = scan_local_backups(repo_root / "backup")
+    eff_backup_dir = resolve_backup_dir(repo_root, backup_dir)
+    backups = scan_local_backups(eff_backup_dir, repo_root=repo_root)
     existing_hashes = {
         row["clip_id"]: (row["frontmatter_sha256"], row["local_backup_relpath"], row["youtube_id"])
         for row in conn.execute("SELECT clip_id, frontmatter_sha256, local_backup_relpath, youtube_id FROM clips")
@@ -733,16 +799,43 @@ def fetch_yt_description(
     *,
     cookies_path: Path | None = None,
     repo_root: Path = REPO_ROOT,
+    youtube_api_key: str | None = None,
+    use_youtube_api: bool = True,
 ) -> tuple[dict[str, Any] | None, str | None]:
     """
-    Fetch YouTube description, duration, channel, and chapters via `yt_dlp` module or `yt-dlp` CLI.
-    Uses `cookies_path` (e.g. `~/yt-cookies.txt`) opportunistically if present & readable, and
-    transparently falls back to unauthenticated `yt-dlp` if the cookies file is missing or rejected.
+    Fetch YouTube description, duration, channel, and chapters.
+    Prefers official YouTube Data API v3 (`YOUTUBE_API_KEY` or `youtube_api_key`) when configured,
+    falling back to `yt_dlp` (using `cookies_path` opportunistically if present).
     """
+    if use_youtube_api:
+        eff_key = resolve_youtube_api_key(youtube_api_key)
+        if eff_key:
+            try:
+                batch = fetch_youtube_videos_batch([youtube_id], eff_key)
+                item = batch.get(youtube_id)
+                if item is None:
+                    return None, "Video unavailable or private (not returned by YouTube Data API v3)"
+                return (
+                    {
+                        "description": item["description"],
+                        "duration_sec": item["duration_sec"],
+                        "channel": item["channel"],
+                        "chapters": item["chapters"],
+                    },
+                    None,
+                )
+            except YouTubeApiError:
+                pass
+
     url = f"https://www.youtube.com/watch?v={youtube_id}"
     active_cookies = cookies_path if _is_usable_cookies_file(cookies_path) else None
     info, err = _run_yt_description_once(url, active_cookies=active_cookies, repo_root=repo_root)
-    if info is None and active_cookies is not None and err != "missing_yt_dlp":
-        # Retry unauthenticated if cookies file was stale or malformed
+    if (
+        info is None
+        and active_cookies is not None
+        and err != "missing_yt_dlp"
+        and not is_youtube_rate_limit_error(err or "")
+    ):
+        # Retry unauthenticated only if cookies file was stale/malformed — NEVER double-hit on a bot/429 block!
         info, err = _run_yt_description_once(url, active_cookies=None, repo_root=repo_root)
     return info, err

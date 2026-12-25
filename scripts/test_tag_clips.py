@@ -1463,6 +1463,237 @@ class TestReEntrantMultiTopicWorkflow(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
+    def test_worktree_external_and_symlinked_backup_streaming_and_youtube_data_api_sync(self) -> None:
+        from http.server import ThreadingHTTPServer
+        import os
+        import threading
+        from unittest import mock
+        import urllib.error
+        import urllib.request
+        from scripts.tagging.db import fetch_yt_description, open_workspace_db
+        from scripts.tagging.review_ui import StudioHandler, ensure_studio_token
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base_tmp = Path(tmp)
+            # 1. Create a main repo with `backup/bbbbbbbbbbb.mp4` AND an external shared backup dir with `ccccccccccc.mp4`
+            main_repo = base_tmp / "main_checkout"
+            (main_repo / ".git" / "worktrees" / "bot_wt").mkdir(parents=True)
+            (main_repo / ".git" / "worktrees" / "bot_wt" / "commondir").write_text("../..\n", encoding="utf-8")
+            (main_repo / "backup").mkdir()
+            main_vid_bytes = b"MAIN-WORKTREE-MP4-BYTES"
+            (main_repo / "backup" / "bbbbbbbbbbb.mp4").write_bytes(main_vid_bytes)
+
+            wt_root = base_tmp / "worktrees" / "bot_wt"
+            wt_root.mkdir(parents=True)
+            _seed_temp_repo(wt_root)
+            (wt_root / ".git").write_text(
+                f"gitdir: {main_repo / '.git' / 'worktrees' / 'bot_wt'}\n",
+                encoding="utf-8",
+            )
+            db_path = wt_root / ".tagging" / "workspace.sqlite3"
+
+            # 2. Test `tag_clips.py sync --fetch-yt --youtube-api-key ...` in worktree:
+            #    - Auto-discovers `main_checkout/backup/bbbbbbbbbbb.mp4`
+            #    - Batch-fetches YouTube descriptions via official Data API v3 without touching yt-dlp!
+            def fake_yt_api_urlopen(req: urllib.request.Request, timeout: int = 30):
+                self.assertEqual(req.get_header("X-goog-api-key"), "studio-yt-api-key")
+                self.assertIn("/youtube/v3/videos", req.full_url)
+                resp_obj = {
+                    "items": [
+                        {
+                            "id": "ccccccccccc",
+                            "snippet": {
+                                "title": "1st Place: Coline & Tom",
+                                "description": "Dancers: Coline Morel & Tom Dupont\n0:00 Intro\n0:20 Spotlight",
+                                "channelTitle": "ILHC",
+                            },
+                            "contentDetails": {"duration": "PT2M10S"},
+                            "status": {"privacyStatus": "public"},
+                        },
+                        {
+                            "id": "bbbbbbbbbbb",
+                            "snippet": {
+                                "title": "1st Place: Pamela & Tadas",
+                                "description": "Pamela Gaizutyte and Tadas Vasiliauskas",
+                                "channelTitle": "ILHC",
+                            },
+                            "contentDetails": {"duration": "PT3M00S"},
+                            "status": {"privacyStatus": "public"},
+                        },
+                    ]
+                }
+                resp = mock.MagicMock()
+                resp.read.return_value = json.dumps(resp_obj).encode("utf-8")
+                resp.__enter__.return_value = resp
+                return resp
+
+            with (
+                mock.patch.dict(os.environ, {}, clear=False),
+                mock.patch("scripts.youtube_api.urllib.request.urlopen", side_effect=fake_yt_api_urlopen),
+                mock.patch(
+                    "scripts.tagging.db._run_yt_description_once",
+                    side_effect=AssertionError("yt-dlp must not run when YouTube Data API v3 key is provided!"),
+                ),
+            ):
+                os.environ.pop("LINDY_BACKUP_DIR", None)
+                self.assertEqual(
+                    tag_clips.main(
+                        [
+                            "sync",
+                            "--fetch-yt",
+                            "--youtube-api-key",
+                            "studio-yt-api-key",
+                            "--db",
+                            str(db_path),
+                            "--root-dir",
+                            str(wt_root),
+                        ]
+                    ),
+                    0,
+                )
+                self.assertEqual(
+                    tag_clips.main(["propose", "--topic", "people", "--db", str(db_path), "--root-dir", str(wt_root)]),
+                    0,
+                )
+
+            # Verify Coline & Tom resolved to high_confidence from the Data API v3 description!
+            conn = open_workspace_db(db_path)
+            coline_prop = conn.execute(
+                "SELECT tier, proposed_payload_json FROM proposals WHERE proposal_key = 'ambig_coline_tom:people:whole'"
+            ).fetchone()
+            self.assertEqual(coline_prop["tier"], "high_confidence")
+            self.assertEqual(
+                json.loads(coline_prop["proposed_payload_json"])["global"]["people"],
+                ["coline_morel", "tom_dupont"],
+            )
+            conn.close()
+
+            # 3. Verify `fetch_yt_description` does NOT double-hit unauthenticated when cookies hit a bot wall!
+            cookies_f = base_tmp / "dummy-cookies.txt"
+            cookies_f.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+            yt_dlp_attempts: list[Path | None] = []
+
+            def fake_bot_once(url: str, *, active_cookies: Path | None, repo_root: Path):
+                yt_dlp_attempts.append(active_cookies)
+                return None, "ERROR: [youtube] ddddddddddd: Sign in to confirm you're not a bot"
+
+            with mock.patch("scripts.tagging.db._run_yt_description_once", side_effect=fake_bot_once):
+                info_bot, err_bot = fetch_yt_description(
+                    "ddddddddddd",
+                    cookies_path=cookies_f,
+                    repo_root=wt_root,
+                    use_youtube_api=False,
+                )
+            self.assertIsNone(info_bot)
+            self.assertIn("not a bot", err_bot or "")
+            self.assertEqual(len(yt_dlp_attempts), 1)
+
+            # 4. Start StudioHandler WITH LAN auth_token enabled and verify:
+            #    - Worktree auto-discovered `main_checkout/backup/bbbbbbbbbbb.mp4` streams via /api/backup-video & /api/backup-by-yt
+            #    - Localhost Jekyll preview (`Origin: http://localhost:4000`) can fetch /api/backup-index & /api/backup-by-yt on loopback
+            #    - Symlinked `./backup` pointing outside `wt_root` ALSO passes path-confinement and streams cleanly
+            #    - `/api/fetch-yt` circuit-breaks after 1 clip when yt-dlp hits a bot wall!
+            token = ensure_studio_token(db_path.parent)
+
+            class WtStudioHandler(StudioHandler):
+                pass
+
+            WtStudioHandler.db_path = db_path
+            WtStudioHandler.repo_root = wt_root
+            WtStudioHandler.backup_dir = None
+            WtStudioHandler.auth_token = token
+            WtStudioHandler.youtube_api_key = None
+            WtStudioHandler.use_youtube_api = False
+            WtStudioHandler.yt_dlp_sleep_sec = 0.0
+
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), WtStudioHandler)
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                # Loopback client from `http://localhost:4000` accesses `/api/backup-index` & `/api/backup-by-yt/bbbbbbbbbbb`
+                idx_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/backup-index",
+                    headers={"Origin": "http://localhost:4000"},
+                )
+                with urllib.request.urlopen(idx_req, timeout=5) as r_idx:
+                    self.assertEqual(r_idx.headers.get("Access-Control-Allow-Origin"), "http://localhost:4000")
+                    idx_obj = json.loads(r_idx.read().decode("utf-8"))
+                    self.assertEqual(idx_obj["count"], 1)
+                    self.assertEqual(idx_obj["backups"], {"bbbbbbbbbbb": ".mp4"})
+
+                by_yt_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/backup-by-yt/bbbbbbbbbbb",
+                    headers={"Range": "bytes=0-3", "Origin": "http://localhost:4000"},
+                )
+                with urllib.request.urlopen(by_yt_req, timeout=5) as r_by_yt:
+                    self.assertEqual(r_by_yt.status, 206)
+                    self.assertEqual(r_by_yt.headers.get("Access-Control-Allow-Origin"), "http://localhost:4000")
+                    self.assertEqual(r_by_yt.read(), b"MAIN")
+
+                # Authenticated Studio `/api/backup-video/first_name_couple` streams worktree backup cleanly
+                auth_vid_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/backup-video/first_name_couple",
+                    headers={"X-Studio-Token": token},
+                )
+                with urllib.request.urlopen(auth_vid_req, timeout=5) as r_auth_vid:
+                    self.assertEqual(r_auth_vid.status, 200)
+                    self.assertEqual(r_auth_vid.read(), main_vid_bytes)
+
+                # Symlinked `wt_root/backup -> external_dir` also streams without 404 confinement failure
+                ext_dir = base_tmp / "external_drive_backups"
+                ext_dir.mkdir()
+                (ext_dir / "ccccccccccc.mp4").write_bytes(b"EXTERNAL-SYMLINK-MP4")
+                (wt_root / "backup").symlink_to(ext_dir, target_is_directory=True)
+
+                sym_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/backup-video/ambig_coline_tom",
+                    headers={"X-Studio-Token": token},
+                )
+                with urllib.request.urlopen(sym_req, timeout=5) as r_sym:
+                    self.assertEqual(r_sym.status, 200)
+                    self.assertEqual(r_sym.read(), b"EXTERNAL-SYMLINK-MP4")
+
+                # `/api/fetch-yt` circuit-breaks immediately on first bot-wall error instead of hammering all remaining clips
+                studio_html = urllib.request.urlopen(
+                    urllib.request.Request(f"http://127.0.0.1:{port}/", headers={"X-Studio-Token": token}),
+                    timeout=5,
+                ).read().decode("utf-8")
+                self.assertIn('id="ytApiKeyReminder"', studio_html)
+                self.assertIn('id="inpYtApiKey"', studio_html)
+                self.assertIn("developers.google.com/youtube/v3/getting-started", studio_html)
+                self.assertIn("console.cloud.google.com/apis/library/youtube.googleapis.com", studio_html)
+
+                init_unset = json.loads(
+                    urllib.request.urlopen(
+                        urllib.request.Request(f"http://127.0.0.1:{port}/api/init", headers={"X-Studio-Token": token}),
+                        timeout=5,
+                    ).read().decode("utf-8")
+                )
+                self.assertFalse(init_unset["youtube_data_api_enabled"])
+                self.assertTrue(init_unset["youtube_data_api_disabled"])
+
+                fetch_calls = 0
+
+                def fake_studio_bot_fetch(yt_id: str, **_kwargs):
+                    nonlocal fetch_calls
+                    fetch_calls += 1
+                    return None, "ERROR: Sign in to confirm you're not a bot"
+
+                with mock.patch("scripts.tagging.review_ui.fetch_yt_description", side_effect=fake_studio_bot_fetch):
+                    f_req = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/fetch-yt",
+                        data=json.dumps({"limit": 15}).encode("utf-8"),
+                        headers={"Content-Type": "application/json", "X-Studio-Token": token},
+                        method="POST",
+                    )
+                    f_res = json.loads(urllib.request.urlopen(f_req, timeout=5).read().decode("utf-8"))
+                self.assertTrue(f_res["rate_limited"])
+                self.assertEqual(fetch_calls, 1)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
 
 class TestMusicRecognitionAndJointReview(unittest.TestCase):
     def _seed_music_repo(self, root: Path) -> None:

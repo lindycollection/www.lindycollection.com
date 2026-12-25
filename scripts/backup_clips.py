@@ -20,21 +20,27 @@ import yaml
 import yt_dlp
 from yt_dlp.extractor.instagram import InstagramIE
 from yt_dlp.extractor.youtube import YoutubeIE
-from yt_dlp.utils import ExtractorError, YoutubeDLError
+from yt_dlp.utils import ExtractorError, YoutubeDLError, parse_bytes
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from clip_utils import REPO_ROOT, normalize_playlist_url  # noqa: E402
+from youtube_api import (  # noqa: E402
+    is_youtube_bot_wall_error,
+    is_youtube_rate_limit_error,
+    resolve_backup_dir,
+    serve_local_backup_media,
+)
 
 DEFAULT_OUTPUT_TEMPLATE = "%(id)s.%(ext)s"
 DEFAULT_ARCHIVE_FILENAME = ".yt-dlp-archive.txt"
-DEFAULT_SLEEP_REQUESTS = 0.5
-DEFAULT_SLEEP_INTERVAL = 1.0
-DEFAULT_MAX_SLEEP_INTERVAL = 3.0
-SESSION_ROTATE_EVERY = 15
-RATE_LIMIT_RETRY_DELAYS = (5, 30, 120)
+DEFAULT_SLEEP_REQUESTS = 2.0
+DEFAULT_SLEEP_INTERVAL = 15.0
+DEFAULT_MAX_SLEEP_INTERVAL = 45.0
+DEFAULT_LIMIT_RATE = "3M"
+RATE_LIMIT_RETRY_DELAYS = (30,)
 
 MEDIA_EXTENSIONS = frozenset(
     {
@@ -159,24 +165,25 @@ def scan_existing_downloads(
     completed_file_ids: set[str] = set()
 
     if output_dir.is_dir():
-        for entry in os.scandir(output_dir):
-            if not entry.is_file():
-                continue
-            name_lower = entry.name.lower()
-            if name_lower.endswith(INCOMPLETE_SUFFIXES) or ".part-frag" in name_lower:
-                base_id = entry.name.split(".", 1)[0]
-                if base_id:
-                    incomplete_prefixes.add(base_id)
-                continue
-            if not match_id_filenames:
-                continue
-            stem, ext = os.path.splitext(entry.name)
-            if stem and ext.lower() in MEDIA_EXTENSIONS:
-                try:
-                    if entry.stat().st_size > 0:
-                        completed_file_ids.add(stem)
-                except OSError:
+        with os.scandir(output_dir) as scan_it:
+            for entry in scan_it:
+                if not entry.is_file():
                     continue
+                name_lower = entry.name.lower()
+                if name_lower.endswith(INCOMPLETE_SUFFIXES) or ".part-frag" in name_lower:
+                    base_id = entry.name.split(".", 1)[0]
+                    if base_id:
+                        incomplete_prefixes.add(base_id)
+                    continue
+                if not match_id_filenames:
+                    continue
+                stem, ext = os.path.splitext(entry.name)
+                if stem and ext.lower() in MEDIA_EXTENSIONS:
+                    try:
+                        if entry.stat().st_size > 0:
+                            completed_file_ids.add(stem)
+                    except OSError:
+                        continue
 
     existing: set[tuple[str, str]] = set()
     for media_id in completed_file_ids - incomplete_prefixes:
@@ -283,17 +290,27 @@ def resolve_ffmpeg_location(explicit_location: Path | None = None) -> str | None
     return ""
 
 
+def is_bot_wall_error(message: str) -> bool:
+    """Return True if a yt-dlp error indicates an IP/account bot challenge or HTTP 429 block."""
+    return is_youtube_bot_wall_error(message)
+
+
 def is_rate_limit_error(message: str) -> bool:
     """Return True if a yt-dlp error indicates YouTube session expiration, 403 token rejection, or rate-limiting."""
-    lowered = message.lower()
-    return (
-        "rate-limited by youtube" in lowered
-        or "this content isn't available, try again later" in lowered
-        or "http error 429" in lowered
-        or "too many requests" in lowered
-        or "http error 403" in lowered
-        or "sign in to confirm you" in lowered
-    )
+    return is_youtube_rate_limit_error(message)
+
+
+def parse_rate_limit_bytes(rate_spec: str | None) -> int | None:
+    """Parse a human-readable rate string (e.g. '3M', '500K', '0', 'none') into integer bytes/sec."""
+    if rate_spec is None:
+        return None
+    cleaned = str(rate_spec).strip()
+    if not cleaned or cleaned.lower() in {"0", "none", "off", "unlimited"}:
+        return None
+    parsed = parse_bytes(cleaned)
+    if parsed is None or parsed <= 0:
+        raise ValueError(f"Invalid --limit-rate value {rate_spec!r} (expected e.g. '3M', '500K', or '0').")
+    return int(parsed)
 
 
 def build_ydl_options(
@@ -306,6 +323,7 @@ def build_ydl_options(
     cookies_file: Path | None = None,
     cookies_from_browser: str | None = None,
     sleep_requests: float = 0.0,
+    ratelimit_bytes: int | None = None,
     quiet: bool = False,
     is_playlist: bool = False,
 ) -> dict[str, object]:
@@ -320,6 +338,8 @@ def build_ydl_options(
     }
     if sleep_requests > 0:
         opts["sleep_interval_requests"] = sleep_requests
+    if ratelimit_bytes is not None and ratelimit_bytes > 0:
+        opts["ratelimit"] = ratelimit_bytes
     if archive_file is not None:
         opts["download_archive"] = str(archive_file)
     if ffmpeg_location:
@@ -349,9 +369,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "-o",
         "--output-dir",
+        "--backup-dir",
+        dest="output_dir",
         type=Path,
         default=None,
-        help="Directory to store downloaded videos (default: <repo_root>/backup)",
+        help="Directory to store downloaded videos (default: LINDY_BACKUP_DIR, <repo_root>/backup, or main git worktree backup/)",
     )
     parser.add_argument(
         "--output-template",
@@ -396,6 +418,33 @@ def main(argv: list[str] | None = None) -> int:
         dest="format_spec",
         default=None,
         help="Optional yt-dlp format selector",
+    )
+    parser.add_argument(
+        "-r",
+        "--limit-rate",
+        default=DEFAULT_LIMIT_RATE,
+        help=f"Maximum download bandwidth (e.g. 3M, 500K, or 0 for unlimited; default: {DEFAULT_LIMIT_RATE})",
+    )
+    parser.add_argument(
+        "--no-limit-rate",
+        action="store_true",
+        help="Disable download bandwidth throttling",
+    )
+    parser.add_argument(
+        "--no-circuit-breaker",
+        action="store_true",
+        help="Continue attempting remaining clips even after YouTube triggers a bot check or persistent rate limit",
+    )
+    parser.add_argument(
+        "--serve",
+        action="store_true",
+        help="Serve local backup videos over HTTP byte-range for localhost:4000 Jekyll previews without downloading",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=8765,
+        help="Bind port on 127.0.0.1 when running with --serve (default: 8765)",
     )
     parser.add_argument(
         "--ffmpeg-location",
@@ -469,6 +518,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be a positive integer.")
 
+    try:
+        ratelimit_bytes = None if args.no_limit_rate else parse_rate_limit_bytes(args.limit_rate)
+    except ValueError as exc:
+        parser.error(str(exc))
+
+    output_dir = resolve_backup_dir(args.root_dir, args.output_dir)
+    if args.serve:
+        return serve_local_backup_media(output_dir, host="127.0.0.1", port=args.port)
+
     sleep_min = 0.0 if args.no_sleep else max(0.0, args.sleep_interval)
     sleep_max = 0.0 if args.no_sleep else max(sleep_min, args.max_sleep_interval)
     sleep_requests = 0.0 if args.no_sleep else max(0.0, args.sleep_requests)
@@ -478,7 +536,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: clips directory not found at {clips_dir}", file=sys.stderr)
         return 1
 
-    output_dir = (args.output_dir if args.output_dir is not None else (args.root_dir / "backup")).resolve()
     archive_file = (
         None
         if args.no_archive
@@ -547,6 +604,7 @@ def main(argv: list[str] | None = None) -> int:
 
     downloaded = 0
     interrupted = False
+    circuit_broken = False
     if pending:
         output_dir.mkdir(parents=True, exist_ok=True)
         if archive_file is not None:
@@ -570,13 +628,13 @@ def main(argv: list[str] | None = None) -> int:
             cookies_file=args.cookies,
             cookies_from_browser=args.cookies_from_browser,
             sleep_requests=sleep_requests,
+            ratelimit_bytes=ratelimit_bytes,
             quiet=args.quiet,
             is_playlist=False,
         )
 
         stack = ExitStack()
         single_ydl = stack.enter_context(yt_dlp.YoutubeDL(single_opts))
-        session_downloads = 0
         try:
             for idx, target in enumerate(pending, 1):
                 sources = ", ".join(target.clip_files)
@@ -598,6 +656,7 @@ def main(argv: list[str] | None = None) -> int:
                             cookies_file=args.cookies,
                             cookies_from_browser=args.cookies_from_browser,
                             sleep_requests=sleep_requests,
+                            ratelimit_bytes=ratelimit_bytes,
                             quiet=args.quiet,
                             is_playlist=True,
                         )
@@ -616,12 +675,6 @@ def main(argv: list[str] | None = None) -> int:
                         else:
                             downloaded += 1
                     else:
-                        if session_downloads >= SESSION_ROTATE_EVERY:
-                            stack.close()
-                            stack = ExitStack()
-                            single_ydl = stack.enter_context(yt_dlp.YoutubeDL(single_opts))
-                            session_downloads = 0
-
                         attempt = 0
                         while True:
                             try:
@@ -636,10 +689,14 @@ def main(argv: list[str] | None = None) -> int:
                                     errors[f"{target.kind}:{target.media_id}"] = msg
                                 else:
                                     downloaded += 1
-                                    session_downloads += 1
                                 break
                             except YoutubeDLError as exc:
-                                if is_rate_limit_error(str(exc)) and attempt < len(RATE_LIMIT_RETRY_DELAYS):
+                                err_text = str(exc)
+                                if (
+                                    not is_bot_wall_error(err_text)
+                                    and is_rate_limit_error(err_text)
+                                    and attempt < len(RATE_LIMIT_RETRY_DELAYS)
+                                ):
                                     wait_s = 0 if args.no_sleep else RATE_LIMIT_RETRY_DELAYS[attempt]
                                     attempt += 1
                                     print(
@@ -653,13 +710,24 @@ def main(argv: list[str] | None = None) -> int:
                                         time.sleep(wait_s)
                                     stack = ExitStack()
                                     single_ydl = stack.enter_context(yt_dlp.YoutubeDL(single_opts))
-                                    session_downloads = 0
                                     continue
                                 raise
                 except YoutubeDLError as exc:
+                    err_text = str(exc)
                     msg = f"Failed to back up {target.media_id} ({sources}): {exc}"
                     print(f"Error: {msg}", file=sys.stderr)
                     errors[f"{target.kind}:{target.media_id}"] = msg
+                    if not args.no_circuit_breaker and is_rate_limit_error(err_text):
+                        circuit_broken = True
+                        remaining = len(pending) - idx
+                        print(
+                            f"\nCircuit breaker tripped: YouTube flagged or rate-limited this connection "
+                            f"on {target.media_id}. Stopping immediately ({remaining} remaining clip(s) skipped) "
+                            "to avoid extending YouTube's IP cooldown. Completed downloads are saved; "
+                            "wait for the block to clear before resuming.",
+                            file=sys.stderr,
+                        )
+                        break
                 except KeyboardInterrupt:
                     interrupted = True
                     print(
@@ -670,7 +738,7 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             stack.close()
 
-    if not args.quiet or errors:
+    if not args.quiet or errors or circuit_broken:
         print(
             f"\nBackup summary: {downloaded} downloaded, {already_backed_up} already backed up, "
             f"{unpublished_skipped} unpublished skipped, {len(errors)} error(s)."

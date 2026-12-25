@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 from typing import Any
 
+from scripts.tagging.db import resolve_backup_media_path
 from scripts.tagging.gemini import GeminiValidator
 from scripts.tagging.knowledge import KnowledgeStore, slugify_id
 from scripts.tagging.topics import ProposalDraft, format_mmss
@@ -50,7 +51,7 @@ def propose_aerials_for_clip(
     clip_id = clip_row["clip_id"]
     title = clip_row["title"]
     yt_id = clip_row.get("youtube_id")
-    local_vid = (repo_root / clip_row["local_backup_relpath"]) if clip_row.get("local_backup_relpath") else None
+    local_vid = resolve_backup_media_path(clip_row.get("local_backup_relpath"), repo_root=repo_root)
     has_local = bool(local_vid and local_vid.is_file())
     if not yt_id and not has_local:
         return []

@@ -20,7 +20,7 @@ import subprocess
 import threading
 import time
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 import webbrowser
 
 from scripts.tagging import (
@@ -38,16 +38,29 @@ from scripts.tagging.db import (
     load_frontmatter,
     now_utc_iso,
     open_workspace_db,
+    resolve_backup_media_path,
     resolve_yt_cookies_path,
     scan_local_backups,
     sync_workspace,
     upsert_proposal,
 )
-from scripts.tagging.gemini import GeminiValidator, guess_video_mime_type, resolve_gemini_api_key
+from scripts.tagging.gemini import GeminiValidator, resolve_gemini_api_key
 from scripts.tagging.knowledge import load_knowledge_store, normalize_ascii, persist_feedback_learning, slugify_id
 from scripts.tagging.topics import format_mmss, run_proposer_for_topic
 from scripts.tagging.topics.music import normalize_music_payload, normalize_music_signals
 from scripts.tagging.topics.people import bootstrap_archive_people, resolve_couple_tokens
+from scripts.youtube_api import (
+    YouTubeApiError,
+    fetch_youtube_videos_batch,
+    index_backup_files_by_id,
+    is_allowed_local_cors_origin,
+    is_youtube_rate_limit_error,
+    resolve_backup_dir,
+    resolve_youtube_api_key,
+    stream_media_file_http,
+)
+
+_DEFAULT_FETCH_YT_DESCRIPTION = fetch_yt_description
 
 STUDIO_HTML = r"""<!DOCTYPE html>
 <html lang="en">
@@ -111,6 +124,13 @@ STUDIO_HTML = r"""<!DOCTYPE html>
   }
   @media (max-width: 1180px) { .workspace-grid { grid-template-columns: 1fr; } }
   .banner { padding: 9px 12px; border-radius: 7px; margin-bottom: 10px; background: #1e3a8a; border: 1px solid #3b82f6; }
+  .yt-api-reminder {
+    padding: 9px 12px; border-radius: 8px; margin-bottom: 10px;
+    background: rgba(234,179,8,0.12); border: 1px solid #ca8a04; color: #fef08a;
+    display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; font-size: 12.4px;
+  }
+  .yt-api-reminder a { color: #7dd3fc; text-decoration: underline; font-weight: 600; }
+  .yt-api-reminder code { background: rgba(15,23,42,0.7); padding: 1px 5px; border-radius: 4px; color: #f8fafc; }
   .card-row {
     display: grid; grid-template-columns: 224px 1fr 270px; gap: 12px;
     background: var(--panel); border: 1px solid var(--border); border-radius: 9px;
@@ -224,6 +244,21 @@ STUDIO_HTML = r"""<!DOCTYPE html>
 
 <div class="workspace-grid">
   <section>
+    <div id="ytApiKeyReminder" class="yt-api-reminder" hidden>
+      <div style="flex:1 1 520px;line-height:1.45;">
+        <strong>🔑 Tip: Set <code>YOUTUBE_API_KEY</code> to avoid YouTube bot flags</strong> —
+        <code>📥 YT Desc</code> is currently falling back to <code>yt-dlp</code>.
+        Get a free key (10,000 units/day; 1 unit = 50 videos):
+        <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">1. Enable YouTube Data API v3 ↗</a> ·
+        <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">2. Create API Key ↗</a> ·
+        <a href="https://developers.google.com/youtube/v3/getting-started" target="_blank" rel="noopener">Docs ↗</a>
+        <span style="color:var(--muted);">— save permanently in <code>~/.config/lindycollection/config.yaml</code> (<code>youtube_api_key: "..."</code>) or export <code>YOUTUBE_API_KEY</code>.</span>
+      </div>
+      <div class="row-flex">
+        <input type="password" id="inpYtApiKey" placeholder="Or paste YOUTUBE_API_KEY for this session…" style="width:235px;">
+        <button type="button" id="btnDismissYtApiReminder" title="Dismiss reminder for this browser session" style="padding:3px 8px;">✕</button>
+      </div>
+    </div>
     <div id="statusBanner" class="banner" hidden></div>
     <datalist id="dlCurrentCatalog"></datalist>
     <datalist id="dlSongsCatalog"></datalist>
@@ -268,15 +303,14 @@ STUDIO_HTML = r"""<!DOCTYPE html>
   </aside>
 </div>
 
-<script src="https://www.youtube.com/iframe_api"></script>
 <script>
 let state = {
   topic: "people", event: "", scope: "", view: "pending",
   topicsMeta: {}, events: [], catalogByTopic: {}, queuedStubs: {}, queuedStubsByCol: {}, items: [], counts: {},
   approvedUnappliedTotal: 0, focusIdx: 0, editingKey: null,
-  ytPlayer: null, ytReady: false, activeVideoId: "", activeClipItem: null,
+  ytPlayer: null, ytReady: false, ytApiRequested: false, activeVideoId: "", activeClipItem: null,
   playerMode: "none", activeLocalClipId: "", unsupportedLocalClips: new Set(), localLoadSeq: 0,
-  loopBounds: null, pollTimer: null,
+  loopBounds: null, pollTimer: null, hasYoutubeDataApi: false, ytDescBatchLimit: 15,
   jobsSummary: { running: 0, running_web: 0, running_video: 0, queued: 0, queued_web: 0, queued_video: 0, in_process_total: 0, completed: 0, errors: 0, completed_seq: 0, version: 0 },
   activeByClip: {}, inProcessFilter: "all", inProcessModeFilter: "all",
   jobsPollTimer: null, lastSeenCompletedSeq: 0, pendingRefreshAfterEdit: false
@@ -343,7 +377,32 @@ function ensureJobsPolling() {
   }, 1200);
 }
 
-window.onYouTubeIframeAPIReady = function() { state.ytReady = true; };
+let _ytApiWaiters = [];
+window.onYouTubeIframeAPIReady = function() {
+  state.ytReady = true;
+  const waiters = _ytApiWaiters.splice(0);
+  waiters.forEach(fn => { try { fn(); } catch (_) {} });
+};
+
+function ensureYtIframeApiLoaded(onLoaded) {
+  if (window.YT && window.YT.Player) {
+    state.ytReady = true;
+    onLoaded();
+    return;
+  }
+  _ytApiWaiters.push(onLoaded);
+  if (!state.ytApiRequested) {
+    state.ytApiRequested = true;
+    const tag = document.createElement("script");
+    tag.src = "https://www.youtube.com/iframe_api";
+    tag.onerror = () => {
+      state.ytApiRequested = false;
+      const waiters = _ytApiWaiters.splice(0);
+      waiters.forEach(fn => { try { fn(); } catch (_) {} });
+    };
+    document.head.appendChild(tag);
+  }
+}
 
 async function api(url, method = "GET", body = null) {
   const opts = { method, headers: {} };
@@ -525,23 +584,35 @@ function loadInYtDock(it, forcedMode = null) {
 
   if (!state.ytPlayer) {
     const pageOrigin = window.location.origin;
-    if (!window.YT || !window.YT.Player) {
-      ytMount.innerHTML =
-        `<iframe width="100%" height="255" referrerpolicy="strict-origin-when-cross-origin" src="https://www.youtube.com/embed/${encodeURIComponent(it.youtube_id)}?autoplay=1&start=${Math.floor(startAt)}&origin=${encodeURIComponent(pageOrigin)}" frameborder="0" allow="autoplay; encrypted-media" allowfullscreen></iframe>`;
-      return;
-    }
     state.activeVideoId = it.youtube_id;
-    state.ytPlayer = new YT.Player("ytPlayerTarget", {
-      width: "100%", height: "255", videoId: it.youtube_id,
-      playerVars: { autoplay: 1, start: Math.floor(startAt), rel: 0, modestbranding: 1, origin: pageOrigin },
-      events: {
-        onReady: (ev) => {
-          ev.target.seekTo(startAt, true);
-          if (ev.target.setPlaybackRate) ev.target.setPlaybackRate(defaultRate);
-          ev.target.playVideo();
-          startDockPolling();
-        }
+    ensureYtIframeApiLoaded(() => {
+      if (state.playerMode !== "youtube" || !state.activeClipItem || state.activeClipItem.youtube_id !== it.youtube_id) return;
+      if (!window.YT || !window.YT.Player) {
+        ytMount.innerHTML =
+          `<iframe width="100%" height="255" referrerpolicy="strict-origin-when-cross-origin" src="https://www.youtube.com/embed/${encodeURIComponent(it.youtube_id)}?autoplay=1&start=${Math.floor(startAt)}&origin=${encodeURIComponent(pageOrigin)}" frameborder="0" allow="autoplay; encrypted-media" allowfullscreen></iframe>`;
+        return;
       }
+      if (state.ytPlayer) {
+        state.ytPlayer.loadVideoById({ videoId: it.youtube_id, startSeconds: startAt });
+        return;
+      }
+      state.ytPlayer = new YT.Player("ytPlayerTarget", {
+        width: "100%", height: "255", videoId: it.youtube_id,
+        playerVars: { autoplay: 1, start: Math.floor(startAt), rel: 0, modestbranding: 1, origin: pageOrigin },
+        events: {
+          onReady: (ev) => {
+            ev.target.seekTo(startAt, true);
+            if (ev.target.setPlaybackRate) ev.target.setPlaybackRate(defaultRate);
+            ev.target.playVideo();
+            startDockPolling();
+          },
+          onError: (ev) => {
+            showBanner(
+              `YouTube embed error (${ev.data}) on ${it.youtube_id} — allow third-party cookies on this studio origin, click YouTube ↗, or add local ./backup/ videos.`
+            );
+          }
+        }
+      });
     });
   } else {
     if (state.activeVideoId !== it.youtube_id) {
@@ -2919,18 +2990,70 @@ document.getElementById("btnRunPropose").onclick = async () => {
   await fetchItems();
 };
 
+function hasActiveYoutubeApiKey() {
+  const inlineKey = (document.getElementById("inpYtApiKey")?.value || "").trim();
+  return Boolean(state.hasYoutubeDataApi || inlineKey);
+}
+
+function syncYoutubeDescButtonState() {
+  const btnYt = document.getElementById("btnFetchYtDesc");
+  if (!btnYt) return;
+  if (hasActiveYoutubeApiKey()) {
+    state.ytDescBatchLimit = 50;
+    btnYt.textContent = "📥 YT Desc (50 · API)";
+    btnYt.title = "Fetch missing YouTube descriptions in 50-video batches via official YouTube Data API v3 (zero yt-dlp scraping)";
+  } else {
+    state.ytDescBatchLimit = 15;
+    btnYt.textContent = "📥 YT Desc (15 · yt-dlp)";
+    btnYt.title = "YOUTUBE_API_KEY is unset — falling back to yt-dlp (can trigger YouTube IP bot checks). Set YOUTUBE_API_KEY or ~/.config/lindycollection/config.yaml for 50-video official API batches.";
+  }
+}
+
+document.getElementById("inpYtApiKey").addEventListener("input", (e) => {
+  const val = e.target.value.trim();
+  try {
+    if (val) sessionStorage.setItem("lc_studio_yt_api_key", val);
+    else sessionStorage.removeItem("lc_studio_yt_api_key");
+  } catch (_) {}
+  syncYoutubeDescButtonState();
+});
+
+document.getElementById("btnDismissYtApiReminder").onclick = () => {
+  document.getElementById("ytApiKeyReminder").hidden = true;
+  try { sessionStorage.setItem("lc_dismiss_yt_api_reminder", "1"); } catch (_) {}
+};
+
 document.getElementById("btnFetchYtDesc").onclick = async () => {
   const btn = document.getElementById("btnFetchYtDesc");
+  const inlineYtKey = (document.getElementById("inpYtApiKey")?.value || "").trim();
+  const useApi = hasActiveYoutubeApiKey();
+  const lim = useApi ? 50 : 15;
   btn.disabled = true; btn.textContent = "⏳ Fetching YT…";
   try {
-    const res = await api("/api/fetch-yt", "POST", { event_id: state.event || null, limit: 15 });
-    const ckNote = res.cookies_used ? ` using ${res.cookies_used}` : "";
-    showBanner(`Cached ${res.fetched} YouTube description(s)${ckNote} (auto-upgraded ${res.auto_upgraded} clip(s)).`);
+    const payload = { event_id: state.event || null, limit: lim };
+    if (inlineYtKey) payload.youtube_api_key = inlineYtKey;
+    const res = await api("/api/fetch-yt", "POST", payload);
+    const srcNote = res.source === "youtube_data_api"
+      ? " via YouTube Data API v3"
+      : (res.cookies_used ? ` using ${res.cookies_used}` : "");
+    if (res.source === "youtube_data_api" && inlineYtKey) {
+      document.getElementById("ytApiKeyReminder").hidden = true;
+    }
+    if (res.rate_limited) {
+      document.getElementById("ytApiKeyReminder").hidden = false;
+      showBanner(
+        `⚠ YouTube rate-limited yt-dlp after caching ${res.fetched} description(s). ` +
+        `Circuit breaker stopped remaining checks — configure YOUTUBE_API_KEY above to fetch descriptions via official API without bot flags.`
+      );
+    } else {
+      showBanner(`Cached ${res.fetched} YouTube description(s)${srcNote} (auto-upgraded ${res.auto_upgraded} clip(s)).`);
+    }
     await fetchItems();
   } catch (err) {
     showBanner("YT description fetch error: " + err.message);
   } finally {
-    btn.disabled = false; btn.textContent = "📥 YT Desc (15)";
+    btn.disabled = false;
+    syncYoutubeDescButtonState();
   }
 };
 
@@ -3009,6 +3132,26 @@ async function init() {
     bLbl.textContent = data.local_backups_count > 0
       ? `💾 ${data.local_backups_count} local videos`
       : "⚠ 0 local ./backup/ videos";
+    if (data.backup_dir) {
+      bLbl.title = data.local_backups_count > 0
+        ? `Streaming local backups from ${data.backup_dir}`
+        : `No videos found in ${data.backup_dir} (pass --backup-dir or set LINDY_BACKUP_DIR)`;
+    }
+  }
+  state.hasYoutubeDataApi = Boolean(data.youtube_data_api_enabled);
+  try {
+    const savedSessionKey = sessionStorage.getItem("lc_studio_yt_api_key") || "";
+    if (savedSessionKey && !state.hasYoutubeDataApi) {
+      const inpYt = document.getElementById("inpYtApiKey");
+      if (inpYt) inpYt.value = savedSessionKey;
+    }
+  } catch (_) {}
+  syncYoutubeDescButtonState();
+  const remEl = document.getElementById("ytApiKeyReminder");
+  if (remEl) {
+    let dismissed = false;
+    try { dismissed = sessionStorage.getItem("lc_dismiss_yt_api_reminder") === "1"; } catch (_) {}
+    remEl.hidden = Boolean(hasActiveYoutubeApiKey() || dismissed || data.youtube_data_api_disabled);
   }
   const selEv = document.getElementById("selEvent");
   selEv.innerHTML = `<option value="">All Events (${data.total_clips} clips)</option>` +
@@ -4153,12 +4296,35 @@ _JOB_MANAGER_INIT_LOCK = threading.Lock()
 class StudioHandler(BaseHTTPRequestHandler):
     db_path: Path = DEFAULT_SQLITE_PATH
     repo_root: Path = REPO_ROOT
+    backup_dir: Path | None = None
     initial_topic: str = "people"
     initial_event: str = ""
     auth_token: str | None = None
     cookies_path: Path | None = None
     use_default_cookies: bool = True
+    youtube_api_key: str | None = None
+    use_youtube_api: bool = True
+    yt_dlp_sleep_sec: float = 1.5
     job_manager: EscalationJobManager | None = None
+
+    def _effective_backup_dir(self) -> Path:
+        return resolve_backup_dir(self.repo_root, self.backup_dir)
+
+    def _local_cors_origin(self) -> str | None:
+        origin = (self.headers.get("Origin") or "").strip()
+        return origin if is_allowed_local_cors_origin(origin) else None
+
+    def _is_backup_media_authorized(self, qs: dict[str, list[str]]) -> bool:
+        if self._is_authenticated():
+            return True
+        client_ip = (self.client_address[0] or "").strip()
+        if client_ip in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+            return True
+        if self.auth_token and "token" in qs:
+            provided = (qs["token"][0] or "").strip()
+            if provided and hmac.compare_digest(provided, self.auth_token):
+                return True
+        return False
 
     @classmethod
     def _get_job_manager(cls) -> EscalationJobManager:
@@ -4216,7 +4382,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(n).decode("utf-8")) if n > 0 else {}
 
     def _serve_backup_video(self, conn: sqlite3.Connection, clip_id: str, *, head_only: bool = False) -> None:
-        """Stream `./backup/<file>` with HTTP 206 Partial Content byte-range support."""
+        """Stream `./backup/<file>` (or configured/worktree backup dir) with HTTP 206 byte-range support."""
         row = conn.execute(
             "SELECT youtube_id, clip_path, local_backup_relpath FROM clips WHERE clip_id = ?",
             (clip_id,),
@@ -4225,11 +4391,12 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._send_json({"error": f"Unknown clip {clip_id!r}."}, status=404)
             return
 
+        eff_backup_dir = self._effective_backup_dir()
         root_resolved = self.repo_root.resolve()
         rel_path = str(row["local_backup_relpath"] or "").strip()
-        abs_file = (root_resolved / rel_path).resolve() if rel_path else None
-        if abs_file is None or not abs_file.is_relative_to(root_resolved) or not abs_file.is_file():
-            live_backups = scan_local_backups(root_resolved / "backup")
+        abs_file = resolve_backup_media_path(rel_path, repo_root=self.repo_root, backup_dir=eff_backup_dir)
+        if abs_file is None:
+            live_backups = scan_local_backups(eff_backup_dir, repo_root=self.repo_root)
             media_key = str(row["youtube_id"] or "").strip()
             if not media_key and row["clip_path"]:
                 md_file = (root_resolved / str(row["clip_path"])).resolve()
@@ -4240,8 +4407,8 @@ class StudioHandler(BaseHTTPRequestHandler):
             if not rel_path:
                 self._send_json({"error": f"No local ./backup/ file found for clip {clip_id!r}."}, status=404)
                 return
-            abs_file = (root_resolved / rel_path).resolve()
-            if not abs_file.is_relative_to(root_resolved) or not abs_file.is_file():
+            abs_file = resolve_backup_media_path(rel_path, repo_root=self.repo_root, backup_dir=eff_backup_dir)
+            if abs_file is None:
                 self._send_json({"error": f"Backup file missing on disk for {clip_id!r}."}, status=404)
                 return
             with conn:
@@ -4250,68 +4417,49 @@ class StudioHandler(BaseHTTPRequestHandler):
                     (rel_path, now_utc_iso(), clip_id),
                 )
 
-        total_size = abs_file.stat().st_size
-        mime_type = guess_video_mime_type(abs_file)
-        range_hdr = (self.headers.get("Range") or "").strip()
+        stream_media_file_http(self, abs_file, head_only=head_only, cors_origin=self._local_cors_origin())
 
-        start = 0
-        end = total_size - 1
-        is_partial = False
-
-        if range_hdr.startswith("bytes=") and total_size > 0:
-            spec = range_hdr[len("bytes=") :].split(",", 1)[0].strip()
-            if "-" in spec:
-                raw_s, raw_e = spec.split("-", 1)
-                try:
-                    if raw_s == "":
-                        suffix_len = int(raw_e)
-                        start = max(0, total_size - suffix_len)
-                        end = total_size - 1
-                    else:
-                        start = int(raw_s)
-                        end = int(raw_e) if raw_e else (total_size - 1)
-                        end = min(end, total_size - 1)
-                    is_partial = True
-                except ValueError:
-                    is_partial = False
-
-        if total_size > 0 and (start < 0 or start >= total_size or start > end):
-            self.send_response(416)
-            self.send_header("Content-Range", f"bytes */{total_size}")
-            self.send_header("Content-Length", "0")
+    def _serve_backup_by_media_id(self, media_id: str, *, head_only: bool = False) -> None:
+        """Stream a local backup file directly by YouTube/Instagram media ID (used by localhost:4000 preview)."""
+        eff_backup_dir = self._effective_backup_dir()
+        by_id = index_backup_files_by_id(eff_backup_dir)
+        target = by_id.get(media_id)
+        cors = self._local_cors_origin()
+        if target is None or not target.is_relative_to(eff_backup_dir) or not target.is_file():
+            raw = json.dumps({"error": f"No local backup found for {media_id!r}."}).encode("utf-8")
+            self.send_response(404)
+            if cors:
+                self.send_header("Access-Control-Allow-Origin", cors)
+                self.send_header("Vary", "Origin")
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
+            if not head_only:
+                self.wfile.write(raw)
             return
+        stream_media_file_http(self, target, head_only=head_only, cors_origin=cors)
 
-        chunk_len = (end - start + 1) if total_size > 0 else 0
-        self.send_response(206 if is_partial else 200)
-        self.send_header("Content-Type", mime_type)
-        self.send_header("Accept-Ranges", "bytes")
-        if is_partial:
-            self.send_header("Content-Range", f"bytes {start}-{end}/{total_size}")
-        self.send_header("Content-Length", str(chunk_len))
-        self.send_header("Cache-Control", "private, max-age=3600")
+    def do_OPTIONS(self) -> None:
+        cors = self._local_cors_origin()
+        self.send_response(204)
+        if cors:
+            self.send_header("Access-Control-Allow-Origin", cors)
+            self.send_header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Range, Content-Type, X-Studio-Token")
+            self.send_header("Vary", "Origin")
         self.end_headers()
-
-        if head_only or chunk_len <= 0:
-            return
-
-        remaining = chunk_len
-        buf_size = 64 * 1024
-        try:
-            with abs_file.open("rb") as fh:
-                fh.seek(start)
-                while remaining > 0:
-                    data = fh.read(min(buf_size, remaining))
-                    if not data:
-                        break
-                    self.wfile.write(data)
-                    remaining -= len(data)
-        except (BrokenPipeError, ConnectionResetError):
-            # Normal when HTML5 <video> aborts an open byte-range request while scrubbing
-            return
 
     def do_HEAD(self) -> None:
         parsed = urlparse(self.path)
+        qs = parse_qs(parsed.query)
+        if parsed.path.startswith("/api/backup-by-yt/"):
+            if not self._is_backup_media_authorized(qs):
+                self.send_response(401)
+                self.end_headers()
+                return
+            media_id = unquote(parsed.path[len("/api/backup-by-yt/") :].strip("/"))
+            self._serve_backup_by_media_id(media_id, head_only=True)
+            return
         if not self._is_authenticated():
             self.send_response(401)
             self.end_headers()
@@ -4343,6 +4491,40 @@ class StudioHandler(BaseHTTPRequestHandler):
                 )
                 self.end_headers()
                 return
+
+        if parsed.path == "/api/backup-index":
+            if not self._is_backup_media_authorized(qs):
+                self._send_json({"error": "Unauthorized"}, status=401)
+                return
+            eff_backup_dir = self._effective_backup_dir()
+            by_id = index_backup_files_by_id(eff_backup_dir)
+            cors = self._local_cors_origin()
+            raw = json.dumps(
+                {
+                    "ok": True,
+                    "backup_dir": str(eff_backup_dir),
+                    "count": len(by_id),
+                    "backups": {k: v.suffix.lower() for k, v in sorted(by_id.items())},
+                },
+                ensure_ascii=False,
+            ).encode("utf-8")
+            self.send_response(200)
+            if cors:
+                self.send_header("Access-Control-Allow-Origin", cors)
+                self.send_header("Vary", "Origin")
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
+        if parsed.path.startswith("/api/backup-by-yt/"):
+            if not self._is_backup_media_authorized(qs):
+                self._send_json({"error": "Unauthorized"}, status=401)
+                return
+            media_id = unquote(parsed.path[len("/api/backup-by-yt/") :].strip("/"))
+            self._serve_backup_by_media_id(media_id, head_only=False)
+            return
 
         if not self._is_authenticated():
             if parsed.path.startswith("/api/"):
@@ -4401,6 +4583,10 @@ class StudioHandler(BaseHTTPRequestHandler):
                             for cid, meta in sorted((ks.catalog.get(col) or {}).items())
                         ]
 
+                eff_backup_dir = self._effective_backup_dir()
+                has_yt_api = bool(
+                    self.use_youtube_api and resolve_youtube_api_key(self.youtube_api_key)
+                )
                 ev_rows = conn.execute(
                     "SELECT event_id, COUNT(*) AS cnt FROM clips WHERE event_id IS NOT NULL GROUP BY event_id ORDER BY cnt DESC, event_id ASC"
                 ).fetchall()
@@ -4409,7 +4595,10 @@ class StudioHandler(BaseHTTPRequestHandler):
                         "topics_meta": TOPIC_META,
                         "catalog_by_topic": cat_by_topic,
                         "total_clips": len(all_clips),
-                        "local_backups_count": len(scan_local_backups(self.repo_root / "backup")),
+                        "local_backups_count": len(scan_local_backups(eff_backup_dir, repo_root=self.repo_root)),
+                        "backup_dir": str(eff_backup_dir),
+                        "youtube_data_api_enabled": has_yt_api,
+                        "youtube_data_api_disabled": not self.use_youtube_api,
                         "events": [{"event_id": r["event_id"], "count": r["cnt"]} for r in ev_rows],
                         "initial_topic": self.initial_topic,
                         "initial_event": self.initial_event,
@@ -4489,7 +4678,16 @@ class StudioHandler(BaseHTTPRequestHandler):
                 ks = load_knowledge_store(self.repo_root)
                 queued_stubs_by_col = _collect_queued_stubs_by_col(conn, ks)
                 queued_stubs = queued_stubs_by_col.get(topic, {})
-                live_backups = scan_local_backups(self.repo_root / "backup")
+                eff_backup_dir = self._effective_backup_dir()
+                live_backups = scan_local_backups(eff_backup_dir, repo_root=self.repo_root)
+
+                def _resolve_item_backup(raw_b_rel: str | None, yt_id: str | None) -> tuple[bool, str]:
+                    b_rel_cand = str(raw_b_rel or "").strip()
+                    abs_b = resolve_backup_media_path(b_rel_cand, repo_root=self.repo_root, backup_dir=eff_backup_dir)
+                    if abs_b is None and yt_id:
+                        b_rel_cand = live_backups.get(yt_id, "")
+                        abs_b = resolve_backup_media_path(b_rel_cand, repo_root=self.repo_root, backup_dir=eff_backup_dir)
+                    return (True, abs_b.suffix.lower()) if abs_b is not None else (False, "")
 
                 items: list[dict[str, Any]] = []
                 if view == "in_process":
@@ -4526,10 +4724,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                                     sig = normalize_music_signals(sig, ks)
                                 if r["decision"] == "pending":
                                     sig = _augment_live_close_matches(eff, sig, ks, queued_stubs_by_col, j_top)
-                                b_rel = str(r["local_backup_relpath"] or "").strip()
-                                if (not b_rel or not (self.repo_root / b_rel).is_file()) and r["youtube_id"]:
-                                    b_rel = live_backups.get(r["youtube_id"], "")
-                                b_ok = bool(b_rel) and (self.repo_root / b_rel).is_file()
+                                b_ok, b_ext = _resolve_item_backup(r["local_backup_relpath"], r["youtube_id"])
                                 items.append(
                                     {
                                         "row_key": f"job:{j['job_id']}:{r['proposal_key']}",
@@ -4539,7 +4734,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                                         "job_info": j,
                                         "youtube_id": r["youtube_id"],
                                         "has_local_backup": b_ok,
-                                        "local_backup_ext": Path(b_rel).suffix.lower() if b_ok else "",
+                                        "local_backup_ext": b_ext,
                                         "title": r["title"],
                                         "event_id": r["event_id"],
                                         "structural_scope": r["structural_scope"],
@@ -4581,10 +4776,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                                         if m_segs:
                                             direct_eff = normalize_music_payload({**direct_eff, "segments": m_segs}, ks)
                                             direct_scope = "multi_segment"
-                                b_rel = str(c_row["local_backup_relpath"] or "").strip()
-                                if (not b_rel or not (self.repo_root / b_rel).is_file()) and c_row["youtube_id"]:
-                                    b_rel = live_backups.get(c_row["youtube_id"], "")
-                                b_ok = bool(b_rel) and (self.repo_root / b_rel).is_file()
+                                b_ok, b_ext = _resolve_item_backup(c_row["local_backup_relpath"], c_row["youtube_id"])
                                 items.append(
                                     {
                                         "row_key": f"job:{j['job_id']}:direct:{j_cid}:{j_top}",
@@ -4594,7 +4786,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                                         "job_info": j,
                                         "youtube_id": c_row["youtube_id"],
                                         "has_local_backup": b_ok,
-                                        "local_backup_ext": Path(b_rel).suffix.lower() if b_ok else "",
+                                        "local_backup_ext": b_ext,
                                         "title": c_row["title"],
                                         "event_id": c_row["event_id"],
                                         "structural_scope": c_row["structural_scope"],
@@ -4638,10 +4830,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                                 if m_segs:
                                     direct_eff = normalize_music_payload({**direct_eff, "segments": m_segs}, ks)
                                     direct_scope = "multi_segment"
-                        b_rel = str(r["local_backup_relpath"] or "").strip()
-                        if (not b_rel or not (self.repo_root / b_rel).is_file()) and r["youtube_id"]:
-                            b_rel = live_backups.get(r["youtube_id"], "")
-                        b_ok = bool(b_rel) and (self.repo_root / b_rel).is_file()
+                        b_ok, b_ext = _resolve_item_backup(r["local_backup_relpath"], r["youtube_id"])
                         items.append(
                             {
                                 "row_key": f"direct:{r['clip_id']}:{topic}",
@@ -4649,7 +4838,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                                 "clip_id": r["clip_id"],
                                 "youtube_id": r["youtube_id"],
                                 "has_local_backup": b_ok,
-                                "local_backup_ext": Path(b_rel).suffix.lower() if b_ok else "",
+                                "local_backup_ext": b_ext,
                                 "title": r["title"],
                                 "event_id": r["event_id"],
                                 "structural_scope": r["structural_scope"],
@@ -4696,10 +4885,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                             sig = normalize_music_signals(sig, ks)
                         if r["decision"] == "pending":
                             sig = _augment_live_close_matches(eff, sig, ks, queued_stubs_by_col, topic)
-                        b_rel = str(r["local_backup_relpath"] or "").strip()
-                        if (not b_rel or not (self.repo_root / b_rel).is_file()) and r["youtube_id"]:
-                            b_rel = live_backups.get(r["youtube_id"], "")
-                        b_ok = bool(b_rel) and (self.repo_root / b_rel).is_file()
+                        b_ok, b_ext = _resolve_item_backup(r["local_backup_relpath"], r["youtube_id"])
                         items.append(
                             {
                                 "row_key": r["proposal_key"],
@@ -4707,7 +4893,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                                 "clip_id": r["clip_id"],
                                 "youtube_id": r["youtube_id"],
                                 "has_local_backup": b_ok,
-                                "local_backup_ext": Path(b_rel).suffix.lower() if b_ok else "",
+                                "local_backup_ext": b_ext,
                                 "title": r["title"],
                                 "event_id": r["event_id"],
                                 "structural_scope": r["structural_scope"],
@@ -4757,7 +4943,13 @@ class StudioHandler(BaseHTTPRequestHandler):
 
             if parsed.path == "/api/fetch-yt":
                 ev_id = body.get("event_id") or None
-                lim = max(1, int(body.get("limit") or 15))
+                eff_yt_api_key = (
+                    resolve_youtube_api_key(body.get("youtube_api_key") or self.youtube_api_key)
+                    if self.use_youtube_api
+                    else None
+                )
+                default_lim = 50 if eff_yt_api_key else 15
+                lim = max(1, int(body.get("limit") or default_lim))
                 eff_cookies = resolve_yt_cookies_path(
                     self.cookies_path,
                     use_default=self.use_default_cookies,
@@ -4777,34 +4969,90 @@ class StudioHandler(BaseHTTPRequestHandler):
 
                 fetched = 0
                 errors: list[str] = []
-                for row_yt in targets:
-                    info, err = fetch_yt_description(
-                        row_yt["youtube_id"],
-                        cookies_path=eff_cookies,
-                        repo_root=self.repo_root,
-                    )
-                    if err == "missing_yt_dlp":
-                        raise RuntimeError("yt-dlp not found on server (activate lcvenv or install yt-dlp).")
-                    if info is None:
-                        errors.append(f"{row_yt['clip_id']}: {err}")
-                        continue
-                    with conn:
-                        conn.execute(
-                            """
-                            INSERT OR REPLACE INTO yt_metadata (
-                                youtube_id, description, duration_sec, channel, chapters_json, fetched_at
-                            ) VALUES (?, ?, ?, ?, ?, ?)
-                            """,
-                            (
-                                row_yt["youtube_id"],
-                                info["description"],
-                                info["duration_sec"],
-                                info["channel"],
-                                json.dumps(info["chapters"]),
-                                now_utc_iso(),
-                            ),
+                source_used = "yt_dlp"
+                rate_limited = False
+                pending_rows = list(targets)
+
+                if eff_yt_api_key and pending_rows:
+                    try:
+                        batch_map = fetch_youtube_videos_batch(
+                            [row_yt["youtube_id"] for row_yt in pending_rows],
+                            eff_yt_api_key,
                         )
-                    fetched += 1
+                        source_used = "youtube_data_api"
+                        with conn:
+                            for row_yt in pending_rows:
+                                info = batch_map.get(row_yt["youtube_id"])
+                                if info is None:
+                                    errors.append(
+                                        f"{row_yt['clip_id']}: private or unavailable via YouTube Data API v3"
+                                    )
+                                    continue
+                                conn.execute(
+                                    """
+                                    INSERT OR REPLACE INTO yt_metadata (
+                                        youtube_id, description, duration_sec, channel, chapters_json, fetched_at
+                                    ) VALUES (?, ?, ?, ?, ?, ?)
+                                    """,
+                                    (
+                                        row_yt["youtube_id"],
+                                        info["description"],
+                                        info["duration_sec"],
+                                        info["channel"],
+                                        json.dumps(info["chapters"]),
+                                        now_utc_iso(),
+                                    ),
+                                )
+                                fetched += 1
+                        pending_rows = []
+                    except YouTubeApiError as api_exc:
+                        errors.append(f"YouTube Data API v3 fallback: {api_exc}")
+
+                if pending_rows:
+                    is_live_yt_dlp = (fetch_yt_description is _DEFAULT_FETCH_YT_DESCRIPTION)
+                    for idx_yt, row_yt in enumerate(pending_rows, 1):
+                        if idx_yt > 1 and is_live_yt_dlp and self.yt_dlp_sleep_sec > 0:
+                            time.sleep(self.yt_dlp_sleep_sec)
+                        if is_live_yt_dlp:
+                            info, err = fetch_yt_description(
+                                row_yt["youtube_id"],
+                                cookies_path=eff_cookies,
+                                repo_root=self.repo_root,
+                                use_youtube_api=False,
+                            )
+                        else:
+                            info, err = fetch_yt_description(
+                                row_yt["youtube_id"],
+                                cookies_path=eff_cookies,
+                                repo_root=self.repo_root,
+                            )
+                        if err == "missing_yt_dlp":
+                            raise RuntimeError(
+                                "yt-dlp not found on server (set YOUTUBE_API_KEY, activate lcvenv, or install yt-dlp)."
+                            )
+                        if info is None:
+                            errors.append(f"{row_yt['clip_id']}: {err}")
+                            if is_youtube_rate_limit_error(err or ""):
+                                rate_limited = True
+                                break
+                            continue
+                        with conn:
+                            conn.execute(
+                                """
+                                INSERT OR REPLACE INTO yt_metadata (
+                                    youtube_id, description, duration_sec, channel, chapters_json, fetched_at
+                                ) VALUES (?, ?, ?, ?, ?, ?)
+                                """,
+                                (
+                                    row_yt["youtube_id"],
+                                    info["description"],
+                                    info["duration_sec"],
+                                    info["channel"],
+                                    json.dumps(info["chapters"]),
+                                    now_utc_iso(),
+                                ),
+                            )
+                        fetched += 1
 
                 upgraded = (
                     _refresh_pending_people_siblings(conn, self.repo_root)
@@ -4815,7 +5063,9 @@ class StudioHandler(BaseHTTPRequestHandler):
                         "ok": True,
                         "fetched": fetched,
                         "remaining_checked": len(targets),
-                        "cookies_used": str(eff_cookies) if eff_cookies else None,
+                        "source": source_used,
+                        "rate_limited": rate_limited,
+                        "cookies_used": str(eff_cookies) if (eff_cookies and source_used == "yt_dlp") else None,
                         "auto_upgraded": upgraded,
                         "errors": errors[:5],
                     }
@@ -5421,6 +5671,7 @@ def serve_review_studio(
     *,
     db_path: Path = DEFAULT_SQLITE_PATH,
     repo_root: Path = REPO_ROOT,
+    backup_dir: Path | None = None,
     host: str = "127.0.0.1",
     port: int = 8765,
     lan_mode: bool = False,
@@ -5431,6 +5682,8 @@ def serve_review_studio(
     open_browser: bool = False,
     cookies_path: Path | None = None,
     use_default_cookies: bool = True,
+    youtube_api_key: str | None = None,
+    use_youtube_api: bool = True,
 ) -> int:
     bind_host = "0.0.0.0" if (lan_mode and is_loopback_host(host)) else host
     use_auth = (not is_loopback_host(bind_host)) if require_auth is None else require_auth
@@ -5438,9 +5691,11 @@ def serve_review_studio(
     eff_cookies = cookies_path if cookies_path is not None else (
         resolve_yt_cookies_path(None, use_default=True) if use_default_cookies else None
     )
+    eff_backup_dir = resolve_backup_dir(repo_root, backup_dir)
+    eff_yt_api_key = resolve_youtube_api_key(youtube_api_key) if use_youtube_api else None
 
     conn = open_workspace_db(db_path)
-    sync_workspace(conn, repo_root)
+    sync_workspace(conn, repo_root, backup_dir=eff_backup_dir)
     conn.close()
 
     class BoundHandler(StudioHandler):
@@ -5448,11 +5703,14 @@ def serve_review_studio(
 
     BoundHandler.db_path = db_path
     BoundHandler.repo_root = repo_root
+    BoundHandler.backup_dir = eff_backup_dir
     BoundHandler.initial_topic = initial_topic if initial_topic in TOPICS else "people"
     BoundHandler.initial_event = initial_event or ""
     BoundHandler.auth_token = token
     BoundHandler.cookies_path = eff_cookies
     BoundHandler.use_default_cookies = use_default_cookies
+    BoundHandler.youtube_api_key = youtube_api_key
+    BoundHandler.use_youtube_api = use_youtube_api
 
     server = ThreadingHTTPServer((bind_host, port), BoundHandler)
     if use_auth:
@@ -5466,10 +5724,18 @@ def serve_review_studio(
         print(f"Lindy Collection Multi-Topic Tagging Studio running at: {url}")
         if open_browser:
             webbrowser.open(url)
-    local_backup_total = len(scan_local_backups(repo_root / "backup"))
-    print(f"Local ./backup/ videos indexed: {local_backup_total} ({repo_root / 'backup'})")
-    if eff_cookies:
-        print(f"Server-side yt-dlp metadata cookies: {eff_cookies}")
+    local_backup_total = len(scan_local_backups(eff_backup_dir, repo_root=repo_root))
+    print(f"Local backup videos indexed: {local_backup_total} ({eff_backup_dir})")
+    if eff_yt_api_key:
+        print("Server-side YouTube metadata source: official YouTube Data API v3 (50 videos/request)")
+    else:
+        if eff_cookies:
+            print(f"Server-side yt-dlp metadata cookies: {eff_cookies}")
+        if use_youtube_api:
+            print(
+                "Tip: YOUTUBE_API_KEY is not set — configure YOUTUBE_API_KEY or ~/.config/lindycollection/config.yaml "
+                "(https://developers.google.com/youtube/v3/getting-started) to fetch YouTube descriptions via official API without yt-dlp bot flags."
+            )
     print("Every decision saves immediately to .tagging/workspace.sqlite3. Press Ctrl+C to stop.")
     try:
         server.serve_forever()

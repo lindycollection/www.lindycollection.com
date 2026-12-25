@@ -60,6 +60,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("-t", "--clip-type", choices=VALID_CLIP_TYPES, default=None)
     parser.add_argument("-m", "--meta", action="append", default=[], metavar="KEY=VALUE")
+    parser.add_argument(
+        "--youtube-api-key",
+        default=None,
+        help="Optional YouTube Data API v3 key override (defaults to YOUTUBE_API_KEY env var if set)",
+    )
+    parser.add_argument(
+        "--no-youtube-api",
+        action="store_true",
+        help="Disable official YouTube Data API v3 lookup and force yt-dlp",
+    )
     parser.add_argument("-n", "--dry-run", action="store_true", help="Print metadata without writing")
     parser.add_argument("-y", "--yes", action="store_true", help="Run non-interactively")
     parser.add_argument("--root-dir", type=Path, default=REPO_ROOT, help=argparse.SUPPRESS)
@@ -70,7 +80,11 @@ def main(argv: list[str] | None = None) -> int:
         extra_meta = parse_meta_pairs(args.meta)
         people_list = parse_person_specs(args.person)
         raw_source = args.clip_id or input("Please enter a YouTube ID/URL or Instagram Post/Reel URL: ").strip()
-        media = fetch_clip_metadata(raw_source)
+        media = fetch_clip_metadata(
+            raw_source,
+            youtube_api_key=args.youtube_api_key,
+            use_youtube_api=not args.no_youtube_api,
+        )
     except (ValueError, RuntimeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

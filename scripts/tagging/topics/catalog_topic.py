@@ -8,6 +8,7 @@ import re
 from typing import Any
 
 from scripts.tagging import TOPIC_META
+from scripts.tagging.db import resolve_backup_media_path
 from scripts.tagging.gemini import GeminiValidator
 from scripts.tagging.knowledge import KnowledgeStore, normalize_ascii, slugify_id
 from scripts.tagging.topics import ProposalDraft, format_mmss
@@ -74,7 +75,7 @@ def propose_catalog_topic_for_clip(
     if gemini is None:
         raise ValueError("GeminiValidator is required for --escalate video.")
 
-    local_vid = (repo_root / clip_row["local_backup_relpath"]) if clip_row.get("local_backup_relpath") else None
+    local_vid = resolve_backup_media_path(clip_row.get("local_backup_relpath"), repo_root=repo_root)
     cat_json = json.dumps(
         [{"id": k, "title": v["title"], "hint": v["body_excerpt"]} for k, v in sorted(catalog.items())],
         ensure_ascii=False,
