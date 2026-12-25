@@ -33,18 +33,48 @@ def sanitize_approved_payload(raw_payload: dict[str, Any]) -> dict[str, Any]:
     cleaned: dict[str, Any] = {}
     if isinstance(raw_payload.get("global"), dict) and raw_payload["global"]:
         cleaned["global"] = dict(raw_payload["global"])
+    if raw_payload.get("replace_global_tags"):
+        cleaned["replace_global_tags"] = True
+    if raw_payload.get("replace_existing_segments"):
+        cleaned["replace_existing_segments"] = True
+    if isinstance(raw_payload.get("rejected_existing_ids"), list) and raw_payload["rejected_existing_ids"]:
+        cleaned["rejected_existing_ids"] = [str(x) for x in raw_payload["rejected_existing_ids"] if str(x)]
     if isinstance(raw_payload.get("review_status"), dict) and raw_payload["review_status"]:
         cleaned["review_status"] = dict(raw_payload["review_status"])
     if isinstance(raw_payload.get("new_stubs"), list):
-        stubs = [
-            {
-                "collection": st["collection"],
+        stubs: list[dict[str, Any]] = []
+        for st in raw_payload["new_stubs"]:
+            if not isinstance(st, dict) or not st.get("collection") or not (st.get("id") or st.get("title")):
+                continue
+            col = str(st["collection"]).strip()
+            s_clean: dict[str, Any] = {
+                "collection": col,
                 "id": st.get("id") or st.get("title"),
                 "title": st.get("title") or st.get("id"),
             }
-            for st in raw_payload["new_stubs"]
-            if isinstance(st, dict) and st.get("collection") and (st.get("id") or st.get("title"))
-        ]
+            if col == "bands" and isinstance(st.get("people"), list):
+                clean_ppl: list[Any] = []
+                for p in st["people"]:
+                    if isinstance(p, str) and p.strip():
+                        clean_ppl.append(p.strip())
+                    elif isinstance(p, dict):
+                        pid = str(p.get("id") or p.get("person") or "").strip()
+                        if not pid:
+                            continue
+                        p_obj: dict[str, str] = {"id": pid}
+                        if p.get("role") and str(p["role"]).strip():
+                            p_obj["role"] = str(p["role"]).strip()
+                        clean_ppl.append(p_obj)
+                if clean_ppl:
+                    s_clean["people"] = clean_ppl
+            elif col == "people":
+                if "historical_figure" in st and isinstance(st["historical_figure"], bool):
+                    s_clean["historical_figure"] = st["historical_figure"]
+                if isinstance(st.get("categories"), list):
+                    cats = [str(c).strip() for c in st["categories"] if str(c).strip()]
+                    if cats:
+                        s_clean["categories"] = cats
+            stubs.append(s_clean)
         if stubs:
             cleaned["new_stubs"] = stubs
     if isinstance(raw_payload.get("segments"), list):
@@ -55,7 +85,20 @@ def sanitize_approved_payload(raw_payload: dict[str, Any]) -> dict[str, Any]:
             s_copy = {
                 k: v
                 for k, v in seg.items()
-                if k in ("id", "start_time", "end_time", "people", "aerials", "jazz", "routines", "historical_clips", "events")
+                if k
+                in (
+                    "id",
+                    "start_time",
+                    "end_time",
+                    "people",
+                    "aerials",
+                    "jazz",
+                    "routines",
+                    "historical_clips",
+                    "events",
+                    "song",
+                    "performers",
+                )
             }
             if seg.get("human_description"):
                 s_copy["description"] = str(seg["human_description"]).strip()
@@ -111,6 +154,7 @@ def apply_approved_proposals(
     }
 
     grouped: OrderedDict[str, tuple[dict[str, Any], list[str]]] = OrderedDict()
+    music_ks: Any = None
     for row in rows:
         clip_path = row["clip_path"]
         raw_p = (
@@ -118,8 +162,15 @@ def apply_approved_proposals(
             if row["decision"] == "revised" and row["revised_payload_json"]
             else json.loads(row["proposed_payload_json"])
         )
-        eff = sanitize_approved_payload(raw_p)
         topic = row["topic"]
+        if topic == "music":
+            if music_ks is None:
+                from scripts.tagging.knowledge import load_knowledge_store
+                from scripts.tagging.topics.music import normalize_music_payload
+
+                music_ks = load_knowledge_store(repo_root)
+            raw_p = normalize_music_payload(raw_p, music_ks)
+        eff = sanitize_approved_payload(raw_p)
         target_rs = str(row["proposed_review_status"] or "complete").strip().lower()
         if (row["clip_id"], topic) in pending_pairs and target_rs == "complete":
             target_rs = "partial"
@@ -142,22 +193,50 @@ def apply_approved_proposals(
         for seg in eff.get("segments") or []:
             merged["segments"].append(seg)
 
-        seen_stubs = {(s["collection"], s["id"]) for s in merged["new_stubs"]}
+        if eff.get("rejected_existing_ids"):
+            rej_cur = list(merged.get("rejected_existing_ids") or [])
+            for rid in eff["rejected_existing_ids"]:
+                if rid and rid not in rej_cur:
+                    rej_cur.append(rid)
+            if rej_cur:
+                merged["rejected_existing_ids"] = rej_cur
+
+        seen_stubs: dict[tuple[str, str], dict[str, Any]] = {
+            (s["collection"], s["id"]): s for s in merged["new_stubs"]
+        }
         for st in eff.get("new_stubs") or []:
             key = (st["collection"], st["id"])
             if key not in seen_stubs:
-                seen_stubs.add(key)
+                seen_stubs[key] = st
                 merged["new_stubs"].append(st)
+            else:
+                existing_st = seen_stubs[key]
+                if st.get("people") and isinstance(st["people"], list):
+                    cur_ppl = list(existing_st.get("people") or [])
+                    for mp in st["people"]:
+                        if mp not in cur_ppl:
+                            cur_ppl.append(mp)
+                    existing_st["people"] = cur_ppl
+                if st.get("categories") and isinstance(st["categories"], list):
+                    cur_cats = list(existing_st.get("categories") or [])
+                    for mc in st["categories"]:
+                        if mc not in cur_cats:
+                            cur_cats.append(mc)
+                    existing_st["categories"] = cur_cats
 
-        # Merge explicit payload review_status and row's target review_status
+        # Merge explicit payload review_status and row's target review_status,
+        # checking pending_pairs across all topics
         rs_incoming = dict(eff.get("review_status") or {})
         rs_incoming[topic] = target_rs
         for rk, rv in rs_incoming.items():
+            eff_rv = str(rv or "").strip().lower()
+            if eff_rv == "complete" and (row["clip_id"], rk) in pending_pairs:
+                eff_rv = "partial"
             prev_rv = merged["review_status"].get(rk)
             # If any window on this clip+topic downgraded to partial, preserve partial
-            if prev_rv == "partial" and rv == "complete":
+            if prev_rv == "partial" and eff_rv == "complete":
                 continue
-            merged["review_status"][rk] = rv
+            merged["review_status"][rk] = eff_rv
 
     parse_mod = load_parse_submission_module(repo_root)
     modified_clips: list[str] = []
@@ -168,7 +247,7 @@ def apply_approved_proposals(
     if dry_run:
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp_root = Path(tmpdir)
-            for col in ("_people", "_aerials", "_events", "_routines", "_jazz", "_historical_clips"):
+            for col in ("_people", "_aerials", "_events", "_routines", "_jazz", "_historical_clips", "_bands", "_songs"):
                 src_col = repo_root / col
                 if src_col.is_dir():
                     shutil.copytree(src_col, tmp_root / col)

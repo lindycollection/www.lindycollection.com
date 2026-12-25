@@ -193,6 +193,14 @@ def sync_workspace(conn: sqlite3.Connection, repo_root: Path = REPO_ROOT) -> dic
         row["clip_id"]: (row["frontmatter_sha256"], row["local_backup_relpath"], row["youtube_id"])
         for row in conn.execute("SELECT clip_id, frontmatter_sha256, local_backup_relpath, youtube_id FROM clips")
     }
+    topic_placeholders = ",".join("?" for _ in TOPICS)
+    existing_topic_counts = {
+        row["clip_id"]: int(row["cnt"])
+        for row in conn.execute(
+            f"SELECT clip_id, COUNT(*) AS cnt FROM clip_topic_status WHERE topic IN ({topic_placeholders}) GROUP BY clip_id",
+            TOPICS,
+        )
+    }
 
     seen_ids: set[str] = set()
     updated = 0
@@ -200,6 +208,8 @@ def sync_workspace(conn: sqlite3.Connection, repo_root: Path = REPO_ROOT) -> dic
     now_iso = now_utc_iso()
 
     with conn:
+        conn.execute(f"DELETE FROM clip_topic_status WHERE topic NOT IN ({topic_placeholders})", TOPICS)
+        conn.execute(f"DELETE FROM proposals WHERE topic NOT IN ({topic_placeholders})", TOPICS)
         if clips_dir.is_dir():
             for md_path in sorted(clips_dir.glob("*.md")):
                 if not is_valid_markdown_entry(md_path):
@@ -208,9 +218,9 @@ def sync_workspace(conn: sqlite3.Connection, repo_root: Path = REPO_ROOT) -> dic
                 sha = hashlib.sha256(raw_bytes).hexdigest()
                 clip_id = md_path.stem
 
-                # Skip full YAML parse when frontmatter SHA-256 matches, while still reconciling ./backup/ changes
+                # Skip full YAML parse when frontmatter SHA-256 matches and all TOPICS rows exist
                 prev = existing_hashes.get(clip_id)
-                if prev is not None and prev[0] == sha:
+                if prev is not None and prev[0] == sha and existing_topic_counts.get(clip_id, 0) == len(TOPICS):
                     prev_b_rel, prev_yt_id = prev[1], prev[2]
                     if prev_yt_id:
                         new_b_rel = backups.get(prev_yt_id)
@@ -290,13 +300,30 @@ def sync_workspace(conn: sqlite3.Connection, repo_root: Path = REPO_ROOT) -> dic
                             s_ev = str(extra_ev).strip()
                             if s_ev and s_ev not in whole_tags:
                                 whole_tags.append(s_ev)
+                        seg_cnt = sum(1 for s in segs if s.get("events"))
+                    elif topic == "music":
+                        whole_tags = []
+                        s_val = str(fm.get("song") or "").strip()
+                        if s_val:
+                            whole_tags.append(f"song:{s_val}")
+                        raw_perfs = fm.get("performers") or []
+                        if not isinstance(raw_perfs, list):
+                            raw_perfs = [raw_perfs]
+                        for pv in raw_perfs:
+                            ps = str(pv).strip()
+                            if ps:
+                                whole_tags.append(f"performer:{ps}")
+                        seg_cnt = sum(
+                            1
+                            for s in segs
+                            if str(s.get("song") or "").strip() or bool(s.get("performers"))
+                        )
                     else:
                         raw_list = fm.get(topic) or []
                         if not isinstance(raw_list, list):
                             raw_list = [raw_list]
                         whole_tags = [str(x).strip() for x in raw_list if str(x).strip()]
-
-                    seg_cnt = sum(1 for s in segs if s.get(topic))
+                        seg_cnt = sum(1 for s in segs if s.get(topic))
                     conn.execute(
                         """
                         INSERT INTO clip_topic_status (
@@ -317,7 +344,115 @@ def sync_workspace(conn: sqlite3.Connection, repo_root: Path = REPO_ROOT) -> dic
         for sid in stale_ids:
             conn.execute("DELETE FROM clips WHERE clip_id = ?", (sid,))
 
+    _migrate_legacy_music_proposals(conn, repo_root)
+
     return {"total": len(seen_ids), "updated": updated, "unchanged": unchanged, "removed": removed}
+
+
+def _migrate_legacy_music_proposals(conn: sqlite3.Connection, repo_root: Path) -> int:
+    """
+    Normalize unapplied `topic='music'` proposal rows that still carry pre-refactor `band`/`bands`
+    keys or stale `bands` stubs for musicians already present in `_people/`.
+    Also clears accidental `revised_payload_json` drafts that dropped a legacy `band` performer
+    while keeping the identical song (when `performers` was not explicitly cleared).
+    """
+    rows = conn.execute(
+        """
+        SELECT proposal_key, scope_kind, decision, proposed_payload_json, revised_payload_json, signals_json
+        FROM proposals
+        WHERE topic = 'music' AND applied_at IS NULL
+        """
+    ).fetchall()
+    if not rows:
+        return 0
+
+    needs_scan = any(
+        ("band" in (r["proposed_payload_json"] or ""))
+        or ("band" in (r["revised_payload_json"] or ""))
+        or ("band" in (r["signals_json"] or ""))
+        or ("new_stubs" in (r["proposed_payload_json"] or ""))
+        or ("new_stubs" in (r["revised_payload_json"] or ""))
+        or (r["scope_kind"] == "verify_empty")
+        for r in rows
+    )
+    if not needs_scan:
+        return 0
+
+    from scripts.tagging.knowledge import load_knowledge_store
+    from scripts.tagging.topics.music import normalize_music_payload, normalize_music_signals
+
+    ks = load_knowledge_store(repo_root)
+    updates: list[tuple[str, str | None, str, str, str]] = []
+    for r in rows:
+        old_prop = json.loads(r["proposed_payload_json"] or "{}")
+        old_sig = json.loads(r["signals_json"] or "{}")
+        old_rev_raw = r["revised_payload_json"]
+        old_rev = json.loads(old_rev_raw) if old_rev_raw else None
+
+        norm_prop = normalize_music_payload(old_prop, ks)
+        norm_sig = normalize_music_signals(old_sig, ks)
+
+        new_rev_raw = old_rev_raw
+        eff_payload = norm_prop
+        if old_rev is not None:
+            orig_prop_g = old_prop.get("global") if isinstance(old_prop.get("global"), dict) else {}
+            old_rev_g = old_rev.get("global") if isinstance(old_rev.get("global"), dict) else {}
+            norm_prop_g = norm_prop.get("global") if isinstance(norm_prop.get("global"), dict) else {}
+            dropped_hidden_legacy_band = (
+                r["decision"] == "pending"
+                and ("band" in orig_prop_g or "bands" in orig_prop_g)
+                and "performers" not in old_rev_g
+                and not old_rev.get("segments")
+                and old_rev_g.get("song") == norm_prop_g.get("song")
+            )
+            if dropped_hidden_legacy_band:
+                new_rev_raw = None
+            else:
+                norm_rev = normalize_music_payload(old_rev, ks)
+                eff_payload = norm_rev
+                if norm_rev != old_rev:
+                    new_rev_raw = json.dumps(norm_rev, ensure_ascii=False)
+
+        new_scope = str(r["scope_kind"] or "whole_clip")
+        if new_scope == "verify_empty":
+            eff_segs = [
+                s
+                for s in (eff_payload.get("segments") or [])
+                if isinstance(s, dict) and (s.get("song") or s.get("performers"))
+            ]
+            eff_g = eff_payload.get("global") if isinstance(eff_payload.get("global"), dict) else {}
+            if eff_segs:
+                new_scope = "multi_segment" if len(eff_segs) > 1 else "segment_window"
+            elif eff_g.get("song") or eff_g.get("performers"):
+                new_scope = "whole_clip"
+
+        if (
+            norm_prop != old_prop
+            or norm_sig != old_sig
+            or new_rev_raw != old_rev_raw
+            or new_scope != r["scope_kind"]
+        ):
+            updates.append(
+                (
+                    json.dumps(norm_prop, ensure_ascii=False),
+                    new_rev_raw,
+                    json.dumps(norm_sig, ensure_ascii=False),
+                    new_scope,
+                    r["proposal_key"],
+                )
+            )
+
+    if updates:
+        with conn:
+            conn.executemany(
+                """
+                UPDATE proposals
+                SET proposed_payload_json = ?, revised_payload_json = ?, signals_json = ?, scope_kind = ?
+                WHERE proposal_key = ?
+                """,
+                updates,
+            )
+    return len(updates)
 
 
 def upsert_proposal(

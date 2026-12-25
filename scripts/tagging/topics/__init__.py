@@ -18,7 +18,7 @@ class ProposalDraft:
     proposal_key: str
     clip_id: str
     topic: str
-    scope_kind: str  # "whole_clip" | "segment_window" | "verify_empty"
+    scope_kind: str  # "whole_clip" | "segment_window" | "multi_segment" | "verify_empty"
     tier: str  # "high_confidence" | "partnership_inferred" | "gemini_verified" | "needs_escalation"
     rung_used: int
     confidence: float
@@ -57,6 +57,7 @@ def run_proposer_for_topic(
 
     from scripts.tagging.topics.aerials import propose_aerials_for_clip
     from scripts.tagging.topics.catalog_topic import propose_catalog_topic_for_clip
+    from scripts.tagging.topics.music import propose_music_for_clip
     from scripts.tagging.topics.people import bootstrap_archive_people, propose_people_for_clip
 
     if topic == "people":
@@ -110,6 +111,15 @@ def run_proposer_for_topic(
             )
         elif topic == "aerials":
             drafts = propose_aerials_for_clip(
+                clip_row,
+                ks,
+                repo_root=repo_root,
+                escalate=escalate,
+                gemini=gemini,
+                model=model,
+            )
+        elif topic == "music":
+            drafts = propose_music_for_clip(
                 clip_row,
                 ks,
                 repo_root=repo_root,

@@ -50,6 +50,8 @@ CATEGORY_URLS = {
     "/solo_jazz/",
     "/aerials/",
     "/events/",
+    "/bands/",
+    "/songs/",
 }
 
 

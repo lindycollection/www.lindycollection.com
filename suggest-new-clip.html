@@ -12,7 +12,7 @@ sitemap: false
 {% capture catalog_json %}{
   "pages": [
     {% assign first_page = true %}
-    {% assign assoc_cols = "routines,jazz,aerials,people,historical_clips,events" | split: "," %}
+    {% assign assoc_cols = "routines,jazz,aerials,people,historical_clips,events,bands,songs" | split: "," %}
     {% for col_name in assoc_cols %}
       {% for doc in site[col_name] %}
         {% assign doc_stem = doc.path | split: "/" | last | replace: ".md", "" %}
@@ -29,7 +29,7 @@ sitemap: false
     {% for c in site.clips %}
       {% assign c_stem = c.path | split: "/" | last | replace: ".md", "" %}
       {% unless forloop.first %},{% endunless %}
-      {"id": {{ c_stem | jsonify }}, "t": {{ c.title | default: c_stem | jsonify }}, "u": {{ c.url | relative_url | jsonify }}{% if c.youtube_id and c.youtube_id != "" %}, "yt": {{ c.youtube_id | jsonify }}{% endif %}{% if c.instagram_id and c.instagram_id != "" %}, "ig": {{ c.instagram_id | jsonify }}{% endif %}{% if c.instagram_type and c.instagram_type != "" %}, "igt": {{ c.instagram_type | jsonify }}{% endif %}{% if c.people %}, "people": {{ c.people | jsonify }}{% endif %}{% if c.aerials %}, "aerials": {{ c.aerials | jsonify }}{% endif %}{% if c.jazz %}, "jazz": {{ c.jazz | jsonify }}{% endif %}{% if c.routines %}, "routines": {{ c.routines | jsonify }}{% endif %}{% if c.historical_clips %}, "historical_clips": {{ c.historical_clips | jsonify }}{% endif %}{% if c.segments %}, "segments": {{ c.segments | jsonify }}{% endif %}{% if c.start_time != nil and c.start_time != "" %}, "st": {{ c.start_time | jsonify }}{% endif %}{% if c.end_time != nil and c.end_time != "" %}, "et": {{ c.end_time | jsonify }}{% endif %}{% if c.event and c.event != "" %}, "ev": {{ c.event | jsonify }}{% endif %}{% if c.clip_type and c.clip_type != "" %}, "ct": {{ c.clip_type | jsonify }}{% endif %}{% if c.upload_date and c.upload_date != "" %}, "ud": {{ c.upload_date | jsonify }}{% endif %}}
+      {"id": {{ c_stem | jsonify }}, "t": {{ c.title | default: c_stem | jsonify }}, "u": {{ c.url | relative_url | jsonify }}{% if c.youtube_id and c.youtube_id != "" %}, "yt": {{ c.youtube_id | jsonify }}{% endif %}{% if c.instagram_id and c.instagram_id != "" %}, "ig": {{ c.instagram_id | jsonify }}{% endif %}{% if c.instagram_type and c.instagram_type != "" %}, "igt": {{ c.instagram_type | jsonify }}{% endif %}{% if c.people %}, "people": {{ c.people | jsonify }}{% endif %}{% if c.aerials %}, "aerials": {{ c.aerials | jsonify }}{% endif %}{% if c.jazz %}, "jazz": {{ c.jazz | jsonify }}{% endif %}{% if c.routines %}, "routines": {{ c.routines | jsonify }}{% endif %}{% if c.historical_clips %}, "historical_clips": {{ c.historical_clips | jsonify }}{% endif %}{% if c.song and c.song != "" %}, "song": {{ c.song | jsonify }}{% endif %}{% if c.performers %}, "performers": {{ c.performers | jsonify }}{% endif %}{% if c.segments %}, "segments": {{ c.segments | jsonify }}{% endif %}{% if c.start_time != nil and c.start_time != "" %}, "st": {{ c.start_time | jsonify }}{% endif %}{% if c.end_time != nil and c.end_time != "" %}, "et": {{ c.end_time | jsonify }}{% endif %}{% if c.event and c.event != "" %}, "ev": {{ c.event | jsonify }}{% endif %}{% if c.clip_type and c.clip_type != "" %}, "ct": {{ c.clip_type | jsonify }}{% endif %}{% if c.upload_date and c.upload_date != "" %}, "ud": {{ c.upload_date | jsonify }}{% endif %}}
     {% endfor %}
   ]
 }{% endcapture %}
@@ -341,6 +341,7 @@ sitemap: false
             <option value="classic_routine">Classic Jazz / Lindy Routine — Whole-video routine &amp; performers + move sections</option>
             <option value="tutorial_recap">Tutorial / Class Recap — Whole-video instructors + taught move breakdowns</option>
             <option value="social_general">Social Dance / Historical / General Clip — Flexible dancer &amp; move detection</option>
+            <option value="music_recognition">Music Recognition — Identify song(s) &amp; performing band/artist</option>
           </select>
         </div>
 
