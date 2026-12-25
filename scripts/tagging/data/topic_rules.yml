@@ -14,3 +14,5 @@ topics:
     false_positive_exclusions:
     - code: manual_reject
       note: ''
+    - code: false_positive_or_wrong
+      note: ''
