@@ -1046,15 +1046,17 @@ class TestBandsAndSongsCollections(unittest.TestCase):
             )
         self.assertIs(empty_hs["has_bands"], False)
         self.assertIs(empty_hs["has_songs"], False)
+        self.assertEqual(empty_hs["indexed_counts"]["bands"], 0)
+        self.assertEqual(empty_hs["indexed_counts"]["songs"], 0)
         empty_cat_keys = {c["key"] for c in empty_hs["categories"]}
         self.assertNotIn("bands", empty_cat_keys)
         self.assertNotIn("songs", empty_cat_keys)
 
         # Verify Liquid/compress safety of new & updated templates
         home_txt = (REPO_ROOT / "_includes" / "homepage_showcase.html").read_text(encoding="utf-8")
-        self.assertIn("hs.has_songs", home_txt)
+        self.assertIn("hs.indexed_counts.songs > 0", home_txt)
         self.assertIn('data-lucky="songs"', home_txt)
-        self.assertIn("hs.has_bands", home_txt)
+        self.assertIn("hs.indexed_counts.bands > 0", home_txt)
         self.assertIn('data-lucky="bands"', home_txt)
         self.assertIn("songs, bands", home_txt)
 
@@ -1143,40 +1145,41 @@ class TestBandsAndSongsCollections(unittest.TestCase):
             )
 
             # Clips:
-            # 1) Whole-clip singular song + band, plus an uncataloged song segment
+            # 1) Whole-clip singular song + polymorphic performers (band + soloist), plus an uncataloged song segment
             (root / "_clips" / "basie_shiny.md").write_text(
                 "---\nlayout: post\ntitle: Basie Shiny Clip\nyoutube_id: YT_BASIE_1\n"
+                "people: [naomi_uyeda]\n"
                 "song: shiny_stockings\n"
-                "band: count_basie_orchestra\n"
+                "performers: [count_basie_orchestra, jo_jones]\n"
                 "segments:\n"
                 "  - id: encore_blues\n    start_time: '2:10'\n    end_time: '3:00'\n    song: uncataloged_blues\n"
                 "---\n",
                 encoding="utf-8",
             )
-            # 2) Multi-song segment containment: outer band segment contains inner song segments
+            # 2) Multi-song segment containment: outer band performer segment contains inner song segments
             (root / "_clips" / "festival_finals.md").write_text(
                 "---\nlayout: post\ntitle: Festival Finals\nyoutube_id: YT_FEST_2\n"
                 "segments:\n"
-                "  - id: set_one\n    start_time: '0:00'\n    end_time: '3:00'\n    band: gordon_webster_band\n"
+                "  - id: set_one\n    start_time: '0:00'\n    end_time: '3:00'\n    performers: [gordon_webster_band]\n"
                 "  - id: song_shiny\n    start_time: '0:10'\n    end_time: '1:20'\n    song: shiny_stockings\n"
                 "  - id: song_jump\n    start_time: '1:30'\n    end_time: '2:45'\n    song: one_oclock_jump\n"
                 "---\n",
                 encoding="utf-8",
             )
-            # 3) Second clip with Gordon Webster Band + Shiny Stockings + uncataloged band segment
+            # 3) Second clip with Gordon Webster Band + Shiny Stockings + uncataloged performer segment
             (root / "_clips" / "webster_shiny_2.md").write_text(
                 "---\nlayout: post\ntitle: Webster Shiny 2\nyoutube_id: YT_WEB_3\n"
                 "song: shiny_stockings\n"
-                "band: gordon_webster_band\n"
+                "performers: [gordon_webster_band]\n"
                 "segments:\n"
-                "  - id: guest_set\n    start_time: '1:00'\n    end_time: '2:00'\n    band: mystery_combo\n"
+                "  - id: guest_set\n    start_time: '1:00'\n    end_time: '2:00'\n    performers: [mystery_combo]\n"
                 "---\n",
                 encoding="utf-8",
             )
             # 4) Unpublished clip must be excluded from all indices
             (root / "_clips" / "unpub_music.md").write_text(
                 "---\nlayout: post\ntitle: Unpublished Music\npublished: false\n"
-                "song: one_oclock_jump\nband: count_basie_orchestra\n---\n",
+                "song: one_oclock_jump\nperformers: [count_basie_orchestra]\n---\n",
                 encoding="utf-8",
             )
 
@@ -1186,6 +1189,7 @@ class TestBandsAndSongsCollections(unittest.TestCase):
             ent_idx = json.loads((out_dir / "entity_index.json").read_text(encoding="utf-8"))
             bl = json.loads((out_dir / "backlinks.json").read_text(encoding="utf-8"))
             hs = json.loads((out_dir / "homepage_showcase.json").read_text(encoding="utf-8"))
+            pp = json.loads((out_dir / "person_partners.json").read_text(encoding="utf-8"))
             t1 = json.loads((out_dir / "search" / "tier1.json").read_text(encoding="utf-8"))
             t2 = json.loads((out_dir / "search" / "tier2.json").read_text(encoding="utf-8"))
 
@@ -1241,13 +1245,19 @@ class TestBandsAndSongsCollections(unittest.TestCase):
             self.assertIn("/routines/shim_sham/", {r["url"] for r in bl["songs/shiny_stockings"]["refs"]})
             self.assertIn("/routines/shim_sham/", {r["url"] for r in bl["bands/count_basie_orchestra"]["refs"]})
 
-            # 3. Clip music chips (songs first, then bands, deduplicated, uncataloged fallback)
+            # 3. Clip music chips (songs first, then polymorphic performers, deduplicated, uncataloged fallback)
+            #    AND Dance Partners isolation: performer `jo_jones` must NOT appear in `people` or `person_partners`!
+            self.assertEqual([p["title"] for p in bl["clips/basie_shiny"]["people"]], ["Naomi Uyeda"])
+            self.assertNotIn("jo_jones", pp)
+            self.assertNotIn("naomi_uyeda", pp)
+            self.assertIn("basie_shiny", ent_idx["people/jo_jones"]["clips"])
             self.assertEqual(
                 bl["clips/basie_shiny"]["music"],
                 [
                     {"collection": "songs", "id": "shiny_stockings", "title": "Shiny Stockings", "url": "/songs/shiny_stockings/", "emoji": "🎵"},
                     {"collection": "songs", "id": "uncataloged_blues", "title": "Uncataloged Blues", "url": "", "emoji": "🎵"},
                     {"collection": "bands", "id": "count_basie_orchestra", "title": "Count Basie Orchestra", "url": "/bands/count_basie_orchestra/", "emoji": "🎺"},
+                    {"collection": "people", "id": "jo_jones", "title": "Jo Jones", "url": "/people/jo_jones/", "emoji": "🎤"},
                 ],
             )
             fest_music_ids = [(m["collection"], m["id"]) for m in bl["clips/festival_finals"]["music"]]
@@ -1256,17 +1266,16 @@ class TestBandsAndSongsCollections(unittest.TestCase):
                 [("songs", "shiny_stockings"), ("songs", "one_oclock_jump"), ("bands", "gordon_webster_band")],
             )
 
-            # 4. Song <-> Band co-occurrence (whole-clip, segment containment, uncataloged fallback, unpublished excluded)
-            shiny_bands = ent_idx["songs/shiny_stockings"]["bands_xref"]
-            # Gordon Webster Band co-occurs on 2 clips (festival_finals via outer segment + webster_shiny_2);
-            # Count Basie Orchestra on 1 clip (basie_shiny); Mystery Combo (uncataloged) on 1 clip (webster_shiny_2)
+            # 4. Song <-> Performers co-occurrence (whole-clip, segment containment, uncataloged fallback, unpublished excluded)
+            shiny_perfs = ent_idx["songs/shiny_stockings"]["performers_xref"]
             self.assertEqual(
-                shiny_bands,
+                shiny_perfs,
                 [
                     {
                         "id": "gordon_webster_band",
                         "title": "Gordon Webster Band",
                         "url": "/bands/gordon_webster_band/",
+                        "collection": "bands",
                         "count": 2,
                         "clips": ["festival_finals", "webster_shiny_2"],
                     },
@@ -1274,6 +1283,15 @@ class TestBandsAndSongsCollections(unittest.TestCase):
                         "id": "count_basie_orchestra",
                         "title": "Count Basie Orchestra",
                         "url": "/bands/count_basie_orchestra/",
+                        "collection": "bands",
+                        "count": 1,
+                        "clips": ["basie_shiny"],
+                    },
+                    {
+                        "id": "jo_jones",
+                        "title": "Jo Jones",
+                        "url": "/people/jo_jones/",
+                        "collection": "people",
                         "count": 1,
                         "clips": ["basie_shiny"],
                     },
@@ -1281,6 +1299,7 @@ class TestBandsAndSongsCollections(unittest.TestCase):
                         "id": "mystery_combo",
                         "title": "Mystery Combo",
                         "url": "",
+                        "collection": "performers",
                         "count": 1,
                         "clips": ["webster_shiny_2"],
                     },
@@ -1306,19 +1325,44 @@ class TestBandsAndSongsCollections(unittest.TestCase):
                     },
                 ],
             )
-            # Unpublished clip must not leak into one_oclock_jump's bands_xref
+            # Individual performer `jo_jones` also receives `songs_xref`!
             self.assertEqual(
-                ent_idx["songs/one_oclock_jump"]["bands_xref"],
+                ent_idx["people/jo_jones"]["songs_xref"],
+                basie_songs,
+            )
+            # Unpublished clip must not leak into one_oclock_jump's performers_xref
+            self.assertEqual(
+                ent_idx["songs/one_oclock_jump"]["performers_xref"],
                 [
                     {
                         "id": "gordon_webster_band",
                         "title": "Gordon Webster Band",
                         "url": "/bands/gordon_webster_band/",
+                        "collection": "bands",
                         "count": 1,
                         "clips": ["festival_finals"],
                     }
                 ],
             )
+
+            # 5. Cross-collection uniqueness enforcement (`_people` vs `_bands` ID or title collision raises ValueError)
+            with tempfile.TemporaryDirectory() as col_tmp:
+                col_root = Path(col_tmp)
+                (col_root / "_people").mkdir()
+                (col_root / "_bands").mkdir()
+                (col_root / "_people" / "ella_fitzgerald.md").write_text("---\ntitle: Ella Fitzgerald\n---\n", encoding="utf-8")
+                (col_root / "_bands" / "ella_fitzgerald.md").write_text("---\ntitle: Ella Fitzgerald Band\n---\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "Duplicate performer ID"):
+                    precompute_data._load_archive(col_root)
+
+            with tempfile.TemporaryDirectory() as title_tmp:
+                t_root = Path(title_tmp)
+                (t_root / "_people").mkdir()
+                (t_root / "_bands").mkdir()
+                (t_root / "_people" / "ella_fitzgerald.md").write_text("---\ntitle: Ella Fitzgerald\n---\n", encoding="utf-8")
+                (t_root / "_bands" / "ella_fitzgerald_alias.md").write_text("---\ntitle: Ella Fitzgerald\n---\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "Duplicate performer title"):
+                    precompute_data._load_archive(t_root)
 
             # 5. Tier 1 & Tier 2 search catalog integration
             basie_band_ent = next(e for e in t1["entities"] if e["u"] == "/bands/count_basie_orchestra/")

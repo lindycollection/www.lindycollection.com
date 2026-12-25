@@ -1048,12 +1048,22 @@ class TestParseSubmissionBandsAndSongs(unittest.TestCase):
                 "---\nlayout: post\ntitle: Bad People Type\npeople: count_basie\n---\n",
                 encoding="utf-8",
             )
+            (repo / "_bands" / "count_basie.md").write_text(
+                "---\nlayout: post\ntitle: Count Basie Ensemble\n---\n",
+                encoding="utf-8",
+            )
+            (repo / "_bands" / "count_basie_title_dup.md").write_text(
+                "---\nlayout: post\ntitle: Count Basie\n---\n",
+                encoding="utf-8",
+            )
             errs = "\n".join(ps.validate_all_bands(repo))
             self.assertIn("BadBandName", errs)
             self.assertIn("slug", errs)
             self.assertIn("missing_person_id", errs)
             self.assertIn("empty_dict_member", errs)
             self.assertIn("bad_people_type", errs)
+            self.assertIn("duplicate performer ID `count_basie`", errs)
+            self.assertIn("duplicate performer title 'Count Basie'", errs)
 
     def test_songs_and_bands_stubs_two_pass_orphan_pruning_and_member_append(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1061,14 +1071,14 @@ class TestParseSubmissionBandsAndSongs(unittest.TestCase):
             self._seed_music_repo(repo)
             clip_p = repo / "_clips" / "music_demo.md"
 
-            # 1. Two-pass validation with singular `song` & `band` on whole-clip and segments:
+            # 1. Two-pass validation with singular `song` & polymorphic `performers` on whole-clip and segments:
             #    `bands` stub placed BEFORE its newly created `people` stubs;
-            #    new musician stubs referenced ONLY via the band stub must NOT be orphan-pruned;
+            #    new musician stubs referenced ONLY via the band stub or `performers` must NOT be orphan-pruned;
             #    unreferenced song/band stubs MUST be pruned.
             payload = {
                 "global": {
                     "song": "one_oclock_jump",
-                    "band": "gordon_webster_band",
+                    "performers": ["gordon_webster_band", "count_basie"],
                 },
                 "segments": [
                     {
@@ -1076,7 +1086,7 @@ class TestParseSubmissionBandsAndSongs(unittest.TestCase):
                         "start_time": "0:10",
                         "end_time": "1:20",
                         "song": "shiny_stockings",
-                        "band": "count_basie_orchestra",
+                        "performers": ["count_basie_orchestra", "naomi_uyeda"],
                     }
                 ],
                 "new_stubs": [
@@ -1162,34 +1172,71 @@ class TestParseSubmissionBandsAndSongs(unittest.TestCase):
 
             clip_fm, _ = ps.load_yaml_frontmatter_and_body(clip_p)
             self.assertEqual(clip_fm["song"], "one_oclock_jump")
-            self.assertEqual(clip_fm["band"], "gordon_webster_band")
+            self.assertEqual(clip_fm["performers"], ["gordon_webster_band", "count_basie"])
             self.assertEqual(clip_fm["segments"][0]["song"], "shiny_stockings")
-            self.assertEqual(clip_fm["segments"][0]["band"], "count_basie_orchestra")
+            self.assertEqual(clip_fm["segments"][0]["performers"], ["count_basie_orchestra", "naomi_uyeda"])
             self.assertEqual(clip_fm["review_status"], {"music": "complete"})
             self.assertEqual(ps.validate_all_clips(repo), [])
             self.assertEqual(ps.validate_all_bands(repo), [])
 
-            # Clearing `global.band` with None removes `band` from clip frontmatter while preserving `song`
+            # Clearing `global.performers` with None removes `performers` from clip frontmatter while preserving `song`
             ps.apply_segments_and_stubs_payload(
                 clip_p,
-                json.dumps({"global": {"band": None}}),
+                json.dumps({"global": {"performers": None}}),
                 repo_dir=repo,
             )
             cleared_fm, _ = ps.load_yaml_frontmatter_and_body(clip_p)
             self.assertEqual(cleared_fm["song"], "one_oclock_jump")
-            self.assertNotIn("band", cleared_fm)
+            self.assertNotIn("performers", cleared_fm)
 
-            # 2. Guardrails: reject plural `songs`/`bands`, unknown member ID on band stub, and non-empty body on song/band stubs
+            # 2. Guardrails: reject legacy `songs`/`band`/`bands`, cross-collection collisions, unknown member ID, and non-empty body
             with self.assertRaisesRegex(ValueError, "global.song"):
                 ps.apply_segments_and_stubs_payload(
                     clip_p,
                     json.dumps({"global": {"songs": ["shiny_stockings"]}}),
                     repo_dir=repo,
                 )
-            with self.assertRaisesRegex(ValueError, "singular `song`"):
+            with self.assertRaisesRegex(ValueError, "global.performers"):
+                ps.apply_segments_and_stubs_payload(
+                    clip_p,
+                    json.dumps({"global": {"band": "count_basie_orchestra"}}),
+                    repo_dir=repo,
+                )
+            with self.assertRaisesRegex(ValueError, "`song`"):
                 ps.apply_segments_and_stubs_payload(
                     clip_p,
                     json.dumps({"segments": [{"start_time": "0:05", "end_time": "0:20", "songs": ["shiny_stockings"]}]}),
+                    repo_dir=repo,
+                )
+            with self.assertRaisesRegex(ValueError, "`performers`"):
+                ps.apply_segments_and_stubs_payload(
+                    clip_p,
+                    json.dumps({"segments": [{"start_time": "0:05", "end_time": "0:20", "band": "count_basie_orchestra"}]}),
+                    repo_dir=repo,
+                )
+            with self.assertRaisesRegex(ValueError, "already exists in `_people/`"):
+                ps.apply_segments_and_stubs_payload(
+                    clip_p,
+                    json.dumps(
+                        {
+                            "global": {"performers": ["count_basie"]},
+                            "new_stubs": [{"collection": "bands", "id": "count_basie", "title": "Count Basie"}],
+                        }
+                    ),
+                    repo_dir=repo,
+                )
+            with self.assertRaisesRegex(ValueError, "Duplicate performer ID"):
+                ps.apply_segments_and_stubs_payload(
+                    clip_p,
+                    json.dumps(
+                        {
+                            "global": {"performers": ["ella_dup"]},
+                            "new_stubs": [
+                                {"collection": "people", "id": "ella_dup", "title": "Ella Dup"},
+                                {"collection": "bands", "id": "ella_dup", "title": "Ella Dup"},
+                            ],
+                        }
+                    ),
                     repo_dir=repo,
                 )
             with self.assertRaises(ValueError):
@@ -1197,7 +1244,7 @@ class TestParseSubmissionBandsAndSongs(unittest.TestCase):
                     clip_p,
                     json.dumps(
                         {
-                            "global": {"band": "bad_band"},
+                            "global": {"performers": ["bad_band"]},
                             "new_stubs": [
                                 {"collection": "bands", "id": "bad_band", "title": "Bad Band", "people": ["nonexistent_musician"]}
                             ],
@@ -1218,16 +1265,15 @@ class TestParseSubmissionBandsAndSongs(unittest.TestCase):
                 )
 
             # 3. ps.main() edit-segments where ONLY band member append occurs must NOT fail as no-op!
-            # First set `band: count_basie_orchestra` so second edit only appends Jo Jones to `_bands/count_basie_orchestra.md`
             ps.apply_segments_and_stubs_payload(
                 clip_p,
-                json.dumps({"global": {"band": "count_basie_orchestra"}}),
+                json.dumps({"global": {"performers": ["count_basie_orchestra"]}}),
                 repo_dir=repo,
             )
             (repo / "_people" / "jo_jones.md").write_text("---\nlayout: post\ntitle: Jo Jones\n---\n", encoding="utf-8")
             hdr = "---LICENSE AGREEMENT---\nLicense-Identifier: CC-BY-NC-SA-4.0\nAgreed: YES\n\n"
             edit_only_band_payload = {
-                "global": {"band": "count_basie_orchestra"},
+                "global": {"performers": ["count_basie_orchestra"]},
                 "segments": [],
                 "new_stubs": [
                     {
@@ -1346,9 +1392,10 @@ class TestParseSubmissionBandsAndSongs(unittest.TestCase):
         byId.siteCatalogData.textContent = JSON.stringify({
           pages: [
             { c: 'songs', s: 'shiny_stockings', t: 'Shiny Stockings', u: '/songs/shiny_stockings/' },
-            { c: 'bands', s: 'count_basie_orchestra', t: 'Count Basie Orchestra', u: '/bands/count_basie_orchestra/' }
+            { c: 'bands', s: 'count_basie_orchestra', t: 'Count Basie Orchestra', u: '/bands/count_basie_orchestra/' },
+            { c: 'people', s: 'ella_fitzgerald', t: 'Ella Fitzgerald', u: '/people/ella_fitzgerald/' }
           ],
-          clips: [{ id: 'music_demo', t: 'Music Demo', u: '/clips/music_demo/', yt: 'YT_MUSIC_1', song: 'shiny_stockings', band: 'count_basie_orchestra', segments: [] }]
+          clips: [{ id: 'music_demo', t: 'Music Demo', u: '/clips/music_demo/', yt: 'YT_MUSIC_1', song: 'shiny_stockings', performers: ['count_basie_orchestra', 'ella_fitzgerald'], segments: [] }]
         });
         eval(SEG_JS_SRC);
         eval(SUB_JS_SRC);
@@ -1364,9 +1411,10 @@ class TestParseSubmissionBandsAndSongs(unittest.TestCase):
         byId.segGeminiPromptPreset.dispatchEvent({ type: 'change' });
         const promptText = byId.segGeminiPromptText.value;
 
-        // 2. Tag whole-clip existing song + new band stub and verify primary tag / payload
+        // 2. Tag whole-clip existing song + new band stub + new soloist performer stub and verify payload
         window.LindySegmentEditor.addGlobalTag('songs', 'shiny_stockings', 'Shiny Stockings', false);
-        window.LindySegmentEditor.addGlobalTag('bands', 'Gordon Webster Band', 'Gordon Webster Band', false);
+        window.LindySegmentEditor.addGlobalTag('performers', 'Gordon Webster Band', 'Gordon Webster Band', false);
+        window.LindySegmentEditor.addGlobalTag('performers', 'Louis Armstrong', 'Louis Armstrong', false);
         const primarySlug = window.LindySegmentEditor.getPrimaryTagSlug();
         byId.segGlobalClipType.value = 'social';
         byId.ccLicense.checked = true;
@@ -1374,7 +1422,7 @@ class TestParseSubmissionBandsAndSongs(unittest.TestCase):
         byId.btnCopyTemplate.click();
         const newMusicClipPayload = byId.payloadPreview.textContent;
 
-        // 3. Load existing clip that has songs/bands and verify global songs/bands loaded cleanly
+        // 3. Load existing clip that has song/performers and verify global values loaded cleanly
         byId.modeEditSegments.checked = true;
         byId.modeNewClip.checked = false;
         byId.modeEditSegments.dispatchEvent({ type: 'change' });
@@ -1394,12 +1442,12 @@ class TestParseSubmissionBandsAndSongs(unittest.TestCase):
 
         result = json.loads(proc.stdout.strip())
         self.assertIn("song", result["promptText"].lower())
-        self.assertIn("band", result["promptText"].lower())
+        self.assertIn("performers", result["promptText"].lower())
         self.assertIn('"song"', result["promptText"])
-        self.assertIn('"band"', result["promptText"])
+        self.assertIn('"performers"', result["promptText"])
         self.assertTrue(bool(result["primarySlug"]))
         self.assertEqual(result["existingLoadedPayload"]["global"]["song"], "shiny_stockings")
-        self.assertEqual(result["existingLoadedPayload"]["global"]["band"], "count_basie_orchestra")
+        self.assertEqual(result["existingLoadedPayload"]["global"]["performers"], ["count_basie_orchestra", "ella_fitzgerald"])
 
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
@@ -1407,9 +1455,11 @@ class TestParseSubmissionBandsAndSongs(unittest.TestCase):
             self.assertIn("status=success", self._run_issue(repo, "302", result["newMusicClipPayload"]))
             clip_fm, _ = ps.load_yaml_frontmatter_and_body(repo / "_clips" / "basie_shiny_jam.md")
             self.assertEqual(clip_fm["song"], "shiny_stockings")
-            self.assertEqual(clip_fm["band"], "gordon_webster_band")
+            self.assertEqual(clip_fm["performers"], ["gordon_webster_band", "louis_armstrong"])
             band_fm, band_body = ps.load_yaml_frontmatter_and_body(repo / "_bands" / "gordon_webster_band.md")
             self.assertEqual((band_fm["title"], band_body), ("Gordon Webster Band", ""))
+            la_fm, la_body = ps.load_yaml_frontmatter_and_body(repo / "_people" / "louis_armstrong.md")
+            self.assertEqual((la_fm["title"], la_fm["categories"], la_body), ("Louis Armstrong", ["musician"], ""))
             self.assertEqual(ps.validate_all_clips(repo), [])
             self.assertEqual(ps.validate_all_bands(repo), [])
 

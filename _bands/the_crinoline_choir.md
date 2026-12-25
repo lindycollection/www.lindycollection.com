@@ -1,5 +1,5 @@
 ---
 layout: post
-title: Cab Calloway
+title: The Crinoline Choir
 clips: []
 ---

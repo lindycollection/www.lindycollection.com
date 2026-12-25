@@ -24,6 +24,8 @@
       {% unless cm_emoji and cm_emoji != "" %}
         {% if cm_item.collection == 'bands' %}
           {% assign cm_emoji = "🎺" %}
+        {% elsif cm_item.collection == 'people' or cm_item.collection == 'performers' %}
+          {% assign cm_emoji = "🎤" %}
         {% else %}
           {% assign cm_emoji = "🎵" %}
         {% endif %}

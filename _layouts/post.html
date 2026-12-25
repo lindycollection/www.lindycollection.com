@@ -266,8 +266,13 @@ layout: compress
             {% include person_partners_xref.html partners=effective_person_partners total_clips=clip_count is_dancer=pp_is_dancer %}
           {% endif %}
 
-          {% if page.collection == 'people' and page_person_bands and page_person_bands.size > 0 %}
-            {% include clip_music.html person_bands=page_person_bands %}
+          {% if page.collection == 'people' %}
+            {% if page_person_bands and page_person_bands.size > 0 %}
+              {% include clip_music.html person_bands=page_person_bands %}
+            {% endif %}
+            {% if page_ent and page_ent.songs_xref and page_ent.songs_xref.size > 0 %}
+              {% include entity_clip_filter_xref.html items=page_ent.songs_xref total_clips=clip_count label="Songs:" param_name="song" subtitle_prefix="performing " aria_label="Filter clips by song" %}
+            {% endif %}
           {% endif %}
 
           {% if page.collection == 'bands' %}
@@ -280,8 +285,8 @@ layout: compress
           {% endif %}
 
           {% if page.collection == 'songs' %}
-            {% if page_ent and page_ent.bands_xref and page_ent.bands_xref.size > 0 %}
-              {% include entity_clip_filter_xref.html items=page_ent.bands_xref total_clips=clip_count label="Performed By:" param_name="band" subtitle_prefix="by " aria_label="Filter clips by band" %}
+            {% if page_ent and page_ent.performers_xref and page_ent.performers_xref.size > 0 %}
+              {% include entity_clip_filter_xref.html items=page_ent.performers_xref total_clips=clip_count label="Performed By:" param_name="performer" subtitle_prefix="by " aria_label="Filter clips by performer" %}
             {% endif %}
           {% endif %}
 

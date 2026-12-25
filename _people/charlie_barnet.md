@@ -1,5 +1,6 @@
 ---
 layout: post
 title: Charlie Barnet
-clips: []
+categories:
+- musician
 ---

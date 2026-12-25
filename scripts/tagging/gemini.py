@@ -899,19 +899,22 @@ class GeminiValidator:
         description: str = "",
         event_id: str | None = None,
         songs_catalog_json: str = "[]",
-        bands_catalog_json: str = "[]",
+        performers_catalog_json: str = "",
+        bands_catalog_json: str = "",
         start_sec: float | None = None,
         end_sec: float | None = None,
         model: str = "gemini-4-hydrogen",
     ) -> dict[str, Any]:
-        """Single-pass joint Song + Band recognition via gemini-4-hydrogen (audio + 0.2 fps frames + Google Search)."""
-        raw_ck = f"{clip_id}|music|v1|{model}"
+        """Single-pass joint Song + Performers recognition via gemini-4-hydrogen (audio + 0.2 fps frames + Google Search)."""
+        raw_ck = f"{clip_id}|music|v2|{model}"
         if start_sec is not None or end_sec is not None:
             raw_ck += f"|{start_sec}-{end_sec}"
         ck = hashlib.sha256(raw_ck.encode("utf-8")).hexdigest()
         cached = self._lookup_cache(ck)
         if cached is not None:
             return cached
+
+        eff_performers_json = performers_catalog_json or bands_catalog_json or "[]"
 
         schema = {
             "type": "object",
@@ -929,10 +932,20 @@ class GeminiValidator:
                             "matched_song_id": {"type": "string"},
                             "song_confidence": {"type": "number"},
                             "song_alternatives": {"type": "array", "items": {"type": "string"}},
-                            "band_name": {"type": "string"},
-                            "matched_band_id": {"type": "string"},
-                            "band_confidence": {"type": "number"},
-                            "band_alternatives": {"type": "array", "items": {"type": "string"}},
+                            "performers": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "name": {"type": "string"},
+                                        "kind": {"type": "string", "enum": ["band", "person"]},
+                                        "matched_id": {"type": "string"},
+                                    },
+                                    "required": ["name", "kind", "matched_id"],
+                                },
+                            },
+                            "performers_confidence": {"type": "number"},
+                            "performer_alternatives": {"type": "array", "items": {"type": "string"}},
                             "performance_type": {"type": "string", "enum": ["recorded", "live", "unknown"]},
                             "heard_lyrics_or_mc": {"type": "string"},
                             "arrangement_cue": {"type": "string"},
@@ -944,10 +957,9 @@ class GeminiValidator:
                             "matched_song_id",
                             "song_confidence",
                             "song_alternatives",
-                            "band_name",
-                            "matched_band_id",
-                            "band_confidence",
-                            "band_alternatives",
+                            "performers",
+                            "performers_confidence",
+                            "performer_alternatives",
                             "performance_type",
                             "heard_lyrics_or_mc",
                             "arrangement_cue",
@@ -971,23 +983,27 @@ class GeminiValidator:
             processing["end_offset"] = f"{int(round(end_sec))}s"
 
         prompt = (
-            "You are identifying the swing/jazz song(s) and performing band/artist(s) in a Lindy Hop archive video clip.\n"
+            "You are identifying the swing/jazz song(s) and performing artist/band/soloist(s) in a Lindy Hop archive video clip.\n"
             "STRICT ANTI-HALLUCINATION RULES:\n"
-            "1. Report `song_confidence` and `band_confidence` independently (0.0 to 1.0).\n"
-            "2. NEVER guess a specific cover band when a common jazz standard is played and the recording or live band "
-            "cannot be distinguished—leave `band_name: \"\"` (or set `band_confidence < 0.6`) and list plausible bands in `band_alternatives`.\n"
-            "3. Check for live musicians on stage, stage banners/drumhead logos, MC announcements, opening title cards, "
+            "1. Report `song_confidence` and `performers_confidence` independently (0.0 to 1.0).\n"
+            "2. Split duets, guest vocalists, and featured soloists into separate entries inside `performers` "
+            "(e.g. 'Ella Fitzgerald & Louis Armstrong' -> two `kind: \"person\"` items; 'Count Basie & His Orchestra' -> "
+            "one `kind: \"band\"` item; 'Ivie Anderson & The Crinoline Choir' -> one `kind: \"person\"` + one `kind: \"band\"`).\n"
+            "   Use `kind: \"person\"` for individual musicians/vocalists/soloists and `kind: \"band\"` for orchestras/combos/ensembles/choirs.\n"
+            "3. NEVER guess a specific cover band or performer when a common jazz standard is played and the recording or live performers "
+            "cannot be distinguished—leave `performers: []` (or set `performers_confidence < 0.6`) and list plausible names in `performer_alternatives`.\n"
+            "4. Check for live musicians on stage, stage banners/drumhead logos, MC announcements, opening title cards, "
             "and YouTube description credits (use Google Search to verify lyrics, recording credits, or festival live band lineups).\n"
-            "4. Return a single whole-clip detection (`start_sec: 0, end_sec: 0`, `is_multi_song: false`) when one song "
+            "5. Return a single whole-clip detection (`start_sec: 0, end_sec: 0`, `is_multi_song: false`) when one song "
             "plays throughout, or distinct `[start_sec, end_sec]` windows when multiple songs play in sequence.\n"
-            "5. Set `has_music: false` and `detections: []` for pure spoken interviews / non-music clips.\n\n"
-            "Prefer existing catalog `id` values in `matched_song_id` / `matched_band_id` when matching an existing entry, "
-            "otherwise leave `matched_song_id` / `matched_band_id` as `\"\"` and provide the canonical title/name.\n\n"
+            "6. Set `has_music: false` and `detections: []` for pure spoken interviews / non-music clips.\n\n"
+            "Prefer existing catalog `id` values in `matched_song_id` and `performers[*].matched_id` when matching an existing entry, "
+            "otherwise leave `matched_song_id` / `matched_id` as `\"\"` and provide the canonical title/name.\n\n"
             f"Clip Title: {title}\n"
             f"Event ID: {event_id or '(unknown)'}\n"
             f"YouTube Description: {description[:900] or '(none)'}\n"
             f"Existing Songs Catalog: {songs_catalog_json}\n"
-            f"Existing Bands Catalog: {bands_catalog_json}\n"
+            f"Existing Performers Catalog (people + bands): {eff_performers_json}\n"
         )
 
         resp = self._post_video_interaction(

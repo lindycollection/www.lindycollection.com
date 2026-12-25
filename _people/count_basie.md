@@ -1,5 +1,6 @@
 ---
 layout: post
 title: Count Basie
-clips: []
+categories:
+- musician
 ---

@@ -5,7 +5,8 @@ youtube_id: aDkpX0_rVIM
 clip_type: competition
 event: ilhc_2022
 song: sweet_georgia_brown
-band: ella_fitzgerald
+performers:
+- ella_fitzgerald
 upload_date: '2022-06-28T00:37:47+00:00'
 people:
 - lisa_clarke

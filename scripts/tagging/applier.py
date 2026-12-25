@@ -97,7 +97,7 @@ def sanitize_approved_payload(raw_payload: dict[str, Any]) -> dict[str, Any]:
                     "historical_clips",
                     "events",
                     "song",
-                    "band",
+                    "performers",
                 )
             }
             if seg.get("human_description"):
@@ -154,6 +154,7 @@ def apply_approved_proposals(
     }
 
     grouped: OrderedDict[str, tuple[dict[str, Any], list[str]]] = OrderedDict()
+    music_ks: Any = None
     for row in rows:
         clip_path = row["clip_path"]
         raw_p = (
@@ -161,8 +162,15 @@ def apply_approved_proposals(
             if row["decision"] == "revised" and row["revised_payload_json"]
             else json.loads(row["proposed_payload_json"])
         )
-        eff = sanitize_approved_payload(raw_p)
         topic = row["topic"]
+        if topic == "music":
+            if music_ks is None:
+                from scripts.tagging.knowledge import load_knowledge_store
+                from scripts.tagging.topics.music import normalize_music_payload
+
+                music_ks = load_knowledge_store(repo_root)
+            raw_p = normalize_music_payload(raw_p, music_ks)
+        eff = sanitize_approved_payload(raw_p)
         target_rs = str(row["proposed_review_status"] or "complete").strip().lower()
         if (row["clip_id"], topic) in pending_pairs and target_rs == "complete":
             target_rs = "partial"
@@ -184,6 +192,14 @@ def apply_approved_proposals(
 
         for seg in eff.get("segments") or []:
             merged["segments"].append(seg)
+
+        if eff.get("rejected_existing_ids"):
+            rej_cur = list(merged.get("rejected_existing_ids") or [])
+            for rid in eff["rejected_existing_ids"]:
+                if rid and rid not in rej_cur:
+                    rej_cur.append(rid)
+            if rej_cur:
+                merged["rejected_existing_ids"] = rej_cur
 
         seen_stubs: dict[tuple[str, str], dict[str, Any]] = {
             (s["collection"], s["id"]): s for s in merged["new_stubs"]

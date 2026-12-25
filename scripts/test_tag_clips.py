@@ -1472,7 +1472,11 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
         (root / "_bands").mkdir(exist_ok=True)
         (root / "_songs").mkdir(exist_ok=True)
         (root / "scripts" / "tagging" / "data" / "music_aliases.yml").write_text(
-            "schema_version: 1\nsong_aliases: {}\nband_aliases: {}\ndisplay_names: {}\n",
+            "schema_version: 1\nsong_aliases: {}\nperformer_aliases: {}\nperformer_kinds: {}\ndisplay_names: {}\n",
+            encoding="utf-8",
+        )
+        (root / "_people" / "ella_fitzgerald.md").write_text(
+            "---\nlayout: post\ntitle: Ella Fitzgerald\ncategories:\n- musician\n---\n",
             encoding="utf-8",
         )
         (root / "_songs" / "shiny_stockings.md").write_text(
@@ -1507,7 +1511,7 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
                 "Count Basie Orchestra\n"
             )
             parsed = parse_yt_music_metadata(yt_block)
-            self.assertTrue(any(d.get("song_title") == "Shiny Stockings" and d.get("band_name") == "Count Basie Orchestra" for d in parsed))
+            self.assertTrue(any(d.get("song_title") == "Shiny Stockings" and d.get("performer_name") == "Count Basie Orchestra" for d in parsed))
 
             multi_yt_block = (
                 "Music in this video\n"
@@ -1520,7 +1524,7 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
             explicit_desc = "Great showcase! Live music by Gordon Webster Band.\nTune: Shiny Stockings\n"
             parsed_exp = parse_yt_music_metadata(explicit_desc)
             self.assertTrue(any(d.get("song_title") == "Shiny Stockings" for d in parsed_exp))
-            self.assertTrue(any(d.get("band_name") == "Gordon Webster Band" for d in parsed_exp))
+            self.assertTrue(any(d.get("performer_name") == "Gordon Webster Band" for d in parsed_exp))
             self.assertEqual(parse_yt_music_metadata(""), [])
 
             # 2. Seed clips -> Rung 1 (`propose --topic music`, `escalate="none"`) plans to iterate through ALL playable clips:
@@ -1569,7 +1573,7 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
             self.assertEqual(p_single["tier"], "high_confidence")
             self.assertEqual(p_single["rung_used"], 1)
             pay_single = json.loads(p_single["proposed_payload_json"])
-            self.assertEqual(pay_single["global"], {"song": "shiny_stockings", "band": "count_basie_orchestra"})
+            self.assertEqual(pay_single["global"], {"song": "shiny_stockings", "performers": ["count_basie_orchestra"]})
             self.assertEqual(pay_single["review_status"], {"music": "complete"})
 
             p_multi = conn.execute(
@@ -1601,20 +1605,20 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
                 action="revised",
                 proposed_payload={"global": {"song": "shiny_stocking"}},
                 final_payload={
-                    "global": {"song": "shiny_stockings", "band": "count_basie_orchestra"},
+                    "global": {"song": "shiny_stockings", "performers": ["count_basie_orchestra"]},
                     "new_stubs": [
                         {"collection": "songs", "id": "splanky", "title": "Splanky"},
                         {"collection": "bands", "id": "jonathan_stout_campus_five", "title": "Jonathan Stout & His Campus Five"},
                     ],
                 },
-                raw_name_tokens=["songs:Shiny Stockings (1955 Version)", "bands:Basie Band"],
+                raw_name_tokens=["songs:Shiny Stockings (1955 Version)", "performers:Basie Band"],
                 data_dir=data_dir,
             )
             self.assertTrue(s_sum["aliases"])
             ks_after = load_knowledge_store(root)
             self.assertEqual(ks_after.resolve_music_alias("songs", "Shiny Stockings (1955 Version)"), "shiny_stockings")
             self.assertEqual(ks_after.resolve_music_alias("songs", "Splanky"), "splanky")
-            self.assertEqual(ks_after.resolve_music_alias("bands", "Basie Band"), "count_basie_orchestra")
+            self.assertEqual(ks_after.resolve_music_alias("performers", "Basie Band"), "count_basie_orchestra")
             self.assertEqual(ks_after.music_display_title("songs", "splanky"), "Splanky")
 
     def test_rung3_gemini_music_recognition_cases_and_cache_reuse(self) -> None:
@@ -1680,10 +1684,12 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
                                 "matched_song_id": "shiny_stockings",
                                 "song_confidence": 0.94,
                                 "song_alternatives": [],
-                                "band_name": "Count Basie Orchestra",
-                                "matched_band_id": "count_basie_orchestra",
-                                "band_confidence": 0.90,
-                                "band_alternatives": [],
+                                "performers": [
+                                    {"name": "Ella Fitzgerald", "kind": "person", "matched_id": "ella_fitzgerald"},
+                                    {"name": "Count Basie Orchestra", "kind": "band", "matched_id": "count_basie_orchestra"},
+                                ],
+                                "performers_confidence": 0.90,
+                                "performer_alternatives": [],
                                 "performance_type": "recorded",
                                 "heard_lyrics_or_mc": "",
                                 "arrangement_cue": "Muted trumpet opening + brass shout",
@@ -1720,10 +1726,11 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
                                 "matched_song_id": "",
                                 "song_confidence": 0.91,
                                 "song_alternatives": ["Duke's Place"],
-                                "band_name": "Gordon Webster Band",
-                                "matched_band_id": "gordon_webster_band",
-                                "band_confidence": 0.45,
-                                "band_alternatives": ["Gordon Webster Band", "Jonathan Stout"],
+                                "performers": [
+                                    {"name": "Gordon Webster Band", "kind": "band", "matched_id": "gordon_webster_band"},
+                                ],
+                                "performers_confidence": 0.45,
+                                "performer_alternatives": ["Gordon Webster Band", "Jonathan Stout"],
                                 "performance_type": "live",
                                 "heard_lyrics_or_mc": "MC says C Jam",
                                 "arrangement_cue": "Live piano riff",
@@ -1744,10 +1751,11 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
                                 "matched_song_id": "shiny_stockings",
                                 "song_confidence": 0.90,
                                 "song_alternatives": [],
-                                "band_name": "Count Basie Orchestra",
-                                "matched_band_id": "count_basie_orchestra",
-                                "band_confidence": 0.85,
-                                "band_alternatives": [],
+                                "performers": [
+                                    {"name": "Count Basie Orchestra", "kind": "band", "matched_id": "count_basie_orchestra"},
+                                ],
+                                "performers_confidence": 0.85,
+                                "performer_alternatives": [],
                                 "performance_type": "recorded",
                                 "heard_lyrics_or_mc": "",
                                 "arrangement_cue": "Track 1",
@@ -1759,10 +1767,9 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
                                 "matched_song_id": "",
                                 "song_confidence": 0.86,
                                 "song_alternatives": [],
-                                "band_name": "",
-                                "matched_band_id": "",
-                                "band_confidence": 0.2,
-                                "band_alternatives": [],
+                                "performers": [],
+                                "performers_confidence": 0.2,
+                                "performer_alternatives": [],
                                 "performance_type": "recorded",
                                 "heard_lyrics_or_mc": "",
                                 "arrangement_cue": "Track 2",
@@ -1799,10 +1806,11 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
                                 "matched_song_id": "shiny_stockings",
                                 "song_confidence": 0.88,
                                 "song_alternatives": [],
-                                "band_name": "Count Basie Orchestra",
-                                "matched_band_id": "count_basie_orchestra",
-                                "band_confidence": 0.82,
-                                "band_alternatives": [],
+                                "performers": [
+                                    {"name": "Count Basie Orchestra", "kind": "band", "matched_id": "count_basie_orchestra"},
+                                ],
+                                "performers_confidence": 0.82,
+                                "performer_alternatives": [],
                                 "performance_type": "recorded",
                                 "heard_lyrics_or_mc": "",
                                 "arrangement_cue": "Trimmed showcase",
@@ -1839,28 +1847,28 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
             all_music_rows = conn.execute("SELECT proposal_key, clip_id FROM proposals WHERE topic = 'music'").fetchall()
             self.assertEqual(len(all_music_rows), 6)
 
-            # Verify Case A: Single-song joint singular `song` + `band` (gemini_verified)
+            # Verify Case A: Single-song joint singular `song` + polymorphic `performers` (person + band)
             r1 = conn.execute("SELECT * FROM proposals WHERE proposal_key = 'clip_joint_ok:music'").fetchone()
             self.assertEqual(r1["tier"], "gemini_verified")
             self.assertEqual(r1["scope_kind"], "whole_clip")
             p1 = json.loads(r1["proposed_payload_json"])
-            self.assertEqual(p1["global"], {"song": "shiny_stockings", "band": "count_basie_orchestra"})
+            self.assertEqual(p1["global"], {"song": "shiny_stockings", "performers": ["ella_fitzgerald", "count_basie_orchestra"]})
             self.assertEqual(p1["review_status"], {"music": "complete"})
             s1 = json.loads(r1["signals_json"])
             self.assertEqual(s1["source_url"], "https://example.com/basie")
             self.assertEqual(s1["performance_type"], "recorded")
 
-            # Verify Case B: Uncertain band (<0.65) stays unstaged in band_candidates while singular `song` is staged
+            # Verify Case B: Uncertain performers (<0.65) stay unstaged in performer_candidates while singular `song` is staged
             r2 = conn.execute("SELECT * FROM proposals WHERE proposal_key = 'clip_uncertain_band:music'").fetchone()
             self.assertEqual(r2["tier"], "gemini_verified")
             p2 = json.loads(r2["proposed_payload_json"])
             self.assertEqual(p2["global"], {"song": "c_jam_blues"})
-            self.assertNotIn("band", p2["global"])
+            self.assertNotIn("performers", p2["global"])
             self.assertEqual(p2["review_status"], {"music": "complete"})
             s2 = json.loads(r2["signals_json"])
-            self.assertTrue(any(c.get("id") == "gordon_webster_band" for c in (s2.get("band_candidates") or [])))
+            self.assertTrue(any(c.get("id") == "gordon_webster_band" for c in (s2.get("performer_candidates") or [])))
 
-            # Verify Case C: Multi-song emits ONE `multi_segment` proposal per clip holding ALL `(start_time, end_time, song, band)` segments
+            # Verify Case C: Multi-song emits ONE `multi_segment` proposal per clip holding ALL `(start_time, end_time, song, performers)` segments
             r3 = conn.execute("SELECT * FROM proposals WHERE proposal_key = 'clip_multi_song:music'").fetchone()
             self.assertIsNotNone(r3)
             self.assertEqual(r3["scope_kind"], "multi_segment")
@@ -1868,9 +1876,9 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
             p3 = json.loads(r3["proposed_payload_json"])
             self.assertEqual(len(p3["segments"]), 2)
             self.assertEqual(p3["segments"][0]["song"], "shiny_stockings")
-            self.assertEqual(p3["segments"][0]["band"], "count_basie_orchestra")
+            self.assertEqual(p3["segments"][0]["performers"], ["count_basie_orchestra"])
             self.assertEqual(p3["segments"][1]["song"], "splanky")
-            self.assertNotIn("band", p3["segments"][1])
+            self.assertNotIn("performers", p3["segments"][1])
             self.assertEqual(p3["review_status"], {"music": "complete"})
 
             # Verify Case D: has_music=False -> verify_empty marking `review_status.music: complete`
@@ -1924,7 +1932,7 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
             conn = open_workspace_db(db_path)
             sync_workspace(conn, root)
             with conn:
-                # Clip A: proposes brand-new song & brand-new band sharing identical slug `blue_skies` (tests zero slug collision!)
+                # Clip A: proposes brand-new song & brand-new band sharing identical slug `blue_skies` (tests zero song/performer slug collision!)
                 upsert_proposal(
                     conn,
                     proposal_key="music_clip_a:music",
@@ -1935,16 +1943,17 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
                     rung_used=3,
                     confidence=0.92,
                     proposed_payload={
-                        "global": {"song": "blue_skies", "band": "blue_skies"},
+                        "global": {"song": "blue_skies", "performers": ["blue_skies"]},
                         "new_stubs": [
                             {"collection": "songs", "id": "blue_skies", "title": "Blue Skies"},
                             {"collection": "bands", "id": "blue_skies", "title": "Blue Skies"},
                         ],
                         "review_status": {"music": "complete"},
                     },
-                    signals={"resolution_method": "gemini_music_video", "song_confidence": 0.92, "band_confidence": 0.85},
+                    signals={"resolution_method": "gemini_music_video", "song_confidence": 0.92, "performers_confidence": 0.85},
                 )
                 # Clip B: near-duplicate of queued song `blue_skies` ("Blue Skie") and catalog band `count_basie_orchestra` ("Count Basie Orchestras")
+                #         plus cross-collection fuzzy match against catalog person `ella_fitzgerald` ("Ella Fitzgeralds")!
                 upsert_proposal(
                     conn,
                     proposal_key="music_clip_b:music",
@@ -1955,16 +1964,17 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
                     rung_used=3,
                     confidence=0.72,
                     proposed_payload={
-                        "global": {"song": "blue_skie", "band": "count_basie_orchestras"},
+                        "global": {"song": "blue_skie", "performers": ["count_basie_orchestras", "ella_fitzgeralds"]},
                         "new_stubs": [
                             {"collection": "songs", "id": "blue_skie", "title": "Blue Skie"},
                             {"collection": "bands", "id": "count_basie_orchestras", "title": "Count Basie Orchestras"},
+                            {"collection": "bands", "id": "ella_fitzgeralds", "title": "Ella Fitzgeralds"},
                         ],
                         "review_status": {"music": "complete"},
                     },
-                    signals={"resolution_method": "gemini_music_video", "song_confidence": 0.72, "band_confidence": 0.70},
+                    signals={"resolution_method": "gemini_music_video", "song_confidence": 0.72, "performers_confidence": 0.70},
                 )
-                # Clip C: music row for testing `band_members` editing alongside singular `song` + `band`
+                # Clip C: music row for testing `band_members` + `performer_kinds` toggle alongside singular `song` + `performers`
                 upsert_proposal(
                     conn,
                     proposal_key="music_clip_c:music",
@@ -1975,13 +1985,13 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
                     rung_used=3,
                     confidence=0.75,
                     proposed_payload={
-                        "global": {"song": "shiny_stockings", "band": "campus_five"},
+                        "global": {"song": "shiny_stockings", "performers": ["campus_five"]},
                         "new_stubs": [{"collection": "bands", "id": "campus_five", "title": "Campus Five"}],
                         "review_status": {"music": "complete"},
                     },
-                    signals={"resolution_method": "gemini_music_video", "band_confidence": 0.75},
+                    signals={"resolution_method": "gemini_music_video", "performers_confidence": 0.75},
                 )
-                # Clip Multi: ONE `multi_segment` card per clip holding multiple `(start_time, end_time, song, band)` segments
+                # Clip Multi: ONE `multi_segment` card per clip holding multiple `(start_time, end_time, song, performers)` segments
                 upsert_proposal(
                     conn,
                     proposal_key="music_clip_multi:music",
@@ -2000,14 +2010,14 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
                                 "start_time": "0:00",
                                 "end_time": "1:00",
                                 "song": "shiny_stockings",
-                                "band": "count_basie_orchestra",
+                                "performers": ["count_basie_orchestra"],
                             },
                             {
                                 "id": "jump_2",
                                 "start_time": "1:00",
                                 "end_time": "2:00",
                                 "song": "one_oclock_jump",
-                                "band": "gordon_webster_band",
+                                "performers": ["gordon_webster_band", "ella_fitzgerald"],
                             },
                         ],
                         "new_stubs": [{"collection": "songs", "id": "one_oclock_jump", "title": "One O'Clock Jump"}],
@@ -2042,9 +2052,9 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
                 return json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5).read().decode("utf-8"))
 
             try:
-                # 1. HTML datalists & /api/init expose unified `music` topic + `songs` & `bands` catalogs
+                # 1. HTML datalists & /api/init expose unified `music` topic + `songs`, `bands`, `people` catalogs
                 studio_html = urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5).read().decode("utf-8")
-                for dl_id in ("dlSongsCatalog", "dlBandsCatalog", "dlPeopleCatalog"):
+                for dl_id in ("dlSongsCatalog", "dlBandsCatalog", "dlPerformersCatalog", "dlPeopleCatalog"):
                     self.assertIn(dl_id, studio_html)
                 init_obj = get_json("/api/init")
                 self.assertIn("music", init_obj["topics_meta"])
@@ -2080,9 +2090,18 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
                     any(w.get("collection") == "bands" and w["close_slug"] == "count_basie_orchestra" for w in b_warns),
                     f"Expected catalog bands close match in {b_warns}",
                 )
+                self.assertTrue(
+                    any(
+                        w.get("collection") == "bands"
+                        and w.get("close_collection") == "people"
+                        and w["close_slug"] == "ella_fitzgerald"
+                        for w in b_warns
+                    ),
+                    f"Expected cross-collection people close match in {b_warns}",
+                )
 
-                # 3. Unified `/api/edit` on Clip B: stage draft (`approve_now=False`), test `clear_band=True`,
-                #    then re-stage singular `song` + `band` and accept via `/api/decide`
+                # 3. Unified `/api/edit` on Clip B: stage draft (`approve_now=False`), test `clear_performers=True`,
+                #    then re-stage singular `song` + polymorphic `performers` (`band` + existing `person`) and accept
                 post_json(
                     "/api/edit",
                     {
@@ -2091,7 +2110,7 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
                         "topic": "music",
                         "mode": "whole_clip",
                         "song": "Blue Skies",
-                        "band": "Count Basie Orchestra",
+                        "performers": ["Count Basie Orchestra", "Ella Fitzgerald"],
                         "review_status": "complete",
                         "approve_now": False,
                     },
@@ -2099,10 +2118,13 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
                 pending_b1 = next(
                     x for x in get_json("/api/items?topic=music&view=pending")["items"] if x["clip_id"] == "music_clip_b"
                 )
-                self.assertEqual(pending_b1["effective_payload"]["global"], {"song": "blue_skies", "band": "count_basie_orchestra"})
+                self.assertEqual(
+                    pending_b1["effective_payload"]["global"],
+                    {"song": "blue_skies", "performers": ["count_basie_orchestra", "ella_fitzgerald"]},
+                )
                 self.assertEqual(pending_b1["effective_payload"]["review_status"], {"music": "complete"})
 
-                # Clear band while keeping song -> sets `band: None` so any prior band is cleared
+                # Clear performers while keeping song -> sets `performers: None`
                 post_json(
                     "/api/edit",
                     {
@@ -2111,8 +2133,8 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
                         "topic": "music",
                         "mode": "whole_clip",
                         "song": "Blue Skies",
-                        "band": "",
-                        "clear_band": True,
+                        "performers": [],
+                        "clear_performers": True,
                         "review_status": "complete",
                         "approve_now": False,
                     },
@@ -2120,10 +2142,10 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
                 pending_b2 = next(
                     x for x in get_json("/api/items?topic=music&view=pending")["items"] if x["clip_id"] == "music_clip_b"
                 )
-                self.assertEqual(pending_b2["effective_payload"]["global"], {"song": "blue_skies", "band": None})
+                self.assertEqual(pending_b2["effective_payload"]["global"], {"song": "blue_skies", "performers": None})
                 self.assertEqual(pending_b2["effective_payload"]["review_status"], {"music": "complete"})
 
-                # Re-stage joint Song + Band and accept via `/api/decide`
+                # Re-stage joint Song + Performers (band + existing musician person) and accept via `/api/decide`
                 post_json(
                     "/api/edit",
                     {
@@ -2132,7 +2154,7 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
                         "topic": "music",
                         "mode": "whole_clip",
                         "song": "Blue Skies",
-                        "band": "Count Basie Orchestra",
+                        "performers": ["Count Basie Orchestra", "Ella Fitzgerald"],
                         "review_status": "complete",
                         "approve_now": False,
                     },
@@ -2148,7 +2170,7 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
                     },
                 )
 
-                # 4. `/api/edit` on Clip C (`topic="music"`) with `band_members` creates musician people stub
+                # 4. `/api/edit` on Clip C (`topic="music"`) with `performer_kinds` override + `band_members`
                 post_json(
                     "/api/edit",
                     {
@@ -2157,14 +2179,15 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
                         "topic": "music",
                         "mode": "whole_clip",
                         "song": "Shiny Stockings",
-                        "band": "Campus Five",
+                        "performers": ["Campus Five", "Louis Armstrong"],
+                        "performer_kinds": {"campus_five": "bands", "louis_armstrong": "people"},
                         "band_members": ["Jonathan Stout"],
                         "review_status": "complete",
                         "approve_now": True,
                     },
                 )
 
-                # 5. `/api/edit` in `multi_segment` mode edits all song+band segments on one card together,
+                # 5. `/api/edit` in `multi_segment` mode edits all song+performers segments on one card together,
                 #    and `verify_empty` on `music_clip_d_interview` sets `review_status.music: complete`
                 post_json(
                     "/api/edit",
@@ -2179,14 +2202,14 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
                                 "start_time": "0:05",
                                 "end_time": "1:02",
                                 "song": "shiny_stockings",
-                                "band": "count_basie_orchestra",
+                                "performers": ["count_basie_orchestra"],
                             },
                             {
                                 "id": "jump_2",
                                 "start_time": "1:02",
                                 "end_time": "2:05",
                                 "song": "One O'Clock Jump",
-                                "band": "gordon_webster_band",
+                                "performers": ["gordon_webster_band", "Ella Fitzgerald"],
                             },
                         ],
                         "review_status": "complete",
@@ -2240,29 +2263,35 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
             self.assertEqual(js_fm["categories"], ["musician"])
             self.assertEqual(js_body, "")
 
+            la_fm, la_body = load_frontmatter(root / "_people" / "louis_armstrong.md")
+            self.assertEqual(la_fm["categories"], ["musician"])
+            self.assertEqual(la_body, "")
+            self.assertFalse((root / "_bands" / "louis_armstrong.md").exists())
+            self.assertFalse((root / "_bands" / "ella_fitzgerald.md").exists())
+
             fm_b, _ = load_frontmatter(root / "_clips" / "music_clip_b.md")
             self.assertEqual(fm_b["song"], "blue_skies")
-            self.assertEqual(fm_b["band"], "count_basie_orchestra")
+            self.assertEqual(fm_b["performers"], ["count_basie_orchestra", "ella_fitzgerald"])
             self.assertEqual(fm_b["review_status"], {"music": "complete"})
 
             fm_c, _ = load_frontmatter(root / "_clips" / "music_clip_c.md")
             self.assertEqual(fm_c["song"], "shiny_stockings")
-            self.assertEqual(fm_c["band"], "campus_five")
+            self.assertEqual(fm_c["performers"], ["campus_five", "louis_armstrong"])
             self.assertEqual(fm_c["review_status"], {"music": "complete"})
 
             fm_d, _ = load_frontmatter(root / "_clips" / "music_clip_d_interview.md")
             self.assertNotIn("song", fm_d)
-            self.assertNotIn("band", fm_d)
+            self.assertNotIn("performers", fm_d)
             self.assertEqual(fm_d["review_status"], {"music": "complete"})
 
             fm_multi, _ = load_frontmatter(root / "_clips" / "music_clip_multi.md")
             self.assertNotIn("song", fm_multi)
-            self.assertNotIn("band", fm_multi)
+            self.assertNotIn("performers", fm_multi)
             self.assertEqual(len(fm_multi["segments"]), 2)
             self.assertEqual(fm_multi["segments"][0]["song"], "shiny_stockings")
-            self.assertEqual(fm_multi["segments"][0]["band"], "count_basie_orchestra")
+            self.assertEqual(fm_multi["segments"][0]["performers"], ["count_basie_orchestra"])
             self.assertEqual(fm_multi["segments"][1]["song"], "one_oclock_jump")
-            self.assertEqual(fm_multi["segments"][1]["band"], "gordon_webster_band")
+            self.assertEqual(fm_multi["segments"][1]["performers"], ["gordon_webster_band", "ella_fitzgerald"])
             self.assertEqual(fm_multi["review_status"], {"music": "complete"})
 
             ps_mod = load_parse_submission_module(root)
@@ -2304,7 +2333,7 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
                     rung_used=3,
                     confidence=0.90,
                     proposed_payload={
-                        "global": {"song": "shiny_stockings", "band": "count_basie_orchestra"},
+                        "global": {"song": "shiny_stockings", "performers": ["count_basie_orchestra"]},
                         "review_status": {"music": "complete"},
                     },
                     signals={"resolution_method": "gemini_music_video"},
@@ -2327,10 +2356,11 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
                                     "matched_song_id": "shiny_stockings",
                                     "song_confidence": 0.93,
                                     "song_alternatives": [],
-                                    "band_name": "Gordon Webster Band",
-                                    "matched_band_id": "gordon_webster_band",
-                                    "band_confidence": 0.89,
-                                    "band_alternatives": [],
+                                    "performers": [
+                                        {"name": "Gordon Webster Band", "kind": "band", "matched_id": "gordon_webster_band"},
+                                    ],
+                                    "performers_confidence": 0.89,
+                                    "performer_alternatives": [],
                                     "performance_type": "live",
                                     "heard_lyrics_or_mc": "",
                                     "arrangement_cue": "Live horns",
@@ -2403,7 +2433,7 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
             self.assertEqual((upgraded_row["tier"], upgraded_row["rung_used"]), ("gemini_verified", 3))
             self.assertEqual(
                 json.loads(upgraded_row["proposed_payload_json"])["global"],
-                {"song": "shiny_stockings", "band": "gordon_webster_band"},
+                {"song": "shiny_stockings", "performers": ["gordon_webster_band"]},
             )
             apply_res = apply_approved_proposals(apply_conn, repo_root=root, dry_run=False)
             apply_conn.close()
@@ -2411,8 +2441,864 @@ class TestMusicRecognitionAndJointReview(unittest.TestCase):
 
             fm, _ = load_frontmatter(root / "_clips" / "partial_joint_clip.md")
             self.assertEqual(fm["song"], "shiny_stockings")
-            self.assertEqual(fm["band"], "count_basie_orchestra")
+            self.assertEqual(fm["performers"], ["count_basie_orchestra"])
             self.assertEqual(fm["review_status"], {"music": "partial"})
+
+    def test_legacy_band_proposal_migration_and_multiline_autocomplete_ui(self) -> None:
+        from http.server import ThreadingHTTPServer
+        import threading
+        import urllib.request
+        from scripts.tagging.review_ui import STUDIO_HTML, StudioHandler
+        from scripts.tagging.topics.music import _split_performer_credit
+
+        # Safe duet vs ensemble splitting
+        self.assertEqual(
+            [p["name"] for p in _split_performer_credit("Harlem Blues and Jazz Band")],
+            ["Harlem Blues and Jazz Band"],
+        )
+        self.assertEqual(
+            [p["name"] for p in _split_performer_credit("Wycliffe Gordon & Ronald Westray")],
+            ["Wycliffe Gordon", "Ronald Westray"],
+        )
+        self.assertEqual(
+            [p["name"] for p in _split_performer_credit("Ivie Anderson & The Crinoline Choir")],
+            ["Ivie Anderson", "The Crinoline Choir"],
+        )
+
+        # UI exposes multi-line Tab-completing stack and drops comma-separated input prompts
+        self.assertIn("function createAutocompleteInputStack", STUDIO_HTML)
+        self.assertIn("function extractPerformersList", STUDIO_HTML)
+        self.assertIn("function splitPerformerAltChip", STUDIO_HTML)
+        self.assertNotIn("comma-separated people or bands", STUDIO_HTML)
+        self.assertNotIn("musicians, comma-separated", STUDIO_HTML)
+        self.assertNotIn("Performers (comma-sep)", STUDIO_HTML)
+        self.assertNotIn("tag(s), comma-separated", STUDIO_HTML)
+        self.assertNotIn("Band Members", STUDIO_HTML)
+        self.assertNotIn("edBandMembersHost", STUDIO_HTML)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._seed_music_repo(root)
+            (root / "_clips" / "legacy_soloist_clip.md").write_text(
+                "---\nlayout: post\ntitle: Legacy Soloist Clip\nyoutube_id: YT_LEG1\nevent: ilhc_2022\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "legacy_comma_name_clip.md").write_text(
+                "---\nlayout: post\ntitle: Legacy Comma Performer Clip\nyoutube_id: YT_LEG2\nevent: ilhc_2022\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "legacy_clear_perf_clip.md").write_text(
+                "---\nlayout: post\ntitle: Legacy Explicit Clear Clip\nyoutube_id: YT_LEG3\nevent: ilhc_2022\n---\n",
+                encoding="utf-8",
+            )
+
+            db_path = root / ".tagging" / "workspace.sqlite3"
+            conn = open_workspace_db(db_path)
+            sync_workspace(conn, root)
+            with conn:
+                # 1. Pre-refactor row with legacy global.band + stale bands stub for existing _people/ella_fitzgerald.md
+                #    + accidental draft missing `performers` (mimicking the UI bug on 3_moe_vincenzo)
+                upsert_proposal(
+                    conn,
+                    proposal_key="legacy_soloist_clip:music",
+                    clip_id="legacy_soloist_clip",
+                    topic="music",
+                    scope_kind="whole_clip",
+                    tier="gemini_verified",
+                    rung_used=3,
+                    confidence=0.95,
+                    proposed_payload={
+                        "global": {"song": "shiny_stockings", "band": "ella_fitzgerald"},
+                        "new_stubs": [
+                            {"collection": "bands", "id": "ella_fitzgerald", "title": "Ella Fitzgerald"},
+                        ],
+                        "review_status": {"music": "complete"},
+                    },
+                    signals={
+                        "resolution_method": "gemini_music_video",
+                        "band_confidence": 0.96,
+                        "band_alternatives": ["Wycliffe Gordon & Ronald Westray"],
+                        "band_candidates": [
+                            {"id": "harlem_blues_and_jazz_band", "title": "Harlem Blues and Jazz Band", "confidence": 0.0, "in_catalog": False},
+                        ],
+                        "raw_name_tokens": ["songs:Shiny Stockings", "bands:Ella Fitzgerald"],
+                    },
+                )
+                conn.execute(
+                    "UPDATE proposals SET revised_payload_json = ? WHERE proposal_key = ?",
+                    (
+                        json.dumps({"review_status": {"music": "complete"}, "global": {"song": "shiny_stockings"}}),
+                        "legacy_soloist_clip:music",
+                    ),
+                )
+                # 2. Row where user explicitly cleared performers (`performers: None`) — must NOT be wiped
+                upsert_proposal(
+                    conn,
+                    proposal_key="legacy_clear_perf_clip:music",
+                    clip_id="legacy_clear_perf_clip",
+                    topic="music",
+                    scope_kind="whole_clip",
+                    tier="gemini_verified",
+                    rung_used=3,
+                    confidence=0.9,
+                    proposed_payload={
+                        "global": {"song": "shiny_stockings", "band": "ella_fitzgerald"},
+                        "review_status": {"music": "complete"},
+                    },
+                    signals={"resolution_method": "gemini_music_video"},
+                )
+                conn.execute(
+                    "UPDATE proposals SET revised_payload_json = ? WHERE proposal_key = ?",
+                    (
+                        json.dumps({"review_status": {"music": "complete"}, "global": {"song": "shiny_stockings", "performers": None}}),
+                        "legacy_clear_perf_clip:music",
+                    ),
+                )
+            sync_workspace(conn, root)
+            conn.close()
+
+            class LegacyTestHandler(StudioHandler):
+                pass
+
+            LegacyTestHandler.db_path = db_path
+            LegacyTestHandler.repo_root = root
+            LegacyTestHandler.auth_token = None
+
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), LegacyTestHandler)
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+
+            def post_json(path: str, payload: dict) -> dict:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}{path}",
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                return json.loads(urllib.request.urlopen(req, timeout=5).read().decode("utf-8"))
+
+            def get_json(path: str) -> dict:
+                return json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5).read().decode("utf-8"))
+
+            try:
+                init_obj = get_json("/api/init")
+                ella_entry = next(x for x in init_obj["catalog_by_topic"]["people"] if x["id"] == "ella_fitzgerald")
+                self.assertIn("musician", ella_entry.get("categories", []))
+                self.assertIn("historical_figure", ella_entry)
+
+                pending = get_json("/api/items?topic=music&view=pending")["items"]
+                leg_item = next(x for x in pending if x["clip_id"] == "legacy_soloist_clip")
+                self.assertFalse(leg_item["has_draft_edits"])
+                self.assertEqual(leg_item["effective_payload"]["global"], {"song": "shiny_stockings", "performers": ["ella_fitzgerald"]})
+                self.assertNotIn("new_stubs", leg_item["effective_payload"])
+                self.assertEqual(leg_item["signals"]["performers_confidence"], 0.96)
+                self.assertNotIn("band_confidence", leg_item["signals"])
+                self.assertEqual(leg_item["signals"]["performer_alternatives"], ["Wycliffe Gordon & Ronald Westray"])
+                self.assertEqual(leg_item["signals"]["performer_candidates"][0]["collection"], "bands")
+                self.assertEqual(leg_item["signals"]["raw_name_tokens"], ["songs:Shiny Stockings", "performers:Ella Fitzgerald"])
+
+                clr_item = next(x for x in pending if x["clip_id"] == "legacy_clear_perf_clip")
+                self.assertTrue(clr_item["has_draft_edits"])
+                self.assertIsNone(clr_item["effective_payload"]["global"]["performers"])
+
+                # Accepting the migrated row applies cleanly without creating _bands/ella_fitzgerald.md
+                post_json(
+                    "/api/decide",
+                    {
+                        "proposal_key": "legacy_soloist_clip:music",
+                        "clip_id": "legacy_soloist_clip",
+                        "topic": "music",
+                        "decision": "accepted",
+                        "review_status": "complete",
+                    },
+                )
+                # Multi-line list input containing a comma in a single performer name is NOT split on comma
+                post_json(
+                    "/api/edit",
+                    {
+                        "clip_id": "legacy_comma_name_clip",
+                        "topic": "music",
+                        "mode": "whole_clip",
+                        "song": "Shiny Stockings",
+                        "performers": ["Smith, Jr. Trio"],
+                        "review_status": "complete",
+                        "approve_now": True,
+                    },
+                )
+                apply_res = post_json("/api/apply", {})
+                self.assertEqual(apply_res["errors"], [])
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+            self.assertFalse((root / "_bands" / "ella_fitzgerald.md").exists())
+            fm_leg, _ = load_frontmatter(root / "_clips" / "legacy_soloist_clip.md")
+            self.assertEqual(fm_leg["song"], "shiny_stockings")
+            self.assertEqual(fm_leg["performers"], ["ella_fitzgerald"])
+
+            fm_comma, _ = load_frontmatter(root / "_clips" / "legacy_comma_name_clip.md")
+            self.assertEqual(fm_comma["performers"], ["smith_jr_trio"])
+            band_fm, _ = load_frontmatter(root / "_bands" / "smith_jr_trio.md")
+            self.assertEqual(band_fm["title"], "Smith, Jr. Trio")
+
+            ps_mod = load_parse_submission_module(root)
+            self.assertEqual(ps_mod.validate_all_clips(root), [])
+            self.assertEqual(ps_mod.validate_all_bands(root), [])
+
+    def test_review_studio_js_runtime_music_manual_entry_dropdown_and_segments_in_gjs(self) -> None:
+        import re
+        import shutil
+        import subprocess
+        from scripts.tagging.review_ui import STUDIO_HTML
+
+        js_bin = shutil.which("node") or shutil.which("nodejs") or shutil.which("gjs")
+        if not js_bin:
+            self.skipTest("Neither node nor gjs runtime available")
+
+        m = re.findall(r"<script>(.*?)</script>", STUDIO_HTML, re.S)
+        self.assertEqual(len(m), 1)
+        studio_js = m[0].rsplit("init();", 1)[0]
+        dom_ids = sorted(set(re.findall(r'id="([^"]+)"', STUDIO_HTML)))
+
+        harness = (
+            f"const DOM_IDS = {json.dumps(dom_ids)};\n"
+            + r"""
+const byId = {};
+const posted = [];
+const timeouts = [];
+
+function matchesSel(el, sel) {
+  if (!el || !sel) return false;
+  if (sel.startsWith("#")) return el.id === sel.slice(1);
+  if (sel.startsWith(".")) return el.classList.contains(sel.slice(1));
+  return el.tagName === sel.toUpperCase();
+}
+
+function walkAll(root, sel, out) {
+  if (!root || !root.children) return out;
+  for (const ch of root.children) {
+    if (matchesSel(ch, sel)) out.push(ch);
+    walkAll(ch, sel, out);
+  }
+  return out;
+}
+
+function makeEl(tag, initId) {
+  let _id = initId || "";
+  let _clsSet = new Set();
+  let _inner = "";
+  const _listeners = {};
+  const el = {
+    tagName: String(tag || "DIV").toUpperCase(),
+    get id() { return _id; },
+    set id(v) { _id = String(v || ""); if (_id) byId[_id] = this; },
+    get className() { return Array.from(_clsSet).join(" "); },
+    set className(v) {
+      _clsSet = new Set(String(v || "").split(/\s+/).filter(Boolean));
+    },
+    value: "",
+    textContent: "",
+    placeholder: "",
+    type: "text",
+    tabIndex: 0,
+    hidden: false,
+    checked: false,
+    disabled: false,
+    style: {},
+    dataset: {},
+    parentNode: null,
+    children: [],
+    classList: {
+      add: (...xs) => xs.forEach(x => { if (x) _clsSet.add(x); }),
+      remove: (...xs) => xs.forEach(x => _clsSet.delete(x)),
+      contains: x => _clsSet.has(x),
+      toggle: (x, force) => {
+        const next = force !== undefined ? Boolean(force) : !_clsSet.has(x);
+        if (next) _clsSet.add(x); else _clsSet.delete(x);
+        return next;
+      }
+    },
+    appendChild(ch) {
+      if (ch.parentNode) {
+        const idx = ch.parentNode.children.indexOf(ch);
+        if (idx >= 0) ch.parentNode.children.splice(idx, 1);
+      }
+      ch.parentNode = this;
+      this.children.push(ch);
+      return ch;
+    },
+    insertBefore(ch, ref) {
+      if (!ref) return this.appendChild(ch);
+      if (ch.parentNode) {
+        const oldIdx = ch.parentNode.children.indexOf(ch);
+        if (oldIdx >= 0) ch.parentNode.children.splice(oldIdx, 1);
+      }
+      const rIdx = this.children.indexOf(ref);
+      ch.parentNode = this;
+      if (rIdx >= 0) this.children.splice(rIdx, 0, ch);
+      else this.children.push(ch);
+      return ch;
+    },
+    remove() {
+      if (this.parentNode) {
+        const idx = this.parentNode.children.indexOf(this);
+        if (idx >= 0) this.parentNode.children.splice(idx, 1);
+        this.parentNode = null;
+      }
+    },
+    contains(other) {
+      let cur = other;
+      while (cur) {
+        if (cur === this) return true;
+        cur = cur.parentNode;
+      }
+      return false;
+    },
+    closest(sel) {
+      let cur = this;
+      while (cur) {
+        if (matchesSel(cur, sel)) return cur;
+        cur = cur.parentNode;
+      }
+      return null;
+    },
+    focus() { document.activeElement = this; this.dispatchEvent({ type: "focus", preventDefault() {}, stopPropagation() {} }); },
+    scrollIntoView() {},
+    setAttribute() {},
+    addEventListener(ev, fn) { (_listeners[ev] = _listeners[ev] || []).push(fn); },
+    dispatchEvent(evObj) {
+      const e = evObj || { type: "", preventDefault() {}, stopPropagation() {} };
+      if (!e.preventDefault) e.preventDefault = () => { e.defaultPrevented = true; };
+      if (!e.stopPropagation) e.stopPropagation = () => {};
+      (_listeners[e.type] || []).forEach(fn => fn.call(this, e));
+      return e;
+    },
+    querySelector(sel) {
+      const hits = walkAll(this, sel, []);
+      return hits.length ? hits[0] : null;
+    },
+    querySelectorAll(sel) {
+      return walkAll(this, sel, []);
+    },
+    click() {
+      const ev = { type: "click", preventDefault() {}, stopPropagation() {} };
+      if (typeof this.onclick === "function") this.onclick(ev);
+      this.dispatchEvent(ev);
+    },
+    get innerHTML() { return _inner; },
+    set innerHTML(html) {
+      _inner = String(html || "");
+      this.children = [];
+      const tagRe = /<(input|button|span|div|label|select|strong)\b([^>]*)>/gi;
+      let tm;
+      while ((tm = tagRe.exec(_inner)) !== null) {
+        const tagName = tm[1];
+        const attrs = tm[2] || "";
+        const idM = attrs.match(/\bid="([^"]+)"/i);
+        const clsM = attrs.match(/\bclass="([^"]+)"/i);
+        const valM = attrs.match(/\bvalue="([^"]*)"/i);
+        const ch = makeEl(tagName, idM ? idM[1] : "");
+        if (clsM) ch.className = clsM[1];
+        if (valM) ch.value = valM[1];
+        if (/\bhidden\b/i.test(attrs)) ch.hidden = true;
+        if (/\bchecked\b/i.test(attrs)) ch.checked = true;
+        this.appendChild(ch);
+      }
+    }
+  };
+  if (_id) byId[_id] = el;
+  return el;
+}
+
+DOM_IDS.forEach(id => makeEl("DIV", id));
+globalThis.window = { location: { origin: "http://127.0.0.1:8765" } };
+globalThis.document = {
+  activeElement: null,
+  getElementById: id => byId[id] || null,
+  createElement: t => makeEl(t),
+  querySelectorAll: sel => walkAll(byId["rowsList"], sel, []),
+  addEventListener: () => {}
+};
+globalThis.setTimeout = (fn) => { timeouts.push(fn); return timeouts.length; };
+globalThis.clearTimeout = () => {};
+globalThis.setInterval = () => 1;
+globalThis.clearInterval = () => {};
+globalThis.URLSearchParams = class { constructor() {} toString() { return ""; } };
+globalThis.fetch = (url, opts) => {
+  if (opts && opts.method === "POST") {
+    posted.push({ url, body: JSON.parse(opts.body || "{}") });
+  }
+  return Promise.resolve({
+    ok: true,
+    status: 200,
+    json: () => Promise.resolve({
+      ok: true,
+      items: state.items,
+      counts: {},
+      queued_stubs: {},
+      queued_stubs_by_col: {},
+      approved_unapplied_total: 0,
+      jobs_snapshot: { summary: { running: 0, queued: 0, in_process_total: 0, completed: 0, errors: 0, completed_seq: 0 }, active_by_clip: {} }
+    })
+  });
+};
+function assert(cond, msg) {
+  if (!cond) throw new Error("ASSERT FAILED: " + msg);
+}
+function flushTimeouts() {
+  while (timeouts.length) {
+    const fn = timeouts.shift();
+    fn();
+  }
+}
+"""
+            + studio_js
+            + r"""
+state.topicsMeta = {
+  music: { emoji: "🎵", label: "Music", default_mode: "whole_clip" },
+  people: { emoji: "🧑", label: "People", default_mode: "whole_clip" },
+  aerials: { emoji: "🤸", label: "Aerials", default_mode: "segment_window" }
+};
+state.catalogByTopic = {
+  songs: [
+    { id: "shiny_stockings", title: "Shiny Stockings", in_catalog: true },
+    { id: "one_oclock_jump", title: "One O'Clock Jump", in_catalog: true },
+    { id: "splanky", title: "Splanky", in_catalog: true }
+  ],
+  bands: [
+    { id: "count_basie_orchestra", title: "Count Basie Orchestra", in_catalog: true }
+  ],
+  people: [
+    { id: "ella_fitzgerald", title: "Ella Fitzgerald", in_catalog: true, categories: ["musician"], historical_figure: false }
+  ],
+  aerials: [
+    { id: "a-frame", title: "A-Frame", in_catalog: true }
+  ]
+};
+
+// 1. Open Edit (E) on a whole-clip music proposal -> full-width edit-box, Song clear/browse buttons, & Performers stack mount synchronously
+state.topic = "music";
+state.items = [{
+  row_key: "whole_music:music",
+  proposal_key: "whole_music:music",
+  clip_id: "whole_music",
+  item_topic: "music",
+  title: "Whole Music Clip",
+  structural_scope: "other",
+  frontmatter_topic_status: "unreviewed",
+  scope_kind: "whole_clip",
+  tier: "gemini_verified",
+  confidence: 0.94,
+  decision: "pending",
+  effective_payload: { global: { song: "shiny_stockings" } },
+  signals: {}
+}];
+state.editingKey = "whole_music:music";
+renderRows();
+flushTimeouts();
+
+const cardRow1 = byId["rowsList"].querySelector(".card-row");
+const editBox1 = byId["rowsList"].querySelector(".edit-box");
+assert(editBox1 && editBox1.parentNode === cardRow1, "Expected .edit-box to span full .card-row width");
+
+const songHost = byId["edMusicSongHost"];
+const perfsHost = byId["edMusicPerformersHost"];
+assert(songHost && songHost.querySelectorAll(".ac-input").length === 1, "Song input did not mount");
+assert(perfsHost && perfsHost.querySelectorAll(".ac-input").length === 1, "Performers input did not mount");
+const songClearBtn = songHost.querySelector(".ac-clear-btn");
+const songBrowseBtn = songHost.querySelector(".ac-browse-btn");
+assert(songClearBtn && !songClearBtn.hidden, "Expected visible Song clear (✕) button when song is pre-filled");
+assert(songBrowseBtn, "Expected Song browse-all (▾) toggle button");
+
+// 2. Selecting a DIFFERENT song: clicking ▾ while 'Shiny Stockings' is selected shows ALL songs (not just Shiny Stockings);
+//    clicking ✕ clears & opens catalog; selecting 'One O'Clock Jump' switches song cleanly
+const sInp = songHost.querySelectorAll(".ac-input")[0];
+const sMenu = songHost.querySelectorAll(".ac-menu")[0];
+assert(sInp.value === "Shiny Stockings", "Expected pre-filled song Shiny Stockings");
+songBrowseBtn.click();
+assert(!sMenu.hidden && sMenu.querySelectorAll(".ac-item").length === 3, "Browse-all (▾) should list all 3 catalog songs");
+songClearBtn.click();
+assert(sInp.value === "" && songClearBtn.hidden, "Clicking Song ✕ should clear value and hide ✕");
+assert(!sMenu.hidden && sMenu.querySelectorAll(".ac-item").length === 3, "Clearing song should open full song catalog");
+const oneOclockItem = sMenu.querySelectorAll(".ac-item").find(el => el.querySelector(".ac-item-main").textContent.includes("One O'Clock Jump"));
+assert(oneOclockItem, "Expected One O'Clock Jump in song dropdown");
+oneOclockItem.onmousedown({ preventDefault() {} });
+assert(sInp.value === "One O'Clock Jump", "Clicking dropdown item should select One O'Clock Jump, got: " + sInp.value);
+
+// 3. Typing one or more performers:
+//    - Empty trailing performer line hides ✕
+//    - Pressing Enter (without ArrowDown) on 'Count Basie' commits literal custom soloist 'Count Basie' WITHOUT clobbering to 'Count Basie Orchestra'
+//    - Pressing Tab on 'ella' completes 'Ella Fitzgerald' & spawns line 3
+//    - Typing a 3rd performer 'The Careless Lovers' + pressing Enter + pressing Enter on blank line 4 submits draft
+const addPerfBtn = perfsHost.querySelector(".ac-add-btn");
+assert(addPerfBtn && addPerfBtn.textContent.includes("+ Add performer"), "'+ Add performer' button missing");
+const pInp1 = perfsHost.querySelectorAll(".ac-input")[0];
+assert(perfsHost.querySelectorAll(".ac-clear-btn")[0].hidden === true, "Empty trailing performer row should hide ✕");
+pInp1.value = "Count Basie";
+pInp1.dispatchEvent({ type: "input" });
+const enterLiteralEv = pInp1.dispatchEvent({ type: "keydown", key: "Enter", shiftKey: false });
+assert(enterLiteralEv.defaultPrevented === true, "Enter on non-empty performer line should commit row");
+assert(pInp1.value === "Count Basie", "Enter without ArrowDown must preserve literal 'Count Basie', got: " + pInp1.value);
+assert(perfsHost.querySelectorAll(".ac-clear-btn")[0].hidden === false, "Filled performer row should show ✕");
+assert(perfsHost.querySelectorAll(".ac-input").length === 2, "Enter on performer line 1 should spawn empty line 2");
+
+const pInp2 = perfsHost.querySelectorAll(".ac-input")[1];
+pInp2.value = "ella";
+pInp2.dispatchEvent({ type: "input" });
+const tabEv2 = pInp2.dispatchEvent({ type: "keydown", key: "Tab", shiftKey: false });
+assert(tabEv2.defaultPrevented === true && pInp2.value === "Ella Fitzgerald", "Tab did not complete Ella Fitzgerald");
+assert(perfsHost.querySelectorAll(".ac-input").length === 3, "Tab accepting performer 2 should spawn empty line 3");
+
+const pInp3 = perfsHost.querySelectorAll(".ac-input")[2];
+pInp3.value = "The Careless Lovers";
+pInp3.dispatchEvent({ type: "input" });
+pInp3.dispatchEvent({ type: "keydown", key: "Enter", shiftKey: false });
+assert(perfsHost.querySelectorAll(".ac-input").length === 4, "Expected empty trailing line 4");
+const pInp4 = perfsHost.querySelectorAll(".ac-input")[3];
+pInp4.dispatchEvent({ type: "keydown", key: "Enter", shiftKey: false });
+assert(posted.length === 1, "Enter on blank trailing performer row should submit Update Draft");
+assert(posted[0].body.mode === "whole_clip", "Expected whole_clip mode");
+assert(posted[0].body.song === "One O'Clock Jump", "Expected updated song One O'Clock Jump");
+assert(
+  JSON.stringify(posted[0].body.performers) === JSON.stringify(["Count Basie", "Ella Fitzgerald", "The Careless Lovers"]),
+  "Unexpected performers list: " + JSON.stringify(posted[0].body.performers)
+);
+
+// 4. Multi-segment card & editor flow:
+//    - Card-level ✕ removes a segment in 1 click
+//    - Card-level ✎ opens segment editor focused on that segment
+//    - '+ Below' inserts a segment between #1 and #2
+//    - Editing segment details (times, different song, multiple performers) and clicking card-level '✓ Complete (A)' saves open editor edits!
+//    - Removing ALL segments down to 0 renders empty state and posts segments: []
+posted.length = 0;
+state.editingKey = null;
+state.items = [{
+  row_key: "multi_music:music",
+  proposal_key: "multi_music:music",
+  clip_id: "multi_music",
+  item_topic: "music",
+  title: "Multi Segment Music Clip",
+  structural_scope: "other",
+  frontmatter_topic_status: "unreviewed",
+  scope_kind: "multi_segment",
+  tier: "gemini_verified",
+  confidence: 0.91,
+  decision: "pending",
+  effective_payload: {
+    segments: [
+      { id: "noise_intro_1", start_time: "0:00", end_time: "0:04", performers: ["count_basie_orchestra"] },
+      { id: "shiny_stockings_2", start_time: "0:05", end_time: "2:10", song: "shiny_stockings", performers: ["count_basie_orchestra"] },
+      { id: "splanky_3", start_time: "2:30", end_time: "4:45", song: "splanky", performers: ["count_basie_orchestra"] }
+    ]
+  },
+  signals: {}
+}];
+renderRows();
+flushTimeouts();
+
+const cardDelBtns = byId["rowsList"].querySelectorAll(".card-seg-del-btn");
+assert(cardDelBtns.length === 3, "Expected 3 card-level segment ✕ remove buttons");
+cardDelBtns[0].click();
+assert(posted.length === 1 && posted[0].body.mode === "multi_segment", "Card segment ✕ should POST multi_segment edit");
+assert(posted[0].body.segments.length === 2 && posted[0].body.segments[0].id === "shiny_stockings_2", "Card ✕ did not drop segment #1");
+
+// Update state to reflect remaining 2 segments and click ✎ on segment #1
+posted.length = 0;
+state.items[0].effective_payload.segments = [
+  { id: "shiny_stockings_2", start_time: "0:05", end_time: "2:10", song: "shiny_stockings", performers: ["count_basie_orchestra"] },
+  { id: "splanky_3", start_time: "2:30", end_time: "4:45", song: "splanky", performers: ["count_basie_orchestra"] }
+];
+renderRows();
+flushTimeouts();
+const cardEditBtns = byId["rowsList"].querySelectorAll(".card-seg-edit-btn");
+assert(cardEditBtns.length === 2, "Expected 2 card-level segment ✎ edit buttons");
+cardEditBtns[0].click();
+flushTimeouts();
+
+const segsPane = byId["edMusicSegsPane"];
+assert(!segsPane.hidden, "Clicking card ✎ should open Song Segments pane");
+assert(segsPane.querySelectorAll(".music-seg-edit-row").length === 2, "Expected 2 segment cards in editor");
+
+// Click '+ Below' on segment #1 -> inserts segment #2 spanning 2:10 - 2:30 inheriting Count Basie Orchestra
+segsPane.querySelectorAll(".ms-insert-below")[0].click();
+let segRows = segsPane.querySelectorAll(".music-seg-edit-row");
+assert(segRows.length === 3, "'+ Below' should insert a 3rd segment row");
+assert(segRows[1].querySelector(".ms-st").value === "2:10" && segRows[1].querySelector(".ms-et").value === "2:30", "Inserted segment should span 2:10 -> 2:30");
+
+// Edit inserted segment #2 details (select song One O'Clock Jump + add second performer Ella Fitzgerald)
+const insSongInp = segRows[1].querySelector(".ms-song-host").querySelectorAll(".ac-input")[0];
+insSongInp.value = "one o";
+insSongInp.dispatchEvent({ type: "input" });
+insSongInp.dispatchEvent({ type: "keydown", key: "Tab", shiftKey: false });
+assert(insSongInp.value === "One O'Clock Jump", "Inserted segment song completion failed");
+
+const insPerfInputs = segRows[1].querySelector(".ms-perfs-host").querySelectorAll(".ac-input");
+assert(insPerfInputs[0].value === "Count Basie Orchestra", "Inserted segment should inherit Count Basie Orchestra");
+insPerfInputs[1].value = "ella";
+insPerfInputs[1].dispatchEvent({ type: "input" });
+insPerfInputs[1].dispatchEvent({ type: "keydown", key: "Tab", shiftKey: false });
+
+// Click card-level '✓ Complete (A)' while editor is open -> must save & approve open edits instead of discarding!
+const cardCompleteBtn = byId["rowsList"].querySelector(".actions-col").querySelector(".btn-accept");
+cardCompleteBtn.click();
+flushTimeouts();
+assert(posted.length === 1 && posted[0].url === "/api/edit", "Card ✓ Complete (A) with open editor must POST /api/edit");
+assert(posted[0].body.approve_now === true && posted[0].body.review_status === "complete", "Expected approve_now=true");
+assert(posted[0].body.segments.length === 3, "Expected all 3 edited segments to be saved");
+assert(posted[0].body.segments[1].song === "One O'Clock Jump", "Expected edited segment #2 song");
+assert(
+  JSON.stringify(posted[0].body.segments[1].performers) === JSON.stringify(["Count Basie Orchestra", "Ella Fitzgerald"]),
+  "Expected 2 performers on edited segment #2"
+);
+
+// Re-open editor and remove ALL segments down to 0 -> renders empty state and posts segments: []
+posted.length = 0;
+state.editingKey = "multi_music:music";
+renderRows();
+flushTimeouts();
+while (byId["edMusicSegsPane"].querySelectorAll(".ms-del").length > 0) {
+  byId["edMusicSegsPane"].querySelectorAll(".ms-del")[0].click();
+}
+assert(byId["edMusicSegsPane"].querySelector(".music-seg-empty") !== null, "Removing all segments should show .music-seg-empty");
+byId["btnMusicDraft"].click();
+assert(posted.length === 1 && posted[0].body.mode === "multi_segment" && posted[0].body.segments.length === 0, "Saving 0 segments should POST segments: []");
+
+// 5. People whole-clip and aerials segment-window editors mount synchronously with zero errors
+state.topic = "people";
+state.items = [{
+  row_key: "p1:people", proposal_key: "p1:people", clip_id: "p1", item_topic: "people",
+  title: "People Clip", structural_scope: "couple", frontmatter_topic_status: "unreviewed",
+  scope_kind: "whole_clip", tier: "needs_escalation", confidence: 0, decision: "pending",
+  effective_payload: { global: { people: ["ella_fitzgerald"] } }, signals: {}
+}];
+state.editingKey = "p1:people";
+renderRows();
+flushTimeouts();
+assert(byId["rowsList"].querySelectorAll(".ac-input").length === 2, "Expected 1 filled + 1 blank line for people editor");
+
+state.topic = "aerials";
+state.items = [{
+  row_key: "a1:aerials", proposal_key: "a1:aerials", clip_id: "a1", item_topic: "aerials",
+  title: "Aerial Clip", structural_scope: "other", frontmatter_topic_status: "unreviewed",
+  scope_kind: "segment_window", tier: "needs_escalation", confidence: 0, decision: "pending",
+  effective_payload: {}, signals: {}
+}];
+state.editingKey = "a1:aerials";
+renderRows();
+flushTimeouts();
+assert(byId["edTagHost"] && byId["edTagHost"].querySelectorAll(".ac-input").length === 1, "Expected aerials segment tag input");
+
+if (typeof print === "function") print("STUDIO_GJS_RUNTIME_OK");
+"""
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            js_path = Path(tmp) / "studio_runtime_test.js"
+            js_path.write_text(harness, encoding="utf-8")
+            proc = subprocess.run([js_bin, str(js_path)], capture_output=True, text=True, check=False)
+            self.assertEqual(proc.returncode, 0, f"JS runtime test failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+
+    def test_music_segment_add_remove_edit_and_reconcile_disk_segments(self) -> None:
+        from http.server import ThreadingHTTPServer
+        import threading
+        import urllib.request
+        from scripts.tagging.review_ui import StudioHandler
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._seed_music_repo(root)
+            (root / "_songs" / "one_oclock_jump.md").write_text(
+                "---\nlayout: post\ntitle: One O'Clock Jump\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "existing_music_segs.md").write_text(
+                "---\n"
+                "layout: post\n"
+                "title: Existing Music Segments Clip\n"
+                "youtube_id: YT_MSEGS\n"
+                "event: ilhc_2022\n"
+                "segments:\n"
+                "  - id: seg_keep\n"
+                "    start_time: 0:00\n"
+                "    end_time: 1:00\n"
+                "    song: shiny_stockings\n"
+                "    performers:\n"
+                "      - count_basie_orchestra\n"
+                "      - ella_fitzgerald\n"
+                "  - id: seg_drop\n"
+                "    start_time: 1:00\n"
+                "    end_time: 2:00\n"
+                "    song: one_oclock_jump\n"
+                "    performers:\n"
+                "      - count_basie_orchestra\n"
+                "  - id: seg_shared\n"
+                "    start_time: 2:00\n"
+                "    end_time: 2:30\n"
+                "    people:\n"
+                "      - ella_fitzgerald\n"
+                "    song: shiny_stockings\n"
+                "    performers:\n"
+                "      - ella_fitzgerald\n"
+                "---\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "reset_scope_clip.md").write_text(
+                "---\nlayout: post\ntitle: Reset Scope Clip\nyoutube_id: YT_RSTS\nevent: ilhc_2022\n---\n",
+                encoding="utf-8",
+            )
+
+            db_path = root / ".tagging" / "workspace.sqlite3"
+            conn = open_workspace_db(db_path)
+            sync_workspace(conn, root)
+            with conn:
+                # Seed a row with stale scope_kind='verify_empty' despite whole-clip song/performers -> healed on sync
+                upsert_proposal(
+                    conn,
+                    proposal_key="reset_scope_clip:music",
+                    clip_id="reset_scope_clip",
+                    topic="music",
+                    scope_kind="verify_empty",
+                    tier="gemini_verified",
+                    rung_used=3,
+                    confidence=0.95,
+                    proposed_payload={
+                        "global": {"song": "shiny_stockings", "performers": ["count_basie_orchestra"]},
+                        "review_status": {"music": "complete"},
+                    },
+                    signals={"resolution_method": "gemini_music_video"},
+                )
+            sync_workspace(conn, root)
+            healed_scope = conn.execute(
+                "SELECT scope_kind FROM proposals WHERE proposal_key = 'reset_scope_clip:music'"
+            ).fetchone()["scope_kind"]
+            self.assertEqual(healed_scope, "whole_clip")
+            conn.close()
+
+            class SegEditHandler(StudioHandler):
+                pass
+
+            SegEditHandler.db_path = db_path
+            SegEditHandler.repo_root = root
+            SegEditHandler.auth_token = None
+
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), SegEditHandler)
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+
+            def post_json(path: str, payload: dict) -> dict:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}{path}",
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                return json.loads(urllib.request.urlopen(req, timeout=5).read().decode("utf-8"))
+
+            def get_json(path: str) -> dict:
+                return json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5).read().decode("utf-8"))
+
+            try:
+                # 1. Unreviewed clip with on-disk music segments exposes those segments in /api/items
+                unrev = get_json("/api/items?topic=music&view=unreviewed_clips")["items"]
+                ex_item = next(x for x in unrev if x["clip_id"] == "existing_music_segs")
+                self.assertEqual(ex_item["scope_kind"], "multi_segment")
+                self.assertEqual([s["id"] for s in ex_item["effective_payload"]["segments"]], ["seg_keep", "seg_drop", "seg_shared"])
+
+                # 2. Removing all segments on reset_scope_clip transitions scope_kind -> verify_empty,
+                #    and reset_draft restores scope_kind -> whole_clip
+                post_json(
+                    "/api/edit",
+                    {
+                        "proposal_key": "reset_scope_clip:music",
+                        "clip_id": "reset_scope_clip",
+                        "topic": "music",
+                        "mode": "multi_segment",
+                        "segments": [],
+                        "review_status": "complete",
+                        "approve_now": False,
+                    },
+                )
+                pend_after_empty = get_json("/api/items?topic=music&view=pending")["items"]
+                rst_item = next(x for x in pend_after_empty if x["clip_id"] == "reset_scope_clip")
+                self.assertEqual(rst_item["scope_kind"], "verify_empty")
+
+                post_json(
+                    "/api/edit",
+                    {
+                        "proposal_key": "reset_scope_clip:music",
+                        "clip_id": "reset_scope_clip",
+                        "topic": "music",
+                        "mode": "reset_draft",
+                    },
+                )
+                pend_after_reset = get_json("/api/items?topic=music&view=pending")["items"]
+                rst_restored = next(x for x in pend_after_reset if x["clip_id"] == "reset_scope_clip")
+                self.assertEqual(rst_restored["scope_kind"], "whole_clip")
+                self.assertEqual(rst_restored["effective_payload"]["global"]["song"], "shiny_stockings")
+
+                # 3. Edit existing_music_segs:
+                #    - Modify seg_keep bounds, select a different song ('One O'Clock Jump'), & replace performers
+                #    - Remove seg_drop (pure music segment -> deleted on apply) & seg_shared's music (keeps people!)
+                #    - Add a brand-new segment ('Rhythm Cone' by 'Wycliffe Gordon')
+                post_json(
+                    "/api/edit",
+                    {
+                        "clip_id": "existing_music_segs",
+                        "topic": "music",
+                        "mode": "multi_segment",
+                        "segments": [
+                            {
+                                "id": "seg_keep",
+                                "start_time": "0:05",
+                                "end_time": "1:05",
+                                "song": "One O'Clock Jump",
+                                "performers": ["Ella Fitzgerald", "Wycliffe Gordon"],
+                            },
+                            {
+                                "start_time": "1:10",
+                                "end_time": "1:55",
+                                "song": "Rhythm Cone",
+                                "performers": ["Wycliffe Gordon"],
+                            },
+                        ],
+                        "performer_kinds": {"wycliffe_gordon": "people"},
+                        "review_status": "complete",
+                        "approve_now": True,
+                    },
+                )
+                apply_res = post_json("/api/apply", {})
+                self.assertEqual(apply_res["errors"], [])
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+            fm_out, _ = load_frontmatter(root / "_clips" / "existing_music_segs.md")
+            out_segs = {s["id"]: s for s in fm_out["segments"]}
+            self.assertNotIn("seg_drop", out_segs)
+            self.assertIn("seg_keep", out_segs)
+            self.assertEqual(out_segs["seg_keep"]["start_time"], "0:05")
+            self.assertEqual(out_segs["seg_keep"]["end_time"], "1:05")
+            self.assertEqual(out_segs["seg_keep"]["song"], "one_oclock_jump")
+            self.assertEqual(out_segs["seg_keep"]["performers"], ["ella_fitzgerald", "wycliffe_gordon"])
+
+            self.assertIn("rhythm_cone_2", out_segs)
+            self.assertEqual(out_segs["rhythm_cone_2"]["song"], "rhythm_cone")
+            self.assertEqual(out_segs["rhythm_cone_2"]["performers"], ["wycliffe_gordon"])
+
+            self.assertIn("seg_shared", out_segs)
+            self.assertEqual(out_segs["seg_shared"]["people"], ["ella_fitzgerald"])
+            self.assertNotIn("song", out_segs["seg_shared"])
+            self.assertNotIn("performers", out_segs["seg_shared"])
+
+            self.assertTrue((root / "_songs" / "rhythm_cone.md").is_file())
+            wg_fm, _ = load_frontmatter(root / "_people" / "wycliffe_gordon.md")
+            self.assertIn("musician", wg_fm.get("categories", []))
+
+            ps_mod = load_parse_submission_module(root)
+            self.assertEqual(ps_mod.validate_all_clips(root), [])
+            self.assertEqual(ps_mod.validate_all_bands(root), [])
 
 
 if __name__ == "__main__":

@@ -5,7 +5,8 @@ youtube_id: LZPvkXDYrmk
 clip_type: competition
 event: ilhc_2022
 song: lumby
-band: charlie_barnet_and_his_orchestra
+performers:
+- charlie_barnet_and_his_orchestra
 upload_date: '2022-06-28T00:37:47+00:00'
 people:
 - grace_durant

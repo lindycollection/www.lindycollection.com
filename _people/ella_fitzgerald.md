@@ -1,5 +1,6 @@
 ---
 layout: post
 title: Ella Fitzgerald
-clips: []
+categories:
+- musician
 ---

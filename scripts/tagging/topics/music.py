@@ -1,4 +1,4 @@
-"""Combined Song + Band `music` topic proposer (clip-by-clip iteration across whole-clip & multi-segment detections)."""
+"""Combined Song + Performers `music` topic proposer (clip-by-clip iteration across whole-clip & multi-segment detections)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import Any
 
 from scripts.tagging import REPO_ROOT
 from scripts.tagging.gemini import GeminiValidator
-from scripts.tagging.knowledge import KnowledgeStore, load_frontmatter, normalize_ascii, slugify_id
+from scripts.tagging.knowledge import KnowledgeStore, infer_performer_collection, load_frontmatter, normalize_ascii, slugify_id
 from scripts.tagging.topics import ProposalDraft, format_mmss
 
 _YT_MUSIC_HEADER_RE = re.compile(r"^\s*music\s+in\s+this\s+video\s*$", re.IGNORECASE)
@@ -21,7 +21,7 @@ _YT_BOILERPLATE_RE = re.compile(
 _YT_FIELD_STOP_RE = re.compile(r"^\s*(?:album|writers?|licensed\s+to\s+youtube\s+by)\s*$", re.IGNORECASE)
 
 _SONG_COLON_RE = re.compile(r"^\s*(?:song|tune|track)\s*:\s*(.+)$", re.IGNORECASE)
-_ARTIST_COLON_RE = re.compile(r"^\s*(?:artist|band|orchestra)\s*:\s*(.+)$", re.IGNORECASE)
+_ARTIST_COLON_RE = re.compile(r"^\s*(?:artist|band|orchestra|performers?)\s*:\s*(.+)$", re.IGNORECASE)
 _MUSIC_COLON_RE = re.compile(r"^\s*music\s*:\s*(.+)$", re.IGNORECASE)
 _MUSIC_BY_RE = re.compile(
     r"(?:^|[.!?;\n]\s*)(?:live\s+)?(?:music|performed|played)\s+by\s*:?\s*([^.!?\n;]+)",
@@ -29,6 +29,16 @@ _MUSIC_BY_RE = re.compile(
 )
 _NOISE_VALUE_RE = re.compile(
     r"^(?:none|n/?a|unknown|tbd|various|na|-+)$",
+    re.IGNORECASE,
+)
+_ENSEMBLE_SPLIT_RE = re.compile(
+    r"\b(?:orchestra|band|combo|choir|chorus|quartet|quintet|sextet|septet|octet|trio|duo|ensemble|syndicate|"
+    r"big\s+band|jazz\s+band|swing\s+band|rhythm\s+boys|campus\s+five|kiddies|all[- ]?stars|syncopators|"
+    r"stompers|rhythmakers|savoy\s+sultans|messengers|collective|society|ramblers|serenaders|playboys)\b",
+    re.IGNORECASE,
+)
+_GENRE_DESCRIPTOR_RE = re.compile(
+    r"\b(?:blues|rhythm|swing|jazz|ragtime|gospel|soul|hot|original|new)\b",
     re.IGNORECASE,
 )
 
@@ -43,8 +53,8 @@ def _clean_music_value(raw: str) -> str:
     return val
 
 
-def _split_song_and_band(val: str) -> tuple[str, str]:
-    """Split `<Song> by <Band>` or `<Song> - <Band>` credits cleanly."""
+def _split_song_and_performers(val: str) -> tuple[str, str]:
+    """Split `<Song> by <Performer(s)>` or `<Song> - <Performer(s)>` credits cleanly."""
     m_by = re.match(r"^(.+?)\s+by\s+(.+)$", val, re.IGNORECASE)
     if m_by:
         return _clean_music_value(m_by.group(1)), _clean_music_value(m_by.group(2))
@@ -58,9 +68,56 @@ def _split_song_and_band(val: str) -> tuple[str, str]:
     return _clean_music_value(val), ""
 
 
+def _split_performer_credit(raw_credit: str) -> list[dict[str, str]]:
+    """
+    Split a raw performer credit into `[{name, kind, matched_id}]`, keeping ensemble titles like
+    'Count Basie & His Orchestra' intact while splitting duets/features like 'Ella Fitzgerald & Louis Armstrong'.
+    """
+    clean = _clean_music_value(raw_credit)
+    if not clean:
+        return []
+    m_feat = re.split(r"\s+(?:feat\.?|featuring|with|w/)\s+", clean, flags=re.IGNORECASE)
+    parts: list[str] = []
+    for chunk in m_feat:
+        c = _clean_music_value(chunk)
+        if not c:
+            continue
+        if re.search(r"\s+(?:&|and)\s+", c, re.IGNORECASE):
+            # Keep "<Name> & His/Her/The <Ensemble>" intact as a single band name
+            if re.search(r"\s+(?:&|and)\s+(?:his|her|their)\s+", c, re.IGNORECASE):
+                parts.append(c)
+            else:
+                sub = [_clean_music_value(x) for x in re.split(r"\s+(?:&|and)\s+", c, flags=re.IGNORECASE)]
+                sub = [x for x in sub if x]
+                if len(sub) == 2 and (_GENRE_DESCRIPTOR_RE.search(sub[0]) or _ENSEMBLE_SPLIT_RE.search(sub[0])):
+                    # Keep ensemble names like "Harlem Blues and Jazz Band" intact
+                    parts.append(c)
+                elif len(sub) == 2 and _ENSEMBLE_SPLIT_RE.search(sub[1]) and len(sub[1].split()) <= 3:
+                    # Handle "Ivie Anderson & The Crinoline Choir" -> split person + ensemble
+                    parts.extend(sub)
+                elif len(sub) >= 2 and all(len(x.split()) >= 2 for x in sub) and not any(
+                    _GENRE_DESCRIPTOR_RE.search(x) or _ENSEMBLE_SPLIT_RE.search(x) for x in sub
+                ):
+                    parts.extend(sub)
+                else:
+                    parts.append(c)
+        else:
+            parts.append(c)
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for p in parts:
+        key = normalize_ascii(p)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        kind = "band" if infer_performer_collection(p) == "bands" else "person"
+        out.append({"name": p, "kind": kind, "matched_id": ""})
+    return out
+
+
 def parse_yt_music_metadata(description: str) -> list[dict[str, str]]:
     """
-    Deterministic, zero-token extraction of Song/Band pairs from cached YouTube descriptions.
+    Deterministic, zero-token extraction of Song/Performer pairs from cached YouTube descriptions.
     Handles YouTube auto-generated 'Music in this video' blocks as well as explicit credit lines.
     """
     if not description or not description.strip():
@@ -70,28 +127,28 @@ def parse_yt_music_metadata(description: str) -> list[dict[str, str]]:
     entries: list[dict[str, str]] = []
     seen_pairs: set[tuple[str, str]] = set()
 
-    def _add_pair(song: str, band: str) -> None:
+    def _add_pair(song: str, performer: str) -> None:
         s_clean = _clean_music_value(song)
-        b_clean = _clean_music_value(band)
+        b_clean = _clean_music_value(performer)
         if not s_clean and not b_clean:
             return
         key = (normalize_ascii(s_clean), normalize_ascii(b_clean))
         if key not in seen_pairs:
             seen_pairs.add(key)
-            entries.append({"song_title": s_clean, "band_name": b_clean})
+            entries.append({"song_title": s_clean, "performer_name": b_clean, "band_name": b_clean})
 
     # Pass 1: YouTube auto-generated "Music in this video" block
     in_yt_block = False
     expect_field: str | None = None
     cur_song = ""
-    cur_band = ""
+    cur_perf = ""
 
     def _flush_yt() -> None:
-        nonlocal cur_song, cur_band
-        if cur_song or cur_band:
-            _add_pair(cur_song, cur_band)
+        nonlocal cur_song, cur_perf
+        if cur_song or cur_perf:
+            _add_pair(cur_song, cur_perf)
             cur_song = ""
-            cur_band = ""
+            cur_perf = ""
 
     for idx, line in enumerate(lines):
         if not line:
@@ -129,15 +186,15 @@ def parse_yt_music_metadata(description: str) -> list[dict[str, str]]:
             m_sc = _SONG_COLON_RE.match(line)
             if m_sc:
                 _flush_yt()
-                s_val, b_val = _split_song_and_band(m_sc.group(1))
+                s_val, p_val = _split_song_and_performers(m_sc.group(1))
                 cur_song = s_val
-                if b_val:
-                    cur_band = b_val
+                if p_val:
+                    cur_perf = p_val
                 expect_field = None
                 continue
             m_ac = _ARTIST_COLON_RE.match(line)
             if m_ac:
-                cur_band = _clean_music_value(m_ac.group(1))
+                cur_perf = _clean_music_value(m_ac.group(1))
                 expect_field = None
                 continue
             if expect_field == "song":
@@ -145,7 +202,7 @@ def parse_yt_music_metadata(description: str) -> list[dict[str, str]]:
                 expect_field = None
                 continue
             if expect_field == "artist":
-                cur_band = _clean_music_value(line)
+                cur_perf = _clean_music_value(line)
                 expect_field = None
                 continue
             if expect_field == "skip":
@@ -155,27 +212,27 @@ def parse_yt_music_metadata(description: str) -> list[dict[str, str]]:
 
     # Pass 2: Explicit credit lines outside / alongside auto blocks
     pending_song = ""
-    pending_band = ""
+    pending_perf = ""
     for line in lines:
         if not line:
-            if pending_song or pending_band:
-                _add_pair(pending_song, pending_band)
+            if pending_song or pending_perf:
+                _add_pair(pending_song, pending_perf)
                 pending_song = ""
-                pending_band = ""
+                pending_perf = ""
             continue
 
         m_song = _SONG_COLON_RE.match(line)
         if m_song:
-            s_val, b_val = _split_song_and_band(m_song.group(1))
-            if b_val:
-                if pending_song or pending_band:
-                    _add_pair(pending_song, pending_band)
+            s_val, p_val = _split_song_and_performers(m_song.group(1))
+            if p_val:
+                if pending_song or pending_perf:
+                    _add_pair(pending_song, pending_perf)
                     pending_song = ""
-                    pending_band = ""
-                _add_pair(s_val, b_val)
-            elif pending_band and not pending_song:
-                _add_pair(s_val, pending_band)
-                pending_band = ""
+                    pending_perf = ""
+                _add_pair(s_val, p_val)
+            elif pending_perf and not pending_song:
+                _add_pair(s_val, pending_perf)
+                pending_perf = ""
             else:
                 if pending_song:
                     _add_pair(pending_song, "")
@@ -184,46 +241,46 @@ def parse_yt_music_metadata(description: str) -> list[dict[str, str]]:
 
         m_art = _ARTIST_COLON_RE.match(line)
         if m_art:
-            b_val = _clean_music_value(m_art.group(1))
+            p_val = _clean_music_value(m_art.group(1))
             if pending_song:
-                _add_pair(pending_song, b_val)
+                _add_pair(pending_song, p_val)
                 pending_song = ""
             else:
-                if pending_band:
-                    _add_pair("", pending_band)
-                pending_band = b_val
+                if pending_perf:
+                    _add_pair("", pending_perf)
+                pending_perf = p_val
             continue
 
         m_mus = _MUSIC_COLON_RE.match(line)
         if m_mus:
-            if pending_song or pending_band:
-                _add_pair(pending_song, pending_band)
+            if pending_song or pending_perf:
+                _add_pair(pending_song, pending_perf)
                 pending_song = ""
-                pending_band = ""
-            s_val, b_val = _split_song_and_band(m_mus.group(1))
-            _add_pair(s_val, b_val)
+                pending_perf = ""
+            s_val, p_val = _split_song_and_performers(m_mus.group(1))
+            _add_pair(s_val, p_val)
             continue
 
         m_by = _MUSIC_BY_RE.search(line)
         if m_by:
-            b_val = _clean_music_value(m_by.group(1))
-            if b_val:
+            p_val = _clean_music_value(m_by.group(1))
+            if p_val:
                 if pending_song:
-                    _add_pair(pending_song, b_val)
+                    _add_pair(pending_song, p_val)
                     pending_song = ""
                 else:
-                    if pending_band:
-                        _add_pair("", pending_band)
-                    pending_band = b_val
+                    if pending_perf:
+                        _add_pair("", pending_perf)
+                    pending_perf = p_val
                 continue
 
-        if pending_song or pending_band:
-            _add_pair(pending_song, pending_band)
+        if pending_song or pending_perf:
+            _add_pair(pending_song, pending_perf)
             pending_song = ""
-            pending_band = ""
+            pending_perf = ""
 
-    if pending_song or pending_band:
-        _add_pair(pending_song, pending_band)
+    if pending_song or pending_perf:
+        _add_pair(pending_song, pending_perf)
 
     return entries
 
@@ -253,55 +310,343 @@ def _parse_clip_time_sec(val: Any) -> float | None:
     return None
 
 
-def _resolve_music_entity(
-    col: str,
-    raw_name: str,
-    matched_id: str,
-    ks: KnowledgeStore,
-) -> tuple[str, str, bool]:
-    """Resolve a song (`col='songs'`) or band (`col='bands'`) to `(slug, display_title, in_catalog)`."""
+def _resolve_song_entity(raw_name: str, matched_id: str, ks: KnowledgeStore) -> tuple[str, str, bool]:
+    """Resolve a song to `(slug, display_title, in_catalog)`."""
     raw_clean = _clean_music_value(raw_name)
     m_slug = slugify_id(str(matched_id or "").strip(), "_")
-    if m_slug and ks.is_in_catalog(col, m_slug):
-        return m_slug, ks.music_display_title(col, m_slug, raw_clean), True
+    if m_slug and ks.is_in_catalog("songs", m_slug):
+        return m_slug, ks.music_display_title("songs", m_slug, raw_clean), True
     if raw_clean:
-        alias_slug = ks.resolve_music_alias(col, raw_clean)
+        alias_slug = ks.resolve_music_alias("songs", raw_clean)
         if alias_slug:
-            in_cat = ks.is_in_catalog(col, alias_slug)
-            return alias_slug, ks.music_display_title(col, alias_slug, raw_clean), in_cat
+            in_cat = ks.is_in_catalog("songs", alias_slug)
+            return alias_slug, ks.music_display_title("songs", alias_slug, raw_clean), in_cat
         gen_slug = slugify_id(raw_clean, "_")
         if gen_slug:
-            in_cat = ks.is_in_catalog(col, gen_slug)
-            disp = ks.music_display_title(col, gen_slug, raw_clean) if in_cat else raw_clean
+            in_cat = ks.is_in_catalog("songs", gen_slug)
+            disp = ks.music_display_title("songs", gen_slug, raw_clean) if in_cat else raw_clean
             return gen_slug, disp, in_cat
     return "", "", False
 
 
-def _build_band_candidates(
+def _stub_for_performer(slug: str, disp: str, col: str) -> dict[str, Any]:
+    if col == "people":
+        return {"collection": "people", "id": slug, "title": disp or slug, "categories": ["musician"]}
+    return {"collection": "bands", "id": slug, "title": disp or slug}
+
+
+def _resolve_legacy_band_values(
+    legacy_band: Any,
+    legacy_bands: Any,
+    stub_titles_by_id: dict[str, str],
+    ks: KnowledgeStore,
+) -> list[str]:
+    raw_items: list[str] = []
+    if isinstance(legacy_band, str) and legacy_band.strip():
+        raw_items.append(legacy_band.strip())
+    elif isinstance(legacy_band, list):
+        raw_items.extend(str(x).strip() for x in legacy_band if str(x).strip())
+    if isinstance(legacy_bands, list):
+        raw_items.extend(str(x).strip() for x in legacy_bands if str(x).strip())
+    elif isinstance(legacy_bands, str) and legacy_bands.strip():
+        raw_items.append(legacy_bands.strip())
+
+    out_slugs: list[str] = []
+    for raw_v in raw_items:
+        label = stub_titles_by_id.get(raw_v) or stub_titles_by_id.get(slugify_id(raw_v, "_")) or raw_v
+        parts = _split_performer_credit(label) or [{"name": label, "kind": "", "matched_id": raw_v}]
+        for pp in parts:
+            matched_hint = raw_v if len(parts) == 1 else pp.get("matched_id", "")
+            p_slug, _, _, _ = ks.resolve_performer(pp["name"], matched_hint, pp.get("kind", ""))
+            if p_slug and p_slug not in out_slugs:
+                out_slugs.append(p_slug)
+    return out_slugs
+
+
+def normalize_music_payload(payload: dict[str, Any], ks: KnowledgeStore) -> dict[str, Any]:
+    """
+    Normalize a `music` proposal payload from legacy `band`/`bands` keys to polymorphic `performers`
+    and reconcile `new_stubs` against current `_people/`, `_bands/`, and `_songs/` catalogs.
+    Non-mutating: returns a fresh dict copy.
+    """
+    if not isinstance(payload, dict) or not payload:
+        return {}
+
+    out: dict[str, Any] = dict(payload)
+    raw_stubs = [st for st in (payload.get("new_stubs") or []) if isinstance(st, dict)]
+    stub_titles_by_id: dict[str, str] = {}
+    existing_stubs_by_key: dict[tuple[str, str], dict[str, Any]] = {}
+    for st in raw_stubs:
+        st_col = str(st.get("collection") or "").strip()
+        st_id = slugify_id(str(st.get("id") or st.get("title") or ""), ks.sep_for_topic(st_col) if st_col else "_")
+        st_title = str(st.get("title") or "").strip()
+        if st_id and st_title:
+            stub_titles_by_id.setdefault(st_id, st_title)
+        if st_col and st_id:
+            existing_stubs_by_key[(st_col, st_id)] = dict(st)
+
+    had_legacy_band = False
+
+    # 1. Normalize `global`
+    if isinstance(payload.get("global"), dict):
+        orig_g = payload["global"]
+        g = dict(orig_g)
+        had_band_key = "band" in g
+        had_bands_key = "bands" in g
+        legacy_band = g.pop("band", None)
+        legacy_bands = g.pop("bands", None)
+        if had_band_key or had_bands_key:
+            had_legacy_band = True
+        has_perf_key = "performers" in g
+        cur_perfs = g.get("performers")
+        if (not has_perf_key) or (isinstance(cur_perfs, list) and not cur_perfs and (legacy_band or legacy_bands)):
+            if had_band_key and legacy_band is None and not legacy_bands and not has_perf_key:
+                g["performers"] = None
+            elif legacy_band or legacy_bands:
+                p_slugs = _resolve_legacy_band_values(legacy_band, legacy_bands, stub_titles_by_id, ks)
+                if p_slugs:
+                    g["performers"] = p_slugs
+        out["global"] = g
+
+    # 2. Normalize `segments`
+    if isinstance(payload.get("segments"), list):
+        norm_segs: list[dict[str, Any]] = []
+        for seg in payload["segments"]:
+            if not isinstance(seg, dict):
+                continue
+            s = dict(seg)
+            had_s_band = "band" in s or "bands" in s
+            s_band = s.pop("band", None)
+            s_bands = s.pop("bands", None)
+            if had_s_band:
+                had_legacy_band = True
+            if not s.get("performers") and (s_band or s_bands):
+                s_perfs = _resolve_legacy_band_values(s_band, s_bands, stub_titles_by_id, ks)
+                if s_perfs:
+                    s["performers"] = s_perfs
+            norm_segs.append(s)
+        out["segments"] = norm_segs
+
+    # 3. Collect referenced songs & performers
+    ref_songs: list[str] = []
+    ref_perfs: list[str] = []
+    g_out = out.get("global") if isinstance(out.get("global"), dict) else {}
+    if isinstance(g_out.get("song"), str) and g_out["song"].strip():
+        ref_songs.append(g_out["song"].strip())
+    if isinstance(g_out.get("performers"), list):
+        for p in g_out["performers"]:
+            ps = str(p or "").strip()
+            if ps and ps not in ref_perfs:
+                ref_perfs.append(ps)
+    for seg in out.get("segments") or []:
+        if isinstance(seg, dict):
+            if isinstance(seg.get("song"), str) and seg["song"].strip():
+                sg_s = seg["song"].strip()
+                if sg_s not in ref_songs:
+                    ref_songs.append(sg_s)
+            if isinstance(seg.get("performers"), list):
+                for p in seg["performers"]:
+                    ps = str(p or "").strip()
+                    if ps and ps not in ref_perfs:
+                        ref_perfs.append(ps)
+
+    ref_perf_set = set(ref_perfs)
+
+    # 4. Reconcile `new_stubs`
+    clean_stubs: list[dict[str, Any]] = []
+    seen_keys: set[tuple[str, str]] = set()
+    seen_perf_stub_ids: set[str] = set()
+
+    for st in raw_stubs:
+        st_col = str(st.get("collection") or "").strip()
+        if not st_col:
+            continue
+        sep = ks.sep_for_topic(st_col)
+        sid = slugify_id(str(st.get("id") or st.get("title") or ""), sep)
+        if not sid:
+            continue
+        title = str(st.get("title") or "").strip() or stub_titles_by_id.get(sid) or sid
+
+        if st_col == "songs":
+            if ks.is_in_catalog("songs", sid):
+                continue
+            key = ("songs", sid)
+            if key not in seen_keys:
+                seen_keys.add(key)
+                clean_stubs.append({"collection": "songs", "id": sid, "title": title})
+            continue
+
+        if st_col in ("people", "bands"):
+            # Drop any stub whose ID already exists in `_people/` (prevents cross-collection collision)
+            if ks.is_in_catalog("people", sid):
+                continue
+            if ks.is_in_catalog("bands", sid):
+                if st_col == "bands" and isinstance(st.get("people"), list) and st["people"]:
+                    key = ("bands", sid)
+                    if key not in seen_keys:
+                        seen_keys.add(key)
+                        seen_perf_stub_ids.add(sid)
+                        clean_stubs.append({"collection": "bands", "id": sid, "title": title, "people": list(st["people"])})
+                continue
+
+            target_col = st_col
+            target_title = title
+            if had_legacy_band and sid in ref_perf_set:
+                _, r_disp, r_col, r_in_cat = ks.resolve_performer(title, sid)
+                if r_in_cat:
+                    continue
+                target_col = r_col
+                target_title = r_disp or title
+
+            key = (target_col, sid)
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            seen_perf_stub_ids.add(sid)
+            if target_col == "people":
+                cats = [str(c).strip() for c in (st.get("categories") or []) if str(c).strip()] if isinstance(st.get("categories"), list) else []
+                if not cats:
+                    cats = ["musician"]
+                st_out: dict[str, Any] = {"collection": "people", "id": sid, "title": target_title, "categories": cats}
+                if isinstance(st.get("historical_figure"), bool):
+                    st_out["historical_figure"] = st["historical_figure"]
+                clean_stubs.append(st_out)
+            else:
+                st_out = {"collection": "bands", "id": sid, "title": target_title}
+                if isinstance(st.get("people"), list) and st["people"]:
+                    st_out["people"] = list(st["people"])
+                clean_stubs.append(st_out)
+            continue
+
+        key = (st_col, sid)
+        if key not in seen_keys:
+            seen_keys.add(key)
+            clean_stubs.append(dict(st))
+
+    # Ensure every uncataloged referenced song & performer has a stub
+    for s_slug in ref_songs:
+        if ks.is_in_catalog("songs", s_slug) or ("songs", s_slug) in seen_keys:
+            continue
+        seen_keys.add(("songs", s_slug))
+        clean_stubs.append(
+            {
+                "collection": "songs",
+                "id": s_slug,
+                "title": ks.music_display_title("songs", s_slug, stub_titles_by_id.get(s_slug, s_slug)),
+            }
+        )
+
+    for p_slug in ref_perfs:
+        if ks.is_in_catalog("people", p_slug) or ks.is_in_catalog("bands", p_slug):
+            continue
+        if p_slug in seen_perf_stub_ids:
+            continue
+        hint_title = stub_titles_by_id.get(p_slug, "")
+        _, p_disp, p_col, p_in_cat = ks.resolve_performer(hint_title, p_slug)
+        if p_in_cat:
+            continue
+        seen_keys.add((p_col, p_slug))
+        seen_perf_stub_ids.add(p_slug)
+        clean_stubs.append(_stub_for_performer(p_slug, p_disp or hint_title or p_slug, p_col))
+
+    if clean_stubs:
+        out["new_stubs"] = clean_stubs
+    else:
+        out.pop("new_stubs", None)
+
+    return out
+
+
+def normalize_music_signals(signals: dict[str, Any], ks: KnowledgeStore) -> dict[str, Any]:
+    """Normalize legacy `band_*` keys in `music` proposal `signals_json` to `performer*` keys."""
+    if not isinstance(signals, dict) or not signals:
+        return {}
+    sig: dict[str, Any] = dict(signals)
+    if "band_confidence" in sig:
+        sig.setdefault("performers_confidence", sig["band_confidence"])
+        sig.pop("band_confidence", None)
+    if "band_alternatives" in sig:
+        sig.setdefault("performer_alternatives", sig["band_alternatives"])
+        sig.pop("band_alternatives", None)
+    if "band_candidates" in sig:
+        raw_cands = sig.pop("band_candidates")
+        if not sig.get("performer_candidates") and isinstance(raw_cands, list):
+            norm_cands: list[dict[str, Any]] = []
+            for c in raw_cands:
+                if not isinstance(c, dict):
+                    continue
+                c_title = str(c.get("title") or "").strip()
+                c_id = str(c.get("id") or "").strip()
+                p_slug, p_disp, p_col, p_in_cat = ks.resolve_performer(c_title, c_id)
+                norm_cands.append(
+                    {
+                        **c,
+                        "id": p_slug or c_id,
+                        "title": p_disp or c_title or p_slug or c_id,
+                        "collection": str(c.get("collection") or p_col),
+                        "in_catalog": p_in_cat,
+                    }
+                )
+            sig["performer_candidates"] = norm_cands
+    if isinstance(sig.get("raw_name_tokens"), list):
+        sig["raw_name_tokens"] = [
+            ("performers:" + tok[6:]) if isinstance(tok, str) and tok.startswith("bands:") else tok
+            for tok in sig["raw_name_tokens"]
+        ]
+    return sig
+
+
+def _extract_detection_performers(det: dict[str, Any]) -> list[dict[str, str]]:
+    """Extract normalized `[{name, kind, matched_id}]` from either new `performers` or legacy `band_name`."""
+    raw_list = det.get("performers")
+    out: list[dict[str, str]] = []
+    if isinstance(raw_list, list) and raw_list:
+        for item in raw_list:
+            if isinstance(item, str):
+                name = _clean_music_value(item)
+                if name:
+                    out.append({"name": name, "kind": "", "matched_id": ""})
+            elif isinstance(item, dict):
+                name = _clean_music_value(item.get("name") or item.get("title") or "")
+                kind = str(item.get("kind") or "").strip().lower()
+                mid = str(item.get("matched_id") or item.get("id") or "").strip()
+                if name or mid:
+                    out.append({"name": name, "kind": kind, "matched_id": mid})
+        if out:
+            return out
+    legacy_band = _clean_music_value(det.get("band_name") or "")
+    legacy_mid = str(det.get("matched_band_id") or "").strip()
+    if legacy_band or legacy_mid:
+        return [{"name": legacy_band, "kind": "", "matched_id": legacy_mid}]
+    return []
+
+
+def _build_performer_candidates(
     *,
-    band_slug: str,
-    band_disp: str,
-    band_conf: float,
-    band_in_cat: bool,
-    band_staged: bool,
-    band_alternatives: list[str],
+    resolved_perfs: list[dict[str, Any]],
+    perf_conf: float,
+    perf_staged: bool,
+    perf_alternatives: list[str],
     ks: KnowledgeStore,
 ) -> list[dict[str, Any]]:
     cands: list[dict[str, Any]] = []
     seen: set[str] = set()
-    if not band_staged and band_slug and band_conf > 0.0:
-        seen.add(band_slug)
-        cands.append(
-            {
-                "id": band_slug,
-                "title": band_disp or band_slug,
-                "confidence": round(band_conf, 3),
-                "in_catalog": band_in_cat,
-            }
-        )
-    if not band_staged:
-        for alt in band_alternatives:
-            a_slug, a_disp, a_in_cat = _resolve_music_entity("bands", alt, alt, ks)
+    if not perf_staged:
+        for rp in resolved_perfs:
+            if not rp["slug"] or rp["slug"] in seen or perf_conf <= 0.0:
+                continue
+            seen.add(rp["slug"])
+            cands.append(
+                {
+                    "id": rp["slug"],
+                    "title": rp["disp"] or rp["slug"],
+                    "collection": rp["collection"],
+                    "confidence": round(perf_conf, 3),
+                    "in_catalog": rp["in_catalog"],
+                }
+            )
+        for alt in perf_alternatives:
+            a_slug, a_disp, a_col, a_in_cat = ks.resolve_performer(alt, alt)
             if not a_slug or a_slug in seen:
                 continue
             seen.add(a_slug)
@@ -309,11 +654,21 @@ def _build_band_candidates(
                 {
                     "id": a_slug,
                     "title": a_disp or alt,
+                    "collection": a_col,
                     "confidence": 0.0,
                     "in_catalog": a_in_cat,
                 }
             )
     return cands
+
+
+def _build_performers_catalog_json(ks: KnowledgeStore) -> str:
+    items: list[dict[str, str]] = []
+    for k, v in sorted((ks.catalog.get("bands") or {}).items()):
+        items.append({"id": k, "title": str(v.get("title") or k), "kind": "band"})
+    for k, v in sorted((ks.catalog.get("people") or {}).items()):
+        items.append({"id": k, "title": str(v.get("title") or k), "kind": "person"})
+    return json.dumps(items, ensure_ascii=False)
 
 
 def propose_music_for_clip(
@@ -326,13 +681,13 @@ def propose_music_for_clip(
     model: str = "gemini-4-hydrogen",
 ) -> list[ProposalDraft]:
     """
-    Generate a single combined Song + Band (`topic='music'`) proposal per clip (`proposal_key = f'{clip_id}:music'`):
+    Generate a single combined Song + Performers (`topic='music'`) proposal per clip (`proposal_key = f'{clip_id}:music'`):
     - Rung 1 (`escalate == 'none'`): plans to iterate through all playable clips, auto-filling single-song
       YouTube description metadata (`whole_clip`) and queueing remaining clips (`needs_escalation`) for
       Gemini video detection or manual review.
     - Rung 3 (`escalate == 'video'`): single-pass `gemini-4-hydrogen` audio + 0.2 fps frames + Google Search,
-      producing either `whole_clip` (`global.song` / `global.band`), `multi_segment` (`segments[*].song` /
-      `segments[*].band` together on one clip card), or `verify_empty` (`review_status.music: complete`).
+      producing either `whole_clip` (`global.song` / `global.performers`), `multi_segment` (`segments[*].song` /
+      `segments[*].performers` together on one clip card), or `verify_empty` (`review_status.music: complete`).
     """
     clip_id = clip_row["clip_id"]
     proposal_key = f"{clip_id}:music"
@@ -350,25 +705,36 @@ def propose_music_for_clip(
         for ent in yt_entries:
             if ent.get("song_title"):
                 raw_tokens.append(f"songs:{ent['song_title']}")
-            if ent.get("band_name"):
-                raw_tokens.append(f"bands:{ent['band_name']}")
+            p_raw = ent.get("performer_name") or ent.get("band_name") or ""
+            if p_raw:
+                raw_tokens.append(f"performers:{p_raw}")
 
         if len(yt_entries) == 1:
             s_raw = yt_entries[0].get("song_title") or ""
-            b_raw = yt_entries[0].get("band_name") or ""
-            s_slug, s_disp, s_cat = _resolve_music_entity("songs", s_raw, "", ks) if s_raw else ("", "", False)
-            b_slug, b_disp, b_cat = _resolve_music_entity("bands", b_raw, "", ks) if b_raw else ("", "", False)
+            p_raw = yt_entries[0].get("performer_name") or yt_entries[0].get("band_name") or ""
+            s_slug, s_disp, s_cat = _resolve_song_entity(s_raw, "", ks) if s_raw else ("", "", False)
+            raw_perf_parts = _split_performer_credit(p_raw) if p_raw else []
 
-            global_blk: dict[str, str] = {}
-            new_stubs: list[dict[str, str]] = []
+            global_blk: dict[str, Any] = {}
+            new_stubs: list[dict[str, Any]] = []
+            seen_stub_keys: set[tuple[str, str]] = set()
             if s_slug:
                 global_blk["song"] = s_slug
                 if not s_cat:
+                    seen_stub_keys.add(("songs", s_slug))
                     new_stubs.append({"collection": "songs", "id": s_slug, "title": s_disp})
-            if b_slug:
-                global_blk["band"] = b_slug
-                if not b_cat:
-                    new_stubs.append({"collection": "bands", "id": b_slug, "title": b_disp})
+
+            perf_slugs: list[str] = []
+            for pp in raw_perf_parts:
+                p_slug, p_disp, p_col, p_cat = ks.resolve_performer(pp["name"], pp["matched_id"], pp["kind"])
+                if not p_slug or p_slug in perf_slugs:
+                    continue
+                perf_slugs.append(p_slug)
+                if not p_cat and (p_col, p_slug) not in seen_stub_keys:
+                    seen_stub_keys.add((p_col, p_slug))
+                    new_stubs.append(_stub_for_performer(p_slug, p_disp, p_col))
+            if perf_slugs:
+                global_blk["performers"] = perf_slugs
 
             if global_blk:
                 has_song = bool(s_slug)
@@ -418,7 +784,6 @@ def propose_music_for_clip(
                 )
             ]
 
-        # No description hints: queue every playable video clip so the review workflow iterates across all clips
         if not yt_id and not has_local:
             return []
         return [
@@ -460,10 +825,7 @@ def propose_music_for_clip(
         [{"id": k, "title": v["title"]} for k, v in sorted((ks.catalog.get("songs") or {}).items())],
         ensure_ascii=False,
     )
-    bands_cat_json = json.dumps(
-        [{"id": k, "title": v["title"]} for k, v in sorted((ks.catalog.get("bands") or {}).items())],
-        ensure_ascii=False,
-    )
+    performers_cat_json = _build_performers_catalog_json(ks)
 
     res = gemini.recognize_music_in_video(
         clip_id=clip_id,
@@ -473,7 +835,7 @@ def propose_music_for_clip(
         description=desc,
         event_id=clip_row.get("event_id"),
         songs_catalog_json=songs_cat_json,
-        bands_catalog_json=bands_cat_json,
+        performers_catalog_json=performers_cat_json,
         start_sec=start_sec,
         end_sec=end_sec,
         model=model,
@@ -505,18 +867,25 @@ def propose_music_for_clip(
             )
         ]
 
-    # Filter detections that have at least one valid song/band title or catalog slug
-    valid_dets = [
-        d
-        for d in detections
-        if _clean_music_value(d.get("song_title") or "")
-        or _clean_music_value(d.get("band_name") or "")
-        or slugify_id(str(d.get("matched_song_id") or ""), "_") in (ks.catalog.get("songs") or {})
-        or slugify_id(str(d.get("matched_band_id") or ""), "_") in (ks.catalog.get("bands") or {})
-    ]
+    # Filter detections that have at least one valid song/performer title or catalog slug
+    valid_dets = []
+    for d in detections:
+        has_song = bool(
+            _clean_music_value(d.get("song_title") or "")
+            or slugify_id(str(d.get("matched_song_id") or ""), "_") in (ks.catalog.get("songs") or {})
+        )
+        has_perf = bool(_extract_detection_performers(d))
+        if has_song or has_perf:
+            valid_dets.append(d)
 
     if not valid_dets:
         first_det = detections[0] if detections else {}
+        p_conf_fb = first_det.get("performers_confidence")
+        if p_conf_fb is None:
+            p_conf_fb = first_det.get("band_confidence")
+        p_alts_fb = first_det.get("performer_alternatives")
+        if p_alts_fb is None:
+            p_alts_fb = first_det.get("band_alternatives")
         return [
             ProposalDraft(
                 proposal_key=proposal_key,
@@ -531,10 +900,10 @@ def propose_music_for_clip(
                     "resolution_method": "gemini_music_video",
                     "performance_type": str(first_det.get("performance_type") or "unknown"),
                     "song_confidence": float(first_det.get("song_confidence") or 0.0),
-                    "band_confidence": float(first_det.get("band_confidence") or 0.0),
+                    "performers_confidence": float(p_conf_fb or 0.0),
                     "song_alternatives": list(first_det.get("song_alternatives") or []),
-                    "band_alternatives": list(first_det.get("band_alternatives") or []),
-                    "band_candidates": [],
+                    "performer_alternatives": list(p_alts_fb or []),
+                    "performer_candidates": [],
                     "heard_lyrics_or_mc": str(first_det.get("heard_lyrics_or_mc") or ""),
                     "arrangement_cue": str(first_det.get("arrangement_cue") or ""),
                     "source_url": source_url,
@@ -574,40 +943,65 @@ def _resolve_single_detection(det: dict[str, Any], ks: KnowledgeStore) -> dict[s
     song_conf = float(det.get("song_confidence") or 0.0)
     song_alts = [str(x).strip() for x in (det.get("song_alternatives") or []) if str(x).strip()]
 
-    band_name = _clean_music_value(det.get("band_name") or "")
-    matched_band_id = str(det.get("matched_band_id") or "")
-    band_conf = float(det.get("band_confidence") or 0.0)
-    band_alts = [str(x).strip() for x in (det.get("band_alternatives") or []) if str(x).strip()]
+    raw_perf_conf = det.get("performers_confidence")
+    if raw_perf_conf is None:
+        raw_perf_conf = det.get("band_confidence")
+    perf_conf = float(raw_perf_conf or 0.0)
 
-    s_slug, s_disp, s_in_cat = _resolve_music_entity("songs", song_title, matched_song_id, ks)
-    b_slug, b_disp, b_in_cat = _resolve_music_entity("bands", band_name, matched_band_id, ks)
+    raw_perf_alts = det.get("performer_alternatives")
+    if raw_perf_alts is None:
+        raw_perf_alts = det.get("band_alternatives")
+    perf_alts = [str(x).strip() for x in (raw_perf_alts or []) if str(x).strip()]
+
+    s_slug, s_disp, s_in_cat = _resolve_song_entity(song_title, matched_song_id, ks)
+
+    raw_perf_items = _extract_detection_performers(det)
+    resolved_perfs: list[dict[str, Any]] = []
+    seen_p_slugs: set[str] = set()
+    for p_item in raw_perf_items:
+        p_slug, p_disp, p_col, p_in_cat = ks.resolve_performer(
+            p_item["name"], p_item["matched_id"], p_item["kind"]
+        )
+        if not p_slug or p_slug in seen_p_slugs:
+            continue
+        seen_p_slugs.add(p_slug)
+        resolved_perfs.append(
+            {
+                "name": p_item["name"],
+                "slug": p_slug,
+                "disp": p_disp,
+                "collection": p_col,
+                "in_catalog": p_in_cat,
+            }
+        )
 
     song_staged = bool(s_slug) and song_conf >= 0.55
-    band_staged = bool(b_slug) and band_conf >= 0.65
+    perf_staged = bool(resolved_perfs) and perf_conf >= 0.65
 
-    band_candidates = _build_band_candidates(
-        band_slug=b_slug,
-        band_disp=b_disp,
-        band_conf=band_conf,
-        band_in_cat=b_in_cat,
-        band_staged=band_staged,
-        band_alternatives=band_alts,
+    perf_candidates = _build_performer_candidates(
+        resolved_perfs=resolved_perfs,
+        perf_conf=perf_conf,
+        perf_staged=perf_staged,
+        perf_alternatives=perf_alts,
         ks=ks,
     )
 
-    stubs: list[dict[str, str]] = []
+    stubs: list[dict[str, Any]] = []
     if song_staged and not s_in_cat:
         stubs.append({"collection": "songs", "id": s_slug, "title": s_disp or song_title or s_slug})
-    if band_staged and not b_in_cat:
-        stubs.append({"collection": "bands", "id": b_slug, "title": b_disp or band_name or b_slug})
+    if perf_staged:
+        for rp in resolved_perfs:
+            if not rp["in_catalog"]:
+                stubs.append(_stub_for_performer(rp["slug"], rp["disp"] or rp["name"] or rp["slug"], rp["collection"]))
 
     raw_tokens: list[str] = []
     if song_title:
         raw_tokens.append(f"songs:{song_title}")
-    if band_name:
-        raw_tokens.append(f"bands:{band_name}")
+    for rp in resolved_perfs:
+        if rp["name"]:
+            raw_tokens.append(f"performers:{rp['name']}")
 
-    is_high_conf = bool(song_staged and song_conf >= 0.82 and (not band_staged or band_conf >= 0.78))
+    is_high_conf = bool(song_staged and song_conf >= 0.82 and (not perf_staged or perf_conf >= 0.78))
     return {
         "song_title": song_title,
         "song_slug": s_slug,
@@ -615,13 +1009,13 @@ def _resolve_single_detection(det: dict[str, Any], ks: KnowledgeStore) -> dict[s
         "song_conf": song_conf,
         "song_alts": song_alts,
         "song_staged": song_staged,
-        "band_name": band_name,
-        "band_slug": b_slug,
-        "band_disp": b_disp,
-        "band_conf": band_conf,
-        "band_alts": band_alts,
-        "band_staged": band_staged,
-        "band_candidates": band_candidates,
+        "resolved_perfs": resolved_perfs,
+        "perf_slugs": [rp["slug"] for rp in resolved_perfs],
+        "perf_names": [rp["disp"] or rp["name"] or rp["slug"] for rp in resolved_perfs],
+        "perf_conf": perf_conf,
+        "perf_alts": perf_alts,
+        "perf_staged": perf_staged,
+        "perf_candidates": perf_candidates,
         "stubs": stubs,
         "raw_tokens": raw_tokens,
         "is_high_conf": is_high_conf,
@@ -643,13 +1037,13 @@ def _build_whole_clip_music_draft(
 ) -> ProposalDraft:
     info = _resolve_single_detection(det, ks)
     tier = "gemini_verified" if info["is_high_conf"] else "needs_escalation"
-    proposed_rs = "complete" if info["song_staged"] else ("partial" if info["band_staged"] else "unreviewed")
+    proposed_rs = "complete" if info["song_staged"] else ("partial" if info["perf_staged"] else "unreviewed")
 
-    g_blk: dict[str, str] = {}
+    g_blk: dict[str, Any] = {}
     if info["song_staged"]:
         g_blk["song"] = info["song_slug"]
-    if info["band_staged"]:
-        g_blk["band"] = info["band_slug"]
+    if info["perf_staged"]:
+        g_blk["performers"] = info["perf_slugs"]
 
     payload: dict[str, Any] = {}
     if g_blk:
@@ -663,10 +1057,10 @@ def _build_whole_clip_music_draft(
         "resolution_method": "gemini_music_video",
         "performance_type": info["performance_type"],
         "song_confidence": round(info["song_conf"], 4),
-        "band_confidence": round(info["band_conf"], 4),
+        "performers_confidence": round(info["perf_conf"], 4),
         "song_alternatives": info["song_alts"],
-        "band_alternatives": info["band_alts"],
-        "band_candidates": info["band_candidates"],
+        "performer_alternatives": info["perf_alts"],
+        "performer_candidates": info["perf_candidates"],
         "heard_lyrics_or_mc": info["heard_lyrics_or_mc"],
         "arrangement_cue": info["arrangement_cue"],
         "source_url": source_url,
@@ -681,7 +1075,7 @@ def _build_whole_clip_music_draft(
         scope_kind="whole_clip",
         tier=tier,
         rung_used=3,
-        confidence=round(info["song_conf"] if info["song_staged"] else max(info["song_conf"], info["band_conf"]), 4),
+        confidence=round(info["song_conf"] if info["song_staged"] else max(info["song_conf"], info["perf_conf"]), 4),
         proposed_payload=payload,
         signals=signals,
         proposed_review_status=proposed_rs,
@@ -701,7 +1095,7 @@ def _build_multi_segment_music_draft(
 
     segments: list[dict[str, Any]] = []
     seen_seg_ids: set[str] = set()
-    new_stubs: list[dict[str, str]] = []
+    new_stubs: list[dict[str, Any]] = []
     seen_stubs: set[tuple[str, str]] = set()
     raw_tokens: list[str] = []
     seg_signals: list[dict[str, Any]] = []
@@ -717,7 +1111,7 @@ def _build_multi_segment_music_draft(
             first_et = round(et_s, 1)
 
         raw_tokens.extend(info["raw_tokens"])
-        conf_scores.append(info["song_conf"] if info["song_staged"] else max(info["song_conf"], info["band_conf"]))
+        conf_scores.append(info["song_conf"] if info["song_staged"] else max(info["song_conf"], info["perf_conf"]))
 
         seg_signals.append(
             {
@@ -727,21 +1121,22 @@ def _build_multi_segment_music_draft(
                 "song_slug": info["song_slug"] if info["song_staged"] else "",
                 "song_confidence": round(info["song_conf"], 4),
                 "song_alternatives": info["song_alts"],
-                "band_name": info["band_name"],
-                "band_slug": info["band_slug"] if info["band_staged"] else "",
-                "band_confidence": round(info["band_conf"], 4),
-                "band_alternatives": info["band_alts"],
-                "band_candidates": info["band_candidates"],
+                "performer_names": info["perf_names"],
+                "performers": info["perf_slugs"] if info["perf_staged"] else [],
+                "performers_confidence": round(info["perf_conf"], 4),
+                "performer_alternatives": info["perf_alts"],
+                "performer_candidates": info["perf_candidates"],
                 "performance_type": info["performance_type"],
                 "heard_lyrics_or_mc": info["heard_lyrics_or_mc"],
                 "arrangement_cue": info["arrangement_cue"],
             }
         )
 
-        if not info["song_staged"] and not info["band_staged"]:
+        if not info["song_staged"] and not info["perf_staged"]:
             continue
 
-        base_sid = slugify_id(f"{info['song_slug'] or info['band_slug'] or 'music'}_{idx}", "_") or f"music_{idx}"
+        first_perf = info["perf_slugs"][0] if info["perf_slugs"] else ""
+        base_sid = slugify_id(f"{info['song_slug'] or first_perf or 'music'}_{idx}", "_") or f"music_{idx}"
         sid = base_sid
         seq = 2
         while sid in seen_seg_ids:
@@ -756,8 +1151,8 @@ def _build_multi_segment_music_draft(
         }
         if info["song_staged"]:
             seg_obj["song"] = info["song_slug"]
-        if info["band_staged"]:
-            seg_obj["band"] = info["band_slug"]
+        if info["perf_staged"]:
+            seg_obj["performers"] = list(info["perf_slugs"])
         segments.append(seg_obj)
 
         for st in info["stubs"]:
@@ -786,7 +1181,7 @@ def _build_multi_segment_music_draft(
         "is_multi_song": True,
         "performance_type": first_info["performance_type"],
         "song_confidence": round(min(info["song_conf"] for info in resolved_list), 4),
-        "band_confidence": round(max(info["band_conf"] for info in resolved_list), 4),
+        "performers_confidence": round(max(info["perf_conf"] for info in resolved_list), 4),
         "segment_detections": seg_signals,
         "source_url": source_url,
         "evidence": evidence,

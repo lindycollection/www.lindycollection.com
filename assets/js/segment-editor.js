@@ -8,13 +8,18 @@
     { key: "routines", label: "Routine", emoji: "👯", sep: "_" },
     { key: "historical_clips", label: "Historical Clip", emoji: "📽️", sep: "_" },
     { key: "songs", label: "Song", emoji: "🎵", sep: "_" },
-    { key: "bands", label: "Band", emoji: "🎺", sep: "_" },
+    { key: "performers", label: "Performer", emoji: "🎺", sep: "_" },
     { key: "events", label: "Event", emoji: "📅", sep: "_" }
   ];
-  var ALL_TAG_KEYS = ["people", "aerials", "jazz", "routines", "historical_clips", "songs", "bands", "events"];
-  var TOPIC_TAG_KEYS = ["people", "routines", "jazz", "aerials", "historical_clips", "songs", "bands"];
-  var LIST_TOPIC_TAG_KEYS = ["people", "routines", "jazz", "aerials", "historical_clips"];
-  var LIST_SEGMENT_TAG_KEYS = ["people", "aerials", "jazz", "routines", "historical_clips", "events"];
+  var ALL_TAG_KEYS = ["people", "aerials", "jazz", "routines", "historical_clips", "songs", "performers", "events"];
+  var TOPIC_TAG_KEYS = ["people", "routines", "jazz", "aerials", "historical_clips", "songs", "performers"];
+  var LIST_TOPIC_TAG_KEYS = ["people", "routines", "jazz", "aerials", "historical_clips", "performers"];
+  var LIST_SEGMENT_TAG_KEYS = ["people", "aerials", "jazz", "routines", "historical_clips", "performers", "events"];
+  var BAND_KEYWORD_RE = /\b(?:orchestra|band|combo|choir|chorus|quartet|quintet|sextet|septet|octet|trio|duo|ensemble|syndicate|big\s+band|jazz\s+band|swing\s+band|rhythm\s+boys|campus\s+five|kiddies|all[- ]?stars|syncopators|stompers|rhythmakers|savoy\s+sultans|messengers|collective|society|ramblers|serenaders|playboys)\b/i;
+
+  function inferPerformerCollection(rawName) {
+    return BAND_KEYWORD_RE.test(String(rawName || "")) ? "bands" : "people";
+  }
 
   var KEY_SESSION_GEMINI = "lc_gemini_api_key_session";
   var KEY_LOCAL_GEMINI = "lc_gemini_api_key_saved";
@@ -26,14 +31,16 @@
   if (!wsEl) return;
 
   function emptyGlobalMeta() {
-    return { clip_type: "", people: [], routines: [], jazz: [], aerials: [], historical_clips: [], songs: [], bands: [], events: [] };
+    return { clip_type: "", people: [], routines: [], jazz: [], aerials: [], historical_clips: [], songs: [], performers: [], events: [] };
   }
 
   function normalizeGlobalMeta(src) {
     var s = src || {};
     var evs = Array.isArray(s.events) ? s.events.filter(Boolean).slice(0, 1) : (s.event ? [s.event] : []);
     var sng = s.song ? [String(s.song)] : (Array.isArray(s.songs) ? s.songs.filter(Boolean).slice(0, 1) : []);
-    var bnd = s.band ? [String(s.band)] : (Array.isArray(s.bands) ? s.bands.filter(Boolean).slice(0, 1) : []);
+    var perfs = Array.isArray(s.performers)
+      ? s.performers.filter(Boolean).map(String)
+      : (s.band ? [String(s.band)] : (Array.isArray(s.bands) ? s.bands.filter(Boolean).map(String) : []));
     return {
       clip_type: s.clip_type || "",
       people: (s.people || []).slice(),
@@ -42,7 +49,7 @@
       aerials: (s.aerials || []).slice(),
       historical_clips: (s.historical_clips || []).slice(),
       songs: sng,
-      bands: bnd,
+      performers: perfs,
       events: evs
     };
   }
@@ -66,7 +73,7 @@
     autoClipType: false,
     autoEvent: false,
     contextRefPage: null,
-    catalog: { people: [], aerials: [], jazz: [], routines: [], historical_clips: [], songs: [], bands: [], events: [] },
+    catalog: { people: [], aerials: [], jazz: [], routines: [], historical_clips: [], songs: [], bands: [], performers: [], events: [] },
     catalogByColId: {},
     pageBacklinksByClipId: {},
     pageByNormPath: {},
@@ -265,6 +272,7 @@
     try {
       var raw = JSON.parse(el.textContent || "{}");
       COLLECTIONS.forEach(function(c) { state.catalog[c.key] = []; });
+      state.catalog.bands = [];
       state.pageBacklinksByClipId = {};
       state.pageByNormPath = {};
       state.clipById = {};
@@ -339,6 +347,10 @@
         state.catalogByColId[c.key][item.id] = item;
       });
     });
+    state.catalogByColId.bands = {};
+    (state.catalog.bands || []).forEach(function(item) {
+      state.catalogByColId.bands[item.id] = item;
+    });
     state.newStubs.forEach(function(st) {
       if (state.catalogByColId[st.collection] && !state.catalogByColId[st.collection][st.id]) {
         state.catalogByColId[st.collection][st.id] = {
@@ -349,6 +361,22 @@
         };
       }
     });
+    // Populate unified performers index from union of bands + people
+    state.catalogByColId.performers = {};
+    ["bands", "people"].forEach(function(pCol) {
+      var cmap = state.catalogByColId[pCol] || {};
+      Object.keys(cmap).forEach(function(pid) {
+        var base = cmap[pid];
+        state.catalogByColId.performers[pid] = {
+          id: base.id,
+          title: base.title,
+          url: base.url || "",
+          isNewStub: !!base.isNewStub,
+          historical_figure: !!base.historical_figure,
+          performerCol: pCol
+        };
+      });
+    });
   }
 
   function getItemTitle(col, id) {
@@ -357,7 +385,34 @@
   }
 
   function ensureTagExistsOrStub(col, rawIdOrTitle, explicitTitle) {
-    var map = state.catalogByColId[col] || {};
+    var normCol = col;
+    if (normCol === "performers" || normCol === "bands") {
+      var pMap = state.catalogByColId.performers || {};
+      if (pMap[rawIdOrTitle]) return rawIdOrTitle;
+      var pNorm = String(rawIdOrTitle || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+      if (!pNorm) return "";
+      for (var pk in pMap) {
+        if (pk.toLowerCase().replace(/[^a-z0-9]+/g, "") === pNorm) return pk;
+        if (String(pMap[pk].title || "").toLowerCase().replace(/[^a-z0-9]+/g, "") === pNorm) return pk;
+      }
+      var pCleanId = slugify(rawIdOrTitle, "_");
+      if (!pCleanId) return "";
+      if (pMap[pCleanId]) return pCleanId;
+      var targetStubCol = normCol === "bands" ? "bands" : inferPerformerCollection(explicitTitle || rawIdOrTitle);
+      var pTitle = formatDisplayTitle(explicitTitle || rawIdOrTitle, targetStubCol);
+      if (!state.newStubs.some(function(st) { return (st.collection === "bands" || st.collection === "people") && st.id === pCleanId; })) {
+        state.newStubs.push({
+          collection: targetStubCol,
+          id: pCleanId,
+          title: pTitle,
+          historical_figure: false,
+          categories: targetStubCol === "people" ? ["musician"] : []
+        });
+      }
+      rebuildCatalogIndex();
+      return pCleanId;
+    }
+    var map = state.catalogByColId[normCol] || {};
     if (map[rawIdOrTitle]) return rawIdOrTitle;
     var norm = String(rawIdOrTitle || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
     if (!norm) return "";
@@ -365,13 +420,13 @@
       if (k.toLowerCase().replace(/[^a-z0-9]+/g, "") === norm) return k;
       if (String(map[k].title || "").toLowerCase().replace(/[^a-z0-9]+/g, "") === norm) return k;
     }
-    var colMeta = COLLECTIONS.find(function(c) { return c.key === col; }) || { sep: "_" };
+    var colMeta = COLLECTIONS.find(function(c) { return c.key === normCol; }) || { sep: "_" };
     var cleanId = slugify(rawIdOrTitle, colMeta.sep);
     if (!cleanId) return "";
     if (map[cleanId]) return cleanId;
-    var title = formatDisplayTitle(explicitTitle || rawIdOrTitle, col);
-    if (!state.newStubs.some(function(st) { return st.collection === col && st.id === cleanId; })) {
-      state.newStubs.push({ collection: col, id: cleanId, title: title, historical_figure: false, categories: [] });
+    var title = formatDisplayTitle(explicitTitle || rawIdOrTitle, normCol);
+    if (!state.newStubs.some(function(st) { return st.collection === normCol && st.id === cleanId; })) {
+      state.newStubs.push({ collection: normCol, id: cleanId, title: title, historical_figure: false, categories: [] });
     }
     rebuildCatalogIndex();
     return cleanId;
@@ -408,7 +463,7 @@
   }
 
   function getPrimaryTagSlug() {
-    var order = ["aerials", "jazz", "routines", "songs", "bands", "people", "historical_clips"];
+    var order = ["aerials", "jazz", "routines", "songs", "performers", "people", "historical_clips"];
     for (var i = 0; i < order.length; i++) {
       var list = state.globalMeta[order[i]] || [];
       if (list.length > 0) return list[0];
@@ -533,7 +588,7 @@
   // ---------------- Tagging & Segment Helpers ----------------
   function suggestSegmentId(seg) {
     var parts = [];
-    ["aerials", "jazz", "routines", "historical_clips", "songs", "bands"].forEach(function(k) {
+    ["aerials", "jazz", "routines", "historical_clips", "songs", "performers"].forEach(function(k) {
       (seg[k] || []).forEach(function(v) { parts.push(v); });
     });
     if (parts.length === 0 && (seg.people || []).length > 0) {
@@ -1085,7 +1140,7 @@
       if (!rawVal || !String(rawVal).trim()) return;
       var resolvedId = ensureTagExistsOrStub(col, rawVal, explicitTitle);
       if (!resolvedId) return;
-      if ((isGlobal && col === "events") || col === "songs" || col === "bands" || singleValue) {
+      if ((isGlobal && col === "events") || col === "songs" || singleValue) {
         targetObj[col] = [resolvedId];
         if (col === "events" && targetObj === state.globalMeta) {
           state.autoEvent = false;
@@ -1695,23 +1750,33 @@
       if (descTrimmed) out.description = descTrimmed;
       else if (s.origin === "existing" && s.description !== undefined) out.description = "";
       if (s.songs && s.songs.length > 0) out.song = s.songs[0];
-      if (s.bands && s.bands.length > 0) out.band = s.bands[0];
       LIST_SEGMENT_TAG_KEYS.forEach(function(k) {
         if (s[k] && s[k].length > 0) out[k] = s[k].slice();
       });
       return out;
     });
 
-    var referenced = {};
-    COLLECTIONS.forEach(function(c) { referenced[c.key] = {}; });
+    var referenced = { bands: {}, people: {} };
+    COLLECTIONS.forEach(function(c) { if (!referenced[c.key]) referenced[c.key] = {}; });
+    function markPerfRef(pid) {
+      var info = (state.catalogByColId.performers || {})[pid];
+      var pCol = (info && info.performerCol) || "";
+      if (pCol && referenced[pCol]) referenced[pCol][pid] = true;
+      else { referenced.bands[pid] = true; referenced.people[pid] = true; }
+    }
     ALL_TAG_KEYS.forEach(function(k) {
-      (state.globalMeta[k] || []).forEach(function(v) { referenced[k][v] = true; });
+      (state.globalMeta[k] || []).forEach(function(v) {
+        referenced[k][v] = true;
+        if (k === "performers") markPerfRef(v);
+      });
     });
     serializedSegments.forEach(function(seg) {
       if (seg.song) referenced.songs[seg.song] = true;
-      if (seg.band) referenced.bands[seg.band] = true;
       LIST_SEGMENT_TAG_KEYS.forEach(function(k) {
-        (seg[k] || []).forEach(function(v) { referenced[k][v] = true; });
+        (seg[k] || []).forEach(function(v) {
+          referenced[k][v] = true;
+          if (k === "performers") markPerfRef(v);
+        });
       });
     });
 
@@ -1723,7 +1788,6 @@
     if (state.globalMeta.clip_type) globalOut.clip_type = state.globalMeta.clip_type;
     if (state.globalMeta.events.length > 0) globalOut.event = state.globalMeta.events[0];
     if (state.globalMeta.songs.length > 0) globalOut.song = state.globalMeta.songs[0];
-    if (state.globalMeta.bands.length > 0) globalOut.band = state.globalMeta.bands[0];
     LIST_TOPIC_TAG_KEYS.forEach(function(k) {
       if (state.globalMeta[k] && state.globalMeta[k].length > 0) globalOut[k] = state.globalMeta[k].slice();
     });
@@ -1753,7 +1817,6 @@
     if (payload.global.clip_type) lines.push("clip_type: " + payload.global.clip_type);
     if (payload.global.event) lines.push("event: " + payload.global.event);
     if (payload.global.song) lines.push("song: " + payload.global.song);
-    if (payload.global.band) lines.push("band: " + payload.global.band);
     LIST_TOPIC_TAG_KEYS.forEach(function(k) {
       if (payload.global[k] && payload.global[k].length > 0) {
         lines.push(k + ":");
@@ -1770,7 +1833,6 @@
         lines.push('    start_time: "' + s.start_time + '"');
         lines.push('    end_time: "' + s.end_time + '"');
         if (s.song) lines.push("    song: " + s.song);
-        if (s.band) lines.push("    band: " + s.band);
         LIST_SEGMENT_TAG_KEYS.forEach(function(k) {
           if (s[k] && s[k].length > 0) {
             lines.push("    " + k + ":");
@@ -1876,12 +1938,12 @@
       "2. Never guess dancer identities without title, notes, or audio evidence; use `ambiguous_candidates` with attire/position cues when unnamed.\n" +
       "3. Identify unmistakable aerials, solo jazz steps, routines, or historical clip references with tight `start_time`–`end_time` timestamps.",
     music_recognition:
-      "VIDEO TYPE — MUSIC RECOGNITION (SONG & PERFORMING BAND / ARTIST):\n" +
+      "VIDEO TYPE — MUSIC RECOGNITION (SONG & PERFORMERS):\n" +
       "1. Listen carefully to the audio track and inspect on-stage musicians, stage banners/drumheads, MC announcements, opening title cards, and any pasted video description.\n" +
-      '2. Identify the song title ("song") and performing band or artist ("band") as singular characteristics of the clip or of each timestamped segment.\n' +
-      "3. When one song plays for the whole clip, set `global.song` and `global.band` (plus `new_stubs` for any missing `songs` or `bands` catalog entries), leaving `segments` empty unless multi-song transitions occur.\n" +
-      "4. When multiple songs play in sequence, create timestamped `segments` (`start_time`–`end_time`) with singular `segments[*].song` and `segments[*].band`.\n" +
-      "5. NEVER guess a specific cover band when uncertain — leave `band` null/empty if only the song title is confident, and record uncertain music/band options in `ambiguous_candidates` with `evidence`."
+      '2. Identify the singular song title ("song") and list of performing artists/bands/soloists ("performers", drawing from both `people` and `bands`).\n' +
+      "3. When one song plays for the whole clip, set `global.song` and `global.performers` (plus `new_stubs` using `collection: \"bands\"` for ensembles and `collection: \"people\"` for individual musicians/vocalists), leaving `segments` empty unless multi-song transitions occur.\n" +
+      "4. When multiple songs play in sequence, create timestamped `segments` (`start_time`–`end_time`) with singular `segments[*].song` and `segments[*].performers`.\n" +
+      "5. Split duets/features into separate performer entries and NEVER guess a specific cover band or performer when uncertain — leave `performers` empty if only the song title is confident, and record uncertain music/performer options in `ambiguous_candidates` with `evidence`."
   };
 
   function inferPromptPresetForClip() {
@@ -1931,8 +1993,8 @@
       "Return ONLY valid JSON with this exact top-level structure:\n" +
       '{\n' +
       '  "video_structure_summary": "Brief structural overview",\n' +
-      '  "global": {"clip_type": "competition|performance|routine|social|tutorial|interview|recap|historical|null", "event": "event_id_or_null", "song": "song_id_or_null", "band": "band_id_or_null", "people": [], "routines": [], "jazz": [], "aerials": [], "historical_clips": [], "evidence": ""},\n' +
-      '  "segments": [{"id": "descriptive_snake_case_id", "start_time": "2:20", "end_time": "2:40", "song": "song_id_or_null", "band": "band_id_or_null", "people": [], "aerials": [], "jazz": [], "routines": [], "historical_clips": [], "events": [], "evidence": ""}],\n' +
+      '  "global": {"clip_type": "competition|performance|routine|social|tutorial|interview|recap|historical|null", "event": "event_id_or_null", "song": "song_id_or_null", "performers": [], "people": [], "routines": [], "jazz": [], "aerials": [], "historical_clips": [], "evidence": ""},\n' +
+      '  "segments": [{"id": "descriptive_snake_case_id", "start_time": "2:20", "end_time": "2:40", "song": "song_id_or_null", "performers": [], "people": [], "aerials": [], "jazz": [], "routines": [], "historical_clips": [], "events": [], "evidence": ""}],\n' +
       '  "new_stubs": [{"collection": "people|events|aerials|jazz|routines|historical_clips|songs|bands", "id": "slug", "title": "Display Name"}],\n' +
       '  "ambiguous_candidates": [{"start_time": "2:40", "end_time": "3:01", "kind": "spotlight_people|move|music", "visual_cue": "", "candidate_options": [], "evidence": ""}]\n' +
       '}'
@@ -2202,10 +2264,10 @@
       var sId = ensureTagExistsOrStub("songs", gSongRaw, gSongRaw);
       if (sId) state.globalMeta.songs = [sId];
     }
-    var gBandRaw = g.band || (Array.isArray(g.bands) ? g.bands[0] : "");
-    if (gBandRaw && String(gBandRaw).toLowerCase() !== "null" && state.globalMeta.bands.length === 0) {
-      var bId = ensureTagExistsOrStub("bands", gBandRaw, gBandRaw);
-      if (bId) state.globalMeta.bands = [bId];
+    var gLegacyBand = g.band || (Array.isArray(g.bands) ? g.bands[0] : "");
+    if (gLegacyBand && String(gLegacyBand).toLowerCase() !== "null") {
+      var lbId = ensureTagExistsOrStub("performers", gLegacyBand, gLegacyBand);
+      if (lbId && state.globalMeta.performers.indexOf(lbId) === -1) state.globalMeta.performers.push(lbId);
     }
     LIST_TOPIC_TAG_KEYS.forEach(function(k) {
       (g[k] || []).forEach(function(v) {
@@ -2220,10 +2282,11 @@
       var stSec = parseSec(cand.start_time), etSec = parseSec(cand.end_time);
       if (etSec <= stSec) etSec = stSec + 3;
       var candSong = cand.song || (Array.isArray(cand.songs) ? cand.songs[0] : "");
+      var candPerfs = Array.isArray(cand.performers) ? cand.performers.slice() : [];
       var candBand = cand.band || (Array.isArray(cand.bands) ? cand.bands[0] : "");
       if (candSong && String(candSong).toLowerCase() === "null") candSong = "";
-      if (candBand && String(candBand).toLowerCase() === "null") candBand = "";
-      var cat = (cand.people && cand.people.length > 0 && !cand.aerials && !cand.jazz && !cand.routines && !candSong && !candBand) ? "spotlight" : "move";
+      if (candBand && String(candBand).toLowerCase() !== "null") candPerfs.push(candBand);
+      var cat = (cand.people && cand.people.length > 0 && !cand.aerials && !cand.jazz && !cand.routines && !candSong && candPerfs.length === 0) ? "spotlight" : "move";
       var segItem = {
         id: slugify(cand.id || ("candidate_" + (i + 1)), "_"),
         _idAuto: true,
@@ -2241,15 +2304,14 @@
         var rsId = ensureTagExistsOrStub("songs", candSong, candSong);
         if (rsId) segItem.songs = [rsId];
       }
-      if (candBand) {
-        var rbId = ensureTagExistsOrStub("bands", candBand, candBand);
-        if (rbId) segItem.bands = [rbId];
-      }
       LIST_SEGMENT_TAG_KEYS.forEach(function(k) {
         if (Array.isArray(cand[k]) && cand[k].length > 0) {
           segItem[k] = cand[k].map(function(v) { return ensureTagExistsOrStub(k, v, v); }).filter(Boolean);
         }
       });
+      if (candPerfs.length > 0 && (!segItem.performers || segItem.performers.length === 0)) {
+        segItem.performers = candPerfs.map(function(v) { return ensureTagExistsOrStub("performers", v, v); }).filter(Boolean);
+      }
       segItem.id = suggestSegmentId(segItem);
       state.segments.push(segItem);
       addedCount++;
@@ -2298,7 +2360,7 @@
           aerials: { type: "array", items: { type: "string" } },
           historical_clips: { type: "array", items: { type: "string" } },
           song: { type: "string" },
-          band: { type: "string" },
+          performers: { type: "array", items: { type: "string" } },
           evidence: { type: "string" }
         }
       },
@@ -2314,7 +2376,7 @@
             routines: { type: "array", items: { type: "string" } },
             historical_clips: { type: "array", items: { type: "string" } },
             song: { type: "string" },
-            band: { type: "string" },
+            performers: { type: "array", items: { type: "string" } },
             events: { type: "array", items: { type: "string" } },
             evidence: { type: "string" }
           },
@@ -2735,6 +2797,7 @@
       aerials: clipObj.aerials,
       historical_clips: clipObj.historical_clips,
       song: clipObj.song,
+      performers: clipObj.performers,
       band: clipObj.band,
       songs: clipObj.songs,
       bands: clipObj.bands
@@ -2745,22 +2808,24 @@
           var stSec = parseSec(ex.start_time), etSec = parseSec(ex.end_time);
           var sid = String(ex.id || ("existing_" + (idx + 1)));
           var exSong = ex.song || (Array.isArray(ex.songs) ? ex.songs[0] : "");
+          var exPerfs = Array.isArray(ex.performers) ? ex.performers.map(String) : [];
           var exBand = ex.band || (Array.isArray(ex.bands) ? ex.bands[0] : "");
+          if (exPerfs.length === 0 && exBand) exPerfs = [String(exBand)];
           var item = {
             id: sid, orig_id: sid, _idAuto: false,
             start_time: formatMMSS(stSec),
             end_time: formatMMSS(etSec > stSec ? etSec : stSec + 3),
             origin: "existing",
-            category: (ex.people && ex.people.length > 0 && !ex.aerials && !ex.jazz && !ex.routines && !exSong && !exBand) ? "spotlight" : "move",
+            category: (ex.people && ex.people.length > 0 && !ex.aerials && !ex.jazz && !ex.routines && !exSong && exPerfs.length === 0) ? "spotlight" : "move",
             decision: "approved",
             description: String(ex.description || ex.note || ""),
             evidence: "Existing segment in archive"
           };
           if (exSong) item.songs = [String(exSong)];
-          if (exBand) item.bands = [String(exBand)];
           LIST_SEGMENT_TAG_KEYS.forEach(function(k) {
             if (ex[k]) item[k] = Array.isArray(ex[k]) ? ex[k].slice() : [String(ex[k])];
           });
+          if (exPerfs.length > 0 && (!item.performers || item.performers.length === 0)) item.performers = exPerfs;
           return item;
         })
       : [];
@@ -2857,13 +2922,23 @@
 
   function addGlobalTag(col, rawIdOrTitle, explicitTitle, isAuto) {
     var normCol = col === "historical_figures" ? "people" : col;
+    if (normCol === "bands") {
+      var bResolved = ensureTagExistsOrStub("bands", rawIdOrTitle, explicitTitle);
+      if (!bResolved) return "";
+      if (state.globalMeta.performers.indexOf(bResolved) === -1) state.globalMeta.performers.push(bResolved);
+      saveLocalDraft();
+      maybeRefreshAutoClipId(false);
+      renderGlobalPanel(false);
+      renderAll();
+      return bResolved;
+    }
     if (!COLLECTIONS.some(function(c) { return c.key === normCol; })) return "";
     var resolved = ensureTagExistsOrStub(normCol, rawIdOrTitle, explicitTitle);
     if (!resolved) return "";
     if (normCol === "events") {
       state.globalMeta.events = [resolved];
       state.autoEvent = !!isAuto;
-    } else if (normCol === "songs" || normCol === "bands") {
+    } else if (normCol === "songs") {
       state.globalMeta[normCol] = [resolved];
     } else {
       if (!state.globalMeta[normCol]) state.globalMeta[normCol] = [];
@@ -3328,7 +3403,7 @@
     var categoryLandingMap = {
       solo_jazz: "jazz", jazz: "jazz", aerials: "aerials", routines: "routines",
       people: "people", historical_figures: "people", events: "events", historical_clips: "historical_clips",
-      songs: "songs", bands: "bands"
+      songs: "songs", bands: "performers", performers: "performers"
     };
     var refClipBanner = document.getElementById("refClipBanner");
     var ytInput = document.getElementById("clipYoutubeUrl");

@@ -134,7 +134,7 @@ def parse_meta_pairs(pairs: list[str] | None) -> dict[str, object]:
         if not key:
             raise ValueError(f"Invalid --meta {pair!r}: empty key.")
         parsed = yaml.safe_load(raw_value) if raw_value else ""
-        metadata[key] = raw_value if isinstance(parsed, (dict, list)) or key in ("event", "song", "band") else parsed
+        metadata[key] = raw_value if isinstance(parsed, (dict, list)) or key in ("event", "song") else parsed
     return metadata
 
 

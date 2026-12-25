@@ -9,3 +9,8 @@ topics:
   routines:
     confusion_pairs: []
     false_positive_exclusions: []
+  music:
+    confusion_pairs: []
+    false_positive_exclusions:
+    - code: manual_reject
+      note: ''
