@@ -18,7 +18,7 @@
             name="q"
             class="lc-search-box__input"
             data-lc-search-input
-            placeholder="Search moves, routines, dancers, events, video segments, or clips…"
+            placeholder="Search moves, routines, songs, bands, dancers, events, video segments, or clips…"
             aria-label="Search the Lindy Collection archive"
             autocomplete="off"
             autocorrect="off"
@@ -117,6 +117,12 @@
           {% endif %}
           {% if hs.indexed_counts.aerials > 0 %}
           <button type="button" class="lucky-bar__btn" data-lucky="aerials"><span aria-hidden="true">🤸</span><span>Aerial</span></button>
+          {% endif %}
+          {% if hs.indexed_counts.songs > 0 %}
+          <button type="button" class="lucky-bar__btn" data-lucky="songs"><span aria-hidden="true">🎵</span><span>Song</span></button>
+          {% endif %}
+          {% if hs.indexed_counts.bands > 0 %}
+          <button type="button" class="lucky-bar__btn" data-lucky="bands"><span aria-hidden="true">🎺</span><span>Band</span></button>
           {% endif %}
           {% if hs.indexed_counts.events > 0 %}
           <button type="button" class="lucky-bar__btn" data-lucky="events"><span aria-hidden="true">📅</span><span>Event</span></button>

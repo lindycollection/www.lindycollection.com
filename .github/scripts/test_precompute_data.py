@@ -272,7 +272,8 @@ class TestPrecomputeHomepageShowcase(unittest.TestCase):
             )
 
         self.assertEqual(set(hs["spotlights"].keys()), {"jazz", "historical_figures", "routines"})
-        self.assertEqual(hs["total_categories"], 7)
+        expected_cats = 7 + int(hs["has_bands"]) + int(hs["has_songs"])
+        self.assertEqual(hs["total_categories"], expected_cats)
         self.assertGreater(hs["total_pages"], 500)
         self.assertGreater(hs["indexed_pages"], 150)
         self.assertLess(hs["indexed_pages"], hs["total_pages"])
@@ -281,7 +282,10 @@ class TestPrecomputeHomepageShowcase(unittest.TestCase):
             counted = sum(1 for tp in cat["topics"] if tp.get("indexed"))
             self.assertEqual(cat["indexed_topic_count"], counted)
             self.assertEqual(hs["indexed_counts"][cat["key"]], counted)
-            self.assertGreater(counted, 0, f"Expected at least one indexed page in {cat['key']}")
+            if cat["key"] not in ("bands", "songs"):
+                self.assertGreater(counted, 0, f"Expected at least one indexed page in {cat['key']}")
+            else:
+                self.assertGreaterEqual(counted, 0)
         for fig in hs["spotlights"]["historical_figures"]:
             self.assertNotIn("Wikipedia)", fig.get("excerpt", ""))
             self.assertNotIn("choreography", fig)
@@ -999,6 +1003,480 @@ class TestSearchCatalogAndLazyClient(unittest.TestCase):
                 f"JS search harness failed (rc={proc.returncode}):\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
             )
             self.assertIn("ALL_SEARCH_ASSERTIONS_PASSED", proc.stdout)
+
+
+class TestBandsAndSongsCollections(unittest.TestCase):
+    def test_bands_and_songs_homepage_safety_and_template_guardrails(self):
+        # `_bands/` and `_songs/` must exist and match `homepage_showcase` flags cleanly
+        has_bands = False
+        has_songs = False
+        for col_dir in ("_bands", "_songs"):
+            dpath = REPO_ROOT / col_dir
+            self.assertTrue(dpath.is_dir(), f"Missing {col_dir}/ directory")
+            md_files = sorted(p.name for p in dpath.glob("*.md"))
+            if col_dir == "_bands":
+                has_bands = bool(md_files)
+            else:
+                has_songs = bool(md_files)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            real_arc = _get_real_archive()
+            ent_idx = precompute_data.generate_entity_index(REPO_ROOT, archive=real_arc, out_dir=out)
+            hs = precompute_data.generate_homepage_showcase(
+                REPO_ROOT, archive=real_arc, entity_index=ent_idx, out_dir=out
+            )
+        self.assertIs(hs["has_bands"], has_bands)
+        self.assertIs(hs["has_songs"], has_songs)
+        self.assertEqual(hs["total_categories"], 7 + int(has_bands) + int(has_songs))
+        cat_keys = {c["key"] for c in hs["categories"]}
+        self.assertEqual("bands" in cat_keys, has_bands)
+        self.assertEqual("songs" in cat_keys, has_songs)
+
+        # Synthetic empty archive: `_bands` and `_songs` stay hidden when empty
+        with tempfile.TemporaryDirectory() as tmp:
+            empty_root = Path(tmp)
+            (empty_root / "_bands").mkdir()
+            (empty_root / "_songs").mkdir()
+            (empty_root / "_clips").mkdir()
+            empty_arc = precompute_data._load_archive(empty_root)
+            empty_ent = precompute_data.generate_entity_index(empty_root, archive=empty_arc, out_dir=empty_root)
+            empty_hs = precompute_data.generate_homepage_showcase(
+                empty_root, archive=empty_arc, entity_index=empty_ent, out_dir=empty_root
+            )
+        self.assertIs(empty_hs["has_bands"], False)
+        self.assertIs(empty_hs["has_songs"], False)
+        self.assertEqual(empty_hs["indexed_counts"]["bands"], 0)
+        self.assertEqual(empty_hs["indexed_counts"]["songs"], 0)
+        empty_cat_keys = {c["key"] for c in empty_hs["categories"]}
+        self.assertNotIn("bands", empty_cat_keys)
+        self.assertNotIn("songs", empty_cat_keys)
+
+        # Verify Liquid/compress safety of new & updated templates
+        home_txt = (REPO_ROOT / "_includes" / "homepage_showcase.html").read_text(encoding="utf-8")
+        self.assertIn("hs.indexed_counts.songs > 0", home_txt)
+        self.assertIn('data-lucky="songs"', home_txt)
+        self.assertIn("hs.indexed_counts.bands > 0", home_txt)
+        self.assertIn('data-lucky="bands"', home_txt)
+        self.assertIn("songs, bands", home_txt)
+
+        clip_music_txt = (REPO_ROOT / "_includes" / "clip_music.html").read_text(encoding="utf-8")
+        self.assertIn("Music in this clip", clip_music_txt)
+        self.assertIn("Band members", clip_music_txt)
+
+        xref_txt = (REPO_ROOT / "_includes" / "entity_clip_filter_xref.html").read_text(encoding="utf-8")
+        self.assertIn("data-xref-param", xref_txt)
+        self.assertIn("DOMContentLoaded", xref_txt)
+        xref_script = xref_txt.split("<script>", 1)[1].split("</script>", 1)[0]
+        for line in xref_script.splitlines():
+            stripped = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', '""', line)
+            self.assertNotIn("//", stripped, f"entity_clip_filter_xref.html inline script unsafe under compress.html: {line}")
+
+        # Verify SCSS compilation includes bands and songs showcase + search styles
+        try:
+            import sass  # noqa: F401
+        except ImportError:
+            pass
+        else:
+            with tempfile.TemporaryDirectory() as tmp:
+                dest_css = Path(tmp) / "compiled_main.css"
+                precompute_data.compile_css(REPO_ROOT, dest_css=dest_css)
+                css_text = dest_css.read_text(encoding="utf-8")
+                self.assertIn(".showcase-section--bands", css_text)
+                self.assertIn(".showcase-section--songs", css_text)
+                self.assertIn(".lc-res__cat--bands", css_text)
+                self.assertIn(".lc-res__cat--songs", css_text)
+
+    def test_synthetic_people_bands_songs_xref_backlinks_and_search(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "_people" / "historical_figures").mkdir(parents=True)
+            (root / "_bands").mkdir()
+            (root / "_songs").mkdir()
+            (root / "_clips").mkdir()
+            (root / "_routines").mkdir()
+
+            # Historical figure + contemporary musician + inverse `bands:` link
+            (root / "_people" / "historical_figures" / "count_basie.md").write_text(
+                "---\nlayout: post\ntitle: Count Basie\ncategories: [musician]\nbands:\n  - count_basie_orchestra\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_people" / "jo_jones.md").write_text(
+                "---\nlayout: post\ntitle: Jo Jones\ncategories: [musician]\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_people" / "gordon_webster.md").write_text(
+                "---\nlayout: post\ntitle: Gordon Webster\ncategories: [musician]\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_people" / "naomi_uyeda.md").write_text(
+                "---\nlayout: post\ntitle: Naomi Uyeda\ncategories: [dancer, musician]\nbands:\n  - gordon_webster_band\n---\n",
+                encoding="utf-8",
+            )
+
+            # Bands: mix of bare ID, {id, role}, {name, role}, and inverse-only member
+            (root / "_bands" / "count_basie_orchestra.md").write_text(
+                "---\nlayout: post\ntitle: Count Basie Orchestra\npeople:\n"
+                "  - id: count_basie\n    role: Piano / Bandleader\n"
+                "  - jo_jones\n"
+                "  - name: Freddie Green\n    role: Guitar\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_bands" / "gordon_webster_band.md").write_text(
+                "---\nlayout: post\ntitle: Gordon Webster Band\npeople:\n  - gordon_webster\n---\n",
+                encoding="utf-8",
+            )
+
+            # Songs
+            (root / "_songs" / "shiny_stockings.md").write_text(
+                "---\nlayout: post\ntitle: Shiny Stockings\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_songs" / "one_oclock_jump.md").write_text(
+                "---\nlayout: post\ntitle: One O'Clock Jump\n---\n",
+                encoding="utf-8",
+            )
+
+            # Routine prose referencing /bands/ and /songs/ links
+            (root / "_routines" / "shim_sham.md").write_text(
+                "---\nlayout: post\ntitle: The Shim Sham\n---\n"
+                "Often danced to [Shiny Stockings](/songs/shiny_stockings/) by [Count Basie Orchestra](/bands/count_basie_orchestra/).\n",
+                encoding="utf-8",
+            )
+
+            # Clips:
+            # 1) Whole-clip singular song + polymorphic performers (band + soloist), plus an uncataloged song segment
+            (root / "_clips" / "basie_shiny.md").write_text(
+                "---\nlayout: post\ntitle: Basie Shiny Clip\nyoutube_id: YT_BASIE_1\n"
+                "people: [naomi_uyeda]\n"
+                "song: shiny_stockings\n"
+                "performers: [count_basie_orchestra, jo_jones]\n"
+                "segments:\n"
+                "  - id: encore_blues\n    start_time: '2:10'\n    end_time: '3:00'\n    song: uncataloged_blues\n"
+                "---\n",
+                encoding="utf-8",
+            )
+            # 2) Multi-song segment containment: outer band performer segment contains inner song segments
+            (root / "_clips" / "festival_finals.md").write_text(
+                "---\nlayout: post\ntitle: Festival Finals\nyoutube_id: YT_FEST_2\n"
+                "segments:\n"
+                "  - id: set_one\n    start_time: '0:00'\n    end_time: '3:00'\n    performers: [gordon_webster_band]\n"
+                "  - id: song_shiny\n    start_time: '0:10'\n    end_time: '1:20'\n    song: shiny_stockings\n"
+                "  - id: song_jump\n    start_time: '1:30'\n    end_time: '2:45'\n    song: one_oclock_jump\n"
+                "---\n",
+                encoding="utf-8",
+            )
+            # 3) Second clip with Gordon Webster Band + Shiny Stockings + uncataloged performer segment
+            (root / "_clips" / "webster_shiny_2.md").write_text(
+                "---\nlayout: post\ntitle: Webster Shiny 2\nyoutube_id: YT_WEB_3\n"
+                "song: shiny_stockings\n"
+                "performers: [gordon_webster_band]\n"
+                "segments:\n"
+                "  - id: guest_set\n    start_time: '1:00'\n    end_time: '2:00'\n    performers: [mystery_combo]\n"
+                "---\n",
+                encoding="utf-8",
+            )
+            # 4) Unpublished clip must be excluded from all indices
+            (root / "_clips" / "unpub_music.md").write_text(
+                "---\nlayout: post\ntitle: Unpublished Music\npublished: false\n"
+                "song: one_oclock_jump\nperformers: [count_basie_orchestra]\n---\n",
+                encoding="utf-8",
+            )
+
+            out_dir = root / "_out"
+            precompute_data.main(["--project-dir", str(root), "--out-dir", str(out_dir), "--skip-css"])
+
+            ent_idx = json.loads((out_dir / "entity_index.json").read_text(encoding="utf-8"))
+            bl = json.loads((out_dir / "backlinks.json").read_text(encoding="utf-8"))
+            hs = json.loads((out_dir / "homepage_showcase.json").read_text(encoding="utf-8"))
+            pp = json.loads((out_dir / "person_partners.json").read_text(encoding="utf-8"))
+            t1 = json.loads((out_dir / "search" / "tier1.json").read_text(encoding="utf-8"))
+            t2 = json.loads((out_dir / "search" / "tier2.json").read_text(encoding="utf-8"))
+
+            # 1. Homepage showcase flags & sections populated
+            self.assertIs(hs["has_bands"], True)
+            self.assertIs(hs["has_songs"], True)
+            hs_keys = [c["key"] for c in hs["categories"]]
+            self.assertIn("songs", hs_keys)
+            self.assertIn("bands", hs_keys)
+
+            # 2. Bidirectional people <-> bands backlinks without duplicates
+            basie_ppl = bl["bands/count_basie_orchestra"]["people"]
+            self.assertEqual(
+                basie_ppl,
+                [
+                    {
+                        "title": "Count Basie",
+                        "url": "/historical_figures/count_basie/",
+                        "historical_figure": True,
+                        "role": "Piano / Bandleader",
+                    },
+                    {"title": "Jo Jones", "url": "/people/jo_jones/"},
+                    {"title": "Freddie Green", "role": "Guitar"},
+                ],
+            )
+            self.assertEqual(
+                bl["people/count_basie"]["bands"],
+                [
+                    {
+                        "id": "count_basie_orchestra",
+                        "title": "Count Basie Orchestra",
+                        "url": "/bands/count_basie_orchestra/",
+                        "role": "Piano / Bandleader",
+                    }
+                ],
+            )
+            # Inverse-only member Naomi Uyeda appears on Gordon Webster Band and vice versa
+            gwb_ppl_titles = [p["title"] for p in bl["bands/gordon_webster_band"]["people"]]
+            self.assertEqual(gwb_ppl_titles, ["Gordon Webster", "Naomi Uyeda"])
+            self.assertEqual(
+                bl["people/naomi_uyeda"]["bands"],
+                [
+                    {
+                        "id": "gordon_webster_band",
+                        "title": "Gordon Webster Band",
+                        "url": "/bands/gordon_webster_band/",
+                    }
+                ],
+            )
+            # Cross-reference refs preserved alongside people/bands + markdown links in routine body
+            self.assertIn("/bands/count_basie_orchestra/", {r["url"] for r in bl["people/count_basie"]["refs"]})
+            self.assertIn("/historical_figures/count_basie/", {r["url"] for r in bl["bands/count_basie_orchestra"]["refs"]})
+            self.assertIn("/routines/shim_sham/", {r["url"] for r in bl["songs/shiny_stockings"]["refs"]})
+            self.assertIn("/routines/shim_sham/", {r["url"] for r in bl["bands/count_basie_orchestra"]["refs"]})
+
+            # 3. Clip music chips (songs first, then polymorphic performers, deduplicated, uncataloged fallback)
+            #    AND Dance Partners isolation: performer `jo_jones` must NOT appear in `people` or `person_partners`!
+            self.assertEqual([p["title"] for p in bl["clips/basie_shiny"]["people"]], ["Naomi Uyeda"])
+            self.assertNotIn("jo_jones", pp)
+            self.assertNotIn("naomi_uyeda", pp)
+            self.assertIn("basie_shiny", ent_idx["people/jo_jones"]["clips"])
+            self.assertEqual(
+                bl["clips/basie_shiny"]["music"],
+                [
+                    {"collection": "songs", "id": "shiny_stockings", "title": "Shiny Stockings", "url": "/songs/shiny_stockings/", "emoji": "🎵"},
+                    {"collection": "songs", "id": "uncataloged_blues", "title": "Uncataloged Blues", "url": "", "emoji": "🎵"},
+                    {"collection": "bands", "id": "count_basie_orchestra", "title": "Count Basie Orchestra", "url": "/bands/count_basie_orchestra/", "emoji": "🎺"},
+                    {"collection": "people", "id": "jo_jones", "title": "Jo Jones", "url": "/people/jo_jones/", "emoji": "🎤"},
+                ],
+            )
+            fest_music_ids = [(m["collection"], m["id"]) for m in bl["clips/festival_finals"]["music"]]
+            self.assertEqual(
+                fest_music_ids,
+                [("songs", "shiny_stockings"), ("songs", "one_oclock_jump"), ("bands", "gordon_webster_band")],
+            )
+
+            # 4. Song <-> Performers co-occurrence (whole-clip, segment containment, uncataloged fallback, unpublished excluded)
+            shiny_perfs = ent_idx["songs/shiny_stockings"]["performers_xref"]
+            self.assertEqual(
+                shiny_perfs,
+                [
+                    {
+                        "id": "gordon_webster_band",
+                        "title": "Gordon Webster Band",
+                        "url": "/bands/gordon_webster_band/",
+                        "collection": "bands",
+                        "count": 2,
+                        "clips": ["festival_finals", "webster_shiny_2"],
+                    },
+                    {
+                        "id": "count_basie_orchestra",
+                        "title": "Count Basie Orchestra",
+                        "url": "/bands/count_basie_orchestra/",
+                        "collection": "bands",
+                        "count": 1,
+                        "clips": ["basie_shiny"],
+                    },
+                    {
+                        "id": "jo_jones",
+                        "title": "Jo Jones",
+                        "url": "/people/jo_jones/",
+                        "collection": "people",
+                        "count": 1,
+                        "clips": ["basie_shiny"],
+                    },
+                    {
+                        "id": "mystery_combo",
+                        "title": "Mystery Combo",
+                        "url": "",
+                        "collection": "performers",
+                        "count": 1,
+                        "clips": ["webster_shiny_2"],
+                    },
+                ],
+            )
+            basie_songs = ent_idx["bands/count_basie_orchestra"]["songs_xref"]
+            self.assertEqual(
+                basie_songs,
+                [
+                    {
+                        "id": "shiny_stockings",
+                        "title": "Shiny Stockings",
+                        "url": "/songs/shiny_stockings/",
+                        "count": 1,
+                        "clips": ["basie_shiny"],
+                    },
+                    {
+                        "id": "uncataloged_blues",
+                        "title": "Uncataloged Blues",
+                        "url": "",
+                        "count": 1,
+                        "clips": ["basie_shiny"],
+                    },
+                ],
+            )
+            # Individual performer `jo_jones` also receives `songs_xref`!
+            self.assertEqual(
+                ent_idx["people/jo_jones"]["songs_xref"],
+                basie_songs,
+            )
+            # Unpublished clip must not leak into one_oclock_jump's performers_xref
+            self.assertEqual(
+                ent_idx["songs/one_oclock_jump"]["performers_xref"],
+                [
+                    {
+                        "id": "gordon_webster_band",
+                        "title": "Gordon Webster Band",
+                        "url": "/bands/gordon_webster_band/",
+                        "collection": "bands",
+                        "count": 1,
+                        "clips": ["festival_finals"],
+                    }
+                ],
+            )
+
+            # 5. Cross-collection uniqueness enforcement (`_people` vs `_bands` ID or title collision raises ValueError)
+            with tempfile.TemporaryDirectory() as col_tmp:
+                col_root = Path(col_tmp)
+                (col_root / "_people").mkdir()
+                (col_root / "_bands").mkdir()
+                (col_root / "_people" / "ella_fitzgerald.md").write_text("---\ntitle: Ella Fitzgerald\n---\n", encoding="utf-8")
+                (col_root / "_bands" / "ella_fitzgerald.md").write_text("---\ntitle: Ella Fitzgerald Band\n---\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "Duplicate performer ID"):
+                    precompute_data._load_archive(col_root)
+
+            with tempfile.TemporaryDirectory() as title_tmp:
+                t_root = Path(title_tmp)
+                (t_root / "_people").mkdir()
+                (t_root / "_bands").mkdir()
+                (t_root / "_people" / "ella_fitzgerald.md").write_text("---\ntitle: Ella Fitzgerald\n---\n", encoding="utf-8")
+                (t_root / "_bands" / "ella_fitzgerald_alias.md").write_text("---\ntitle: Ella Fitzgerald\n---\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "Duplicate performer title"):
+                    precompute_data._load_archive(t_root)
+
+            # 5. Tier 1 & Tier 2 search catalog integration
+            basie_band_ent = next(e for e in t1["entities"] if e["u"] == "/bands/count_basie_orchestra/")
+            self.assertEqual(basie_band_ent["k"], "bands")
+            self.assertIn("Count Basie", basie_band_ent["p"])
+            self.assertIn("Jo Jones", basie_band_ent["p"])
+            self.assertIn("Shiny Stockings", basie_band_ent["g"])
+
+            shiny_song_ent = next(e for e in t1["entities"] if e["u"] == "/songs/shiny_stockings/")
+            self.assertEqual(shiny_song_ent["k"], "songs")
+            self.assertIn("Gordon Webster Band", shiny_song_ent["g"])
+
+            # Tier 2 clip references include songs & bands
+            basie_clip_row = next(c for c in t2["clips"] if c[0] == "basie_shiny")
+            basie_ref_urls = {t1["entities"][eid]["u"] for eid in basie_clip_row[5]}
+            self.assertIn("/songs/shiny_stockings/", basie_ref_urls)
+            self.assertIn("/bands/count_basie_orchestra/", basie_ref_urls)
+
+            # End-to-end JS search harness on synthetic catalog if node/gjs available
+            node_bin = shutil.which("node") or shutil.which("nodejs")
+            gjs_bin = shutil.which("gjs")
+            if node_bin or gjs_bin:
+                ms_code = (REPO_ROOT / "assets" / "js" / "vendor" / "minisearch.min.js").read_text(encoding="utf-8")
+                search_code = (REPO_ROOT / "assets" / "js" / "search.js").read_text(encoding="utf-8")
+                t1_json = json.dumps(t1)
+                t2_json = json.dumps(t2)
+                harness_code = f"""
+                var globalObj = typeof globalThis !== "undefined" ? globalThis : this;
+                globalObj.window = globalObj;
+                globalObj.setTimeout = function(fn, ms) {{
+                  if (!ms) {{ globalObj.__deferredTier2 = fn; return 1; }}
+                  return 1;
+                }};
+                var TIER1_DATA = {t1_json};
+                var TIER2_DATA = {t2_json};
+                var mockInput = {{ value: "", addEventListener: function() {{}}, setAttribute: function() {{}}, removeAttribute: function() {{}}, focus: function() {{}}, blur: function() {{}} }};
+                var mockFilters = {{ innerHTML: "" }};
+                var mockSubFilters = {{ innerHTML: "", hidden: true }};
+                var mockMeta = {{ textContent: "" }};
+                var mockResults = {{ innerHTML: "", querySelectorAll: function() {{ return []; }} }};
+                var mockWidget = {{
+                  dataset: {{}},
+                  getAttribute: function(n) {{ return n === "data-lc-search-widget" ? "modal" : ""; }},
+                  querySelector: function(sel) {{
+                    if (sel === "[data-lc-search-input]") return mockInput;
+                    if (sel === "[data-lc-search-filters]") return mockFilters;
+                    if (sel === "[data-lc-search-subfilters]") return mockSubFilters;
+                    if (sel === "[data-lc-search-meta]") return mockMeta;
+                    if (sel === "[data-lc-search-results]") return mockResults;
+                    return null;
+                  }},
+                  addEventListener: function() {{}},
+                  contains: function() {{ return true; }}
+                }};
+                globalObj.document = {{
+                  activeElement: mockInput,
+                  querySelectorAll: function(sel) {{ return sel === "[data-lc-search-widget]" ? [mockWidget] : []; }},
+                  addEventListener: function() {{}}
+                }};
+                globalObj.fetch = function(url) {{
+                  if (url.indexOf("tier1.json") !== -1) return Promise.resolve({{ ok: true, json: function() {{ return Promise.resolve(TIER1_DATA); }} }});
+                  if (url.indexOf("tier2.json") !== -1) return Promise.resolve({{ ok: true, json: function() {{ return Promise.resolve(TIER2_DATA); }} }});
+                  throw new Error("Unexpected fetch: " + url);
+                }};
+                var cjsModule = {{ exports: {{}} }};
+                (new Function("module", "exports", "define", {json.dumps(ms_code)}))(cjsModule, cjsModule.exports, undefined);
+                globalObj.MiniSearch = cjsModule.exports.default || cjsModule.exports || globalObj.MiniSearch;
+                (new Function({json.dumps(search_code)}))();
+                async function runMusicSearchChecks() {{
+                  await window.LindySearch.activate();
+                  await globalObj.__deferredTier2();
+                  var w = window.LindySearch.store.widgets[0];
+
+                  // Searching musician name finds their band and uses "Members: " label (not "Partners: ")
+                  mockInput.value = "Jo Jones";
+                  w.state.cat = "bands";
+                  w.render();
+                  if (mockResults.innerHTML.indexOf("/bands/count_basie_orchestra/") === -1) {{
+                    throw new Error("Expected Count Basie Orchestra when searching member Jo Jones");
+                  }}
+                  if (mockResults.innerHTML.indexOf("Members:") === -1 || mockResults.innerHTML.indexOf("Partners:") !== -1) {{
+                    throw new Error("Expected 'Members:' prefix (not 'Partners:') on band card: " + mockResults.innerHTML);
+                  }}
+
+                  // Searching song title with 'songs' category filter finds Shiny Stockings
+                  mockInput.value = "Shiny Stockings";
+                  w.state.cat = "songs";
+                  w.render();
+                  if (mockResults.innerHTML.indexOf("/songs/shiny_stockings/") === -1) {{
+                    throw new Error("Expected Shiny Stockings under songs category");
+                  }}
+                  return "MUSIC_SEARCH_OK";
+                }}
+                """
+                harness_path = out_dir / "run_music_search_test.js"
+                if node_bin:
+                    harness_path.write_text(
+                        harness_code + "\nrunMusicSearchChecks().then(r => { console.log(r); process.exit(0); }).catch(e => { console.error(e); process.exit(1); });\n",
+                        encoding="utf-8",
+                    )
+                    proc = subprocess.run([node_bin, str(harness_path)], capture_output=True, text=True, check=False)
+                else:
+                    harness_path.write_text(
+                        harness_code
+                        + "\nimports.mainloop;\nvar loopError = null;\nvar done = false;\n"
+                        + "runMusicSearchChecks().then(function(r) { print(r); done = true; }).catch(function(e) { loopError = e; done = true; });\n"
+                        + "const GLib = imports.gi.GLib;\nconst ctx = GLib.MainContext.default();\n"
+                        + "while (!done) { ctx.iteration(true); }\n"
+                        + "if (loopError) { throw loopError; }\n",
+                        encoding="utf-8",
+                    )
+                    proc = subprocess.run([gjs_bin, str(harness_path)], capture_output=True, text=True, check=False)
+                self.assertEqual(proc.returncode, 0, f"Music JS search harness failed:\n{proc.stdout}\n{proc.stderr}")
+                self.assertIn("MUSIC_SEARCH_OK", proc.stdout)
 
 
 if __name__ == "__main__":

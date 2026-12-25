@@ -21,6 +21,9 @@ layout: compress
 
   {% assign backlinks = nil %}
   {% assign page_clip_people = nil %}
+  {% assign page_clip_music = nil %}
+  {% assign page_band_people = nil %}
+  {% assign page_person_bands = nil %}
   {% if page.collection and site.data.backlinks %}
     {% assign bl_stem = page.path | split: "/" | last | replace: ".md", "" %}
     {% assign bl_key = page.collection | append: "/" | append: bl_stem %}
@@ -28,6 +31,12 @@ layout: compress
     {% if bl_entry %}
       {% assign backlinks = bl_entry.refs %}
       {% assign page_clip_people = bl_entry.people %}
+      {% assign page_clip_music = bl_entry.music %}
+      {% if page.collection == 'bands' %}
+        {% assign page_band_people = bl_entry.people %}
+      {% elsif page.collection == 'people' %}
+        {% assign page_person_bands = bl_entry.bands %}
+      {% endif %}
     {% endif %}
   {% endif %}
 
@@ -117,6 +126,10 @@ layout: compress
             {% endif %}
             {% if resolved_routine_has_sync %}
               <span>Synchronized Practice</span>
+            {% endif %}
+          {% elsif page.collection == 'bands' %}
+            {% if page_band_people and page_band_people.size > 0 %}
+              <span>{{ page_band_people.size }} {% if page_band_people.size == 1 %}Member{% else %}Members{% endif %}</span>
             {% endif %}
           {% endif %}
           {% if effective_page_clips %}
@@ -253,6 +266,30 @@ layout: compress
             {% include person_partners_xref.html partners=effective_person_partners total_clips=clip_count is_dancer=pp_is_dancer %}
           {% endif %}
 
+          {% if page.collection == 'people' %}
+            {% if page_person_bands and page_person_bands.size > 0 %}
+              {% include clip_music.html person_bands=page_person_bands %}
+            {% endif %}
+            {% if page_ent and page_ent.songs_xref and page_ent.songs_xref.size > 0 %}
+              {% include entity_clip_filter_xref.html items=page_ent.songs_xref total_clips=clip_count label="Songs:" param_name="song" subtitle_prefix="performing " aria_label="Filter clips by song" %}
+            {% endif %}
+          {% endif %}
+
+          {% if page.collection == 'bands' %}
+            {% if page_band_people and page_band_people.size > 0 %}
+              {% include clip_music.html band_people=page_band_people %}
+            {% endif %}
+            {% if page_ent and page_ent.songs_xref and page_ent.songs_xref.size > 0 %}
+              {% include entity_clip_filter_xref.html items=page_ent.songs_xref total_clips=clip_count label="Songs:" param_name="song" subtitle_prefix="performing " aria_label="Filter clips by song" %}
+            {% endif %}
+          {% endif %}
+
+          {% if page.collection == 'songs' %}
+            {% if page_ent and page_ent.performers_xref and page_ent.performers_xref.size > 0 %}
+              {% include entity_clip_filter_xref.html items=page_ent.performers_xref total_clips=clip_count label="Performed By:" param_name="performer" subtitle_prefix="by " aria_label="Filter clips by performer" %}
+            {% endif %}
+          {% endif %}
+
           {% if page.collection == 'routines' %}
             {% assign r_page_stem = page.path | split: "/" | last | replace: ".md", "" %}
             {% assign r_data_key = page.routine_data | default: page.slug | default: r_page_stem %}
@@ -261,6 +298,7 @@ layout: compress
 
           {% if page.collection == 'clips' %}
             {% include video_segments_timeline.html clip=page %}
+            {% include clip_music.html clip=page clip_music=page_clip_music %}
             {% include people_timeline.html clip=page clip_people=page_clip_people %}
           {% endif %}
 

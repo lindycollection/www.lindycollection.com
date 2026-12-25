@@ -1,0 +1,119 @@
+{% if include.items and include.items.size > 0 %}
+{% assign ex_param = include.param_name | default: "filter" %}
+{% assign ex_prefix = include.subtitle_prefix | default: "" %}
+{% assign ex_label = include.label | default: "Filter:" %}
+{% assign ex_aria = include.aria_label | default: "Filter clips" %}
+<div class="people-subcat-bar people-subcat-bar--section" data-entity-xref data-xref-param="{{ ex_param | escape }}" data-xref-prefix="{{ ex_prefix | escape }}" role="group" aria-label="{{ ex_aria | escape }}">
+  <span class="people-subcat-bar__label">{{ ex_label | escape }}</span>
+  <button type="button" class="people-subcat-btn is-active" data-xref-id="all" data-xref-clips="all" aria-pressed="true">
+    <span>All</span>
+    <span class="people-subcat-btn__count">{{ include.total_clips | default: 0 }}</span>
+  </button>
+  {% for item in include.items %}
+  <span class="people-subcat-pill" data-xref-pill="{{ item.id | escape }}">
+    <button type="button"
+            class="people-subcat-btn"
+            data-xref-id="{{ item.id | escape }}"
+            data-xref-name="{{ item.title | escape }}"
+            data-xref-clips="{{ item.clips | join: ' ' | escape }}"
+            aria-pressed="false"
+            title="Filter clips ({{ ex_prefix | escape }}{{ item.title | escape }})">
+      <span>{{ item.title | escape }}</span>
+      <span class="people-subcat-btn__count">{{ item.count }}</span>
+    </button>
+    {% if item.url and item.url != "" %}
+    <a class="people-subcat-link" href="{{ item.url | relative_url }}" title="Visit {{ item.title | escape }}" aria-label="Visit {{ item.title | escape }}">↗</a>
+    {% endif %}
+  </span>
+  {% endfor %}
+</div>
+<script>
+(function() {
+  var bars = document.querySelectorAll("[data-entity-xref]");
+  for (var bi = 0; bi < bars.length; bi++) {
+    (function(bar) {
+      if (bar.getAttribute("data-xref-mounted") === "1") { return; }
+      bar.setAttribute("data-xref-mounted", "1");
+      var paramName = bar.getAttribute("data-xref-param") || "filter";
+      var subtitlePrefix = bar.getAttribute("data-xref-prefix") || "";
+      var btns = bar.querySelectorAll("[data-xref-id]");
+      var pills = bar.querySelectorAll("[data-xref-pill]");
+      var activeId = "all";
+      var btnById = {};
+      for (var i = 0; i < btns.length; i++) {
+        btnById[btns[i].getAttribute("data-xref-id")] = btns[i];
+      }
+
+      function updateQuery(search, val) {
+        var parts = (search || "").replace(/^\?/, "").split("&");
+        var kept = [];
+        for (var k = 0; k < parts.length; k++) {
+          if (parts[k] && decodeURIComponent(parts[k].split("=")[0]) !== paramName) {
+            kept.push(parts[k]);
+          }
+        }
+        if (val) { kept.push(encodeURIComponent(paramName) + "=" + encodeURIComponent(val)); }
+        return kept.length ? "?" + kept.join("&") : "";
+      }
+
+      function apply(targetId, syncUrl) {
+        var cards = document.querySelectorAll(".clip-cards-grid .clip-preview-card[data-clip-slug]");
+        var subtitle = document.querySelector("[data-clips-filter-subtitle]");
+        activeId = (targetId && targetId !== "all" && btnById[targetId]) ? targetId : "all";
+        var btn = btnById[activeId];
+        var allowed = activeId === "all" ? null : (" " + (btn.getAttribute("data-xref-clips") || "") + " ");
+        var shown = 0;
+        for (var b = 0; b < btns.length; b++) {
+          var on = btns[b].getAttribute("data-xref-id") === activeId;
+          btns[b].classList.toggle("is-active", on);
+          btns[b].setAttribute("aria-pressed", on ? "true" : "false");
+        }
+        for (var p = 0; p < pills.length; p++) {
+          pills[p].classList.toggle("is-active", pills[p].getAttribute("data-xref-pill") === activeId);
+        }
+        for (var c = 0; c < cards.length; c++) {
+          var slug = cards[c].getAttribute("data-clip-slug") || "";
+          var vis = !allowed || allowed.indexOf(" " + slug + " ") !== -1;
+          cards[c].hidden = !vis;
+          if (cards[c].style) {
+            cards[c].style.display = vis ? "flex" : "none";
+          }
+          if (vis) { shown++; }
+        }
+        if (subtitle) {
+          var name = btn ? (btn.getAttribute("data-xref-name") || activeId) : "";
+          subtitle.hidden = activeId === "all";
+          subtitle.textContent = activeId === "all" ? "" : subtitlePrefix + name + " (" + shown + ")";
+        }
+        if (syncUrl && window.history && window.history.replaceState) {
+          var qs = updateQuery(window.location.search, activeId === "all" ? "" : activeId);
+          window.history.replaceState(null, "", window.location.pathname + qs + (window.location.hash || ""));
+        }
+      }
+
+      for (var j = 0; j < btns.length; j++) {
+        btns[j].addEventListener("click", function() {
+          var id = this.getAttribute("data-xref-id") || "all";
+          apply(id !== "all" && id === activeId ? "all" : id, true);
+        });
+      }
+
+      function initFromUrl() {
+        var escapedParam = paramName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        var re = new RegExp("(?:^\\?|&)" + escapedParam + "=([^&]*)");
+        var m = (window.location && window.location.search || "").match(re);
+        if (m && m[1]) {
+          apply(decodeURIComponent(m[1]), false);
+        }
+      }
+
+      if (document.readyState === "loading" && document.addEventListener) {
+        document.addEventListener("DOMContentLoaded", initFromUrl);
+      } else {
+        initFromUrl();
+      }
+    })(bars[bi]);
+  }
+})();
+</script>
+{% endif %}

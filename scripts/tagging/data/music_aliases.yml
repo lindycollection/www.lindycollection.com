@@ -1,0 +1,126 @@
+schema_version: 1
+song_aliases:
+  aint misbehavin: aint_misbehavin
+  all gods chillun got rhythm: all_gods_chillun_got_rhythm
+  all of me: all_of_me
+  big apple contest: big_apple_contest
+  boo wah boo wah: boo_wah_boo_wah
+  christopher columbus: christopher_columbus
+  dinah: dinah
+  doggin around: doggin_around
+  doin the jive: doin_the_jive
+  geechy joe: geechy_joe
+  it aint necessarily so: it_aint_necessarily_so
+  jive at five: jive_at_five
+  long about midnight: long_about_midnight
+  lumby: lumby
+  minnie the moocher: minnie_the_moocher
+  murder he says: murder_he_says
+  my my aint that something: my_my_aint_that_something
+  one oclock jump: one_oclock_jump
+  rhythm cone: rhythm_cone
+  shake that thing: shake_that_thing
+  st louis blues: st_louis_blues
+  stompin at the savoy: stompin_at_the_savoy
+  stormy weather: stormy_weather
+  sweet georgia brown: sweet_georgia_brown
+  sweet sue just you: sweet_sue_just_you
+  tap tap tap: tap_tap_tap
+  the jumpin jive: the_jumpin_jive
+  tickle toe: tickle_toe
+performer_aliases:
+  cab calloway: cab_calloway_and_his_orchestra
+  cab calloway and his cotton club orchestra: cab_calloway_and_his_orchestra
+  cab calloway and his orchestra: cab_calloway_and_his_orchestra
+  cab calloway his orchestra: cab_calloway_orchestra
+  cab calloway orchestra: cab_calloway_orchestra
+  charlie barnet: charlie_barnet
+  charlie barnet and his orchestra: charlie_barnet_and_his_orchestra
+  chick webb and his orchestra: chick_webb_and_his_orchestra
+  cincinnati pops orchestra: cincinnati_pops_orchestra
+  count basie: count_basie
+  count basie his orchestra: count_basie_and_his_orchestra
+  ella fitzgerald: ella_fitzgerald
+  eyal vilner big band: eyal_vilner_big_band
+  harlem kiddies: harlem_kiddies
+  ivie anderson: ivie_anderson
+  louis armstrong: louis_armstrong
+  ray bloch and his orchestra: ray_bloch_and_his_orchestra
+  the careless lovers: the_careless_lovers
+  the crinoline choir: the_crinoline_choir
+  the four vagabonds: the_four_vagabonds
+  the solomon douglas swingtet: the_solomon_douglas_swingtet
+  vince giordano the nighthawks: vince_giordano_and_the_nighthawks
+  wycliffe gordon: wycliffe_gordon
+performer_kinds:
+  cab_calloway: people
+  cab_calloway_and_his_orchestra: bands
+  cab_calloway_orchestra: bands
+  charlie_barnet: people
+  charlie_barnet_and_his_orchestra: bands
+  chick_webb_and_his_orchestra: bands
+  cincinnati_pops_orchestra: bands
+  count_basie: people
+  count_basie_and_his_orchestra: bands
+  ella_fitzgerald: people
+  eyal_vilner_big_band: bands
+  harlem_kiddies: bands
+  ivie_anderson: people
+  louis_armstrong: people
+  ray_bloch_and_his_orchestra: bands
+  the_careless_lovers: bands
+  the_crinoline_choir: bands
+  the_four_vagabonds: bands
+  the_solomon_douglas_swingtet: bands
+  vince_giordano_and_the_nighthawks: bands
+  wycliffe_gordon: people
+display_names:
+  aint_misbehavin: Ain't Misbehavin
+  all_gods_chillun_got_rhythm: All God's Chillun Got Rhythm
+  all_of_me: All of Me
+  big_apple_contest: Big Apple Contest
+  boo_wah_boo_wah: Boo-Wah Boo-Wah
+  cab_calloway: Cab Calloway
+  cab_calloway_and_his_orchestra: Cab Calloway and His Orchestra
+  cab_calloway_orchestra: Cab Calloway Orchestra
+  charlie_barnet: Charlie Barnet
+  charlie_barnet_and_his_orchestra: Charlie Barnet and His Orchestra
+  chick_webb_and_his_orchestra: Chick Webb and His Orchestra
+  christopher_columbus: Christopher Columbus
+  cincinnati_pops_orchestra: Cincinnati Pops Orchestra
+  count_basie: Count Basie
+  count_basie_and_his_orchestra: Count Basie & His Orchestra
+  dinah: Dinah
+  doggin_around: Doggin' Around
+  doin_the_jive: Doin' the Jive
+  ella_fitzgerald: Ella Fitzgerald
+  eyal_vilner_big_band: Eyal Vilner Big Band
+  geechy_joe: Geechy Joe
+  harlem_kiddies: Harlem Kiddies
+  it_aint_necessarily_so: It Ain't Necessarily So
+  ivie_anderson: Ivie Anderson
+  jive_at_five: Jive at Five
+  long_about_midnight: Long About Midnight
+  louis_armstrong: Louis Armstrong
+  lumby: Lumby
+  minnie_the_moocher: Minnie the Moocher
+  murder_he_says: Murder, He Says
+  my_my_aint_that_something: My, My, Ain't That Something
+  one_oclock_jump: One O'Clock Jump
+  ray_bloch_and_his_orchestra: Ray Bloch and His Orchestra
+  rhythm_cone: Rhythm Cone
+  shake_that_thing: Shake That Thing
+  st_louis_blues: St. Louis Blues
+  stompin_at_the_savoy: Stompin' at the Savoy
+  stormy_weather: Stormy Weather
+  sweet_georgia_brown: Sweet Georgia Brown
+  sweet_sue_just_you: Sweet Sue, Just You
+  tap_tap_tap: Tap Tap Tap
+  the_careless_lovers: The Careless Lovers
+  the_crinoline_choir: The Crinoline Choir
+  the_four_vagabonds: The Four Vagabonds
+  the_jumpin_jive: The Jumpin' Jive
+  the_solomon_douglas_swingtet: The Solomon Douglas Swingtet
+  tickle_toe: Tickle Toe
+  vince_giordano_and_the_nighthawks: Vince Giordano & The Nighthawks
+  wycliffe_gordon: Wycliffe Gordon

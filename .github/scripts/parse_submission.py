@@ -38,10 +38,13 @@ VALID_CLIP_TYPES = {
     "recap",
     "historical",
 }
-TOPIC_COLLECTIONS = ("people", "events", "routines", "aerials", "jazz", "historical_clips")
+TOPIC_COLLECTIONS = ("people", "events", "routines", "aerials", "jazz", "historical_clips", "songs", "bands")
+REVIEW_TOPICS = ("people", "music", "events", "routines", "aerials", "jazz", "historical_clips")
 VALID_REVIEW_STATUS_VALUES = ("unreviewed", "partial", "complete")
 GLOBAL_LIST_TAG_KEYS = ("people", "routines", "jazz", "aerials", "historical_clips", "events")
+GLOBAL_SCALAR_MUSIC_KEYS = {"song": "songs"}
 SEGMENT_TAG_KEYS = ("people", "aerials", "jazz", "routines", "historical_clips", "events")
+SEGMENT_SCALAR_ENTITY_KEYS = {"song": "songs"}
 COLLECTION_SLUG_SEPARATOR = {
     "aerials": "-",
     "people": "_",
@@ -49,6 +52,8 @@ COLLECTION_SLUG_SEPARATOR = {
     "routines": "_",
     "jazz": "_",
     "historical_clips": "_",
+    "bands": "_",
+    "songs": "_",
 }
 CLIP_STEM_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 JEKYLL_DATE_PREFIX_RE = re.compile(r"^\d{2,4}-\d{1,2}-\d{1,2}-")
@@ -68,9 +73,9 @@ def normalize_review_status_map(raw_map: Any, ctx_label: str = "review_status") 
     parsed: dict[str, str] = {}
     for raw_k, raw_v in raw_map.items():
         topic = str(raw_k or "").strip()
-        if topic not in TOPIC_COLLECTIONS:
+        if topic not in REVIEW_TOPICS:
             raise ValueError(
-                f"Unknown topic `{topic}` in `{ctx_label}` (expected one of {', '.join(TOPIC_COLLECTIONS)})."
+                f"Unknown topic `{topic}` in `{ctx_label}` (expected one of {', '.join(REVIEW_TOPICS)})."
             )
         if raw_v is None or str(raw_v).strip() == "":
             status = "unreviewed"
@@ -83,7 +88,7 @@ def normalize_review_status_map(raw_map: Any, ctx_label: str = "review_status") 
             )
         if status != "unreviewed":
             parsed[topic] = status
-    return {t: parsed[t] for t in TOPIC_COLLECTIONS if t in parsed}
+    return {t: parsed[t] for t in REVIEW_TOPICS if t in parsed}
 
 
 class _QuotedTimestamp(str):
@@ -215,7 +220,11 @@ def _strip_enclosed_inner_people(segments: list[dict[str, Any]]) -> list[dict[st
                 if i == j or not ppl_j:
                     continue
                 if st_j <= st_i and et_i <= et_j and (et_j - st_j) > (et_i - st_i) and ppl_i == ppl_j:
-                    has_non_people = any(out.get(k) for k in SEGMENT_TAG_KEYS if k != "people")
+                    has_non_people = (
+                        any(out.get(k) for k in SEGMENT_TAG_KEYS if k != "people")
+                        or any(out.get(sk) for sk in SEGMENT_SCALAR_ENTITY_KEYS)
+                        or bool(out.get("performers"))
+                    )
                     if has_non_people:
                         out.pop("people", None)
                     break
@@ -266,7 +275,9 @@ def apply_segments_and_stubs_payload(
     catalog_ids = build_repo_catalog(root)
 
     # 1. Validate candidate new_stubs (strictly frontmatter-only, empty body per AGENTS.md)
+    # Two-pass validation so `bands` stubs can reference newly proposed `people` stubs regardless of array order.
     stub_defs_by_col_id: dict[tuple[str, str], dict[str, Any]] = {}
+    candidate_band_stubs: list[tuple[str, str, dict[str, Any]]] = []
     for raw_stub in payload.get("new_stubs") or []:
         if not isinstance(raw_stub, dict):
             raise ValueError("Invalid entry in `new_stubs` (expected object).")
@@ -278,7 +289,29 @@ def apply_segments_and_stubs_payload(
         sep = COLLECTION_SLUG_SEPARATOR[col]
         sid = slugify_collection_id(str(raw_stub.get("id") or raw_stub.get("title") or ""), sep=sep)
         title = sanitize_no_email(str(raw_stub.get("title") or "").strip())
-        if not sid or not title:
+        if not sid:
+            raise ValueError(f"Stub in `{col}` requires a valid `id` and `title`.")
+        if col == "bands":
+            if sid in catalog_ids["people"]:
+                raise ValueError(
+                    f"Performer `{sid}` already exists in `_people/`; reference `{sid}` in `performers` directly instead of creating a `bands` stub."
+                )
+            has_members_field = raw_stub.get("people") is not None or raw_stub.get("band_members") is not None
+            if sid in catalog_ids["bands"]:
+                if has_members_field:
+                    candidate_band_stubs.append((sid, title, raw_stub))
+                continue
+            if not title:
+                raise ValueError(f"Stub in `{col}` requires a valid `id` and `title`.")
+            candidate_band_stubs.append((sid, title, raw_stub))
+            continue
+
+        if col == "people" and sid in catalog_ids["bands"]:
+            raise ValueError(
+                f"Performer `{sid}` already exists in `_bands/`; reference `{sid}` in `performers` directly instead of creating a `people` stub."
+            )
+
+        if not title:
             raise ValueError(f"Stub in `{col}` requires a valid `id` and `title`.")
         if sid in catalog_ids[col]:
             continue
@@ -308,6 +341,184 @@ def apply_segments_and_stubs_payload(
             "rel_path": rel_stub_path,
             "markdown": dump_yaml_frontmatter_and_body(stub_fm, body=""),
         }
+
+    def _resolve_person_member_id(raw_pid: Any, ctx_label: str) -> str:
+        raw_s = str(raw_pid or "").strip()
+        if not raw_s:
+            raise ValueError(f"Empty person ID in `{ctx_label}`.")
+        if raw_s in catalog_ids["people"]:
+            return raw_s
+        cand = slugify_collection_id(raw_s, sep="_")
+        if cand in catalog_ids["people"]:
+            return cand
+        if ("people", cand) in stub_defs_by_col_id:
+            return cand
+        raise ValueError(f"Unknown `people` ID `{raw_s}` in `{ctx_label}` (not found in catalog or `new_stubs`).")
+
+    def _find_existing_band_file(band_sid: str) -> Path | None:
+        direct = root / "_bands" / f"{band_sid}.md"
+        if direct.is_file():
+            return direct
+        bands_dir = root / "_bands"
+        if bands_dir.is_dir():
+            for md_file in sorted(bands_dir.rglob("*.md")):
+                if md_file.stem == band_sid:
+                    return md_file
+                try:
+                    fm_b, _ = load_yaml_frontmatter_and_body(md_file)
+                    if str(fm_b.get("slug") or "").strip() == band_sid:
+                        return md_file
+                except Exception:
+                    pass
+        return None
+
+    band_member_updates: dict[str, dict[str, Any]] = {}
+    for sid, title, raw_stub in candidate_band_stubs:
+        raw_members_list: list[Any] = []
+        for mk in ("people", "band_members"):
+            if raw_stub.get(mk) is not None:
+                mval = raw_stub[mk]
+                if not isinstance(mval, list):
+                    raise ValueError(f"Band stub `{sid}` `{mk}` must be a list of person IDs or `{{id, role}}` objects.")
+                raw_members_list.extend(mval)
+
+        resolved_entries: list[tuple[str, Any]] = []
+        seen_mpids: set[str] = set()
+        for m_idx, m_item in enumerate(raw_members_list, 1):
+            ctx_m = f"new_stubs[bands:{sid}].people[{m_idx}]"
+            if isinstance(m_item, str):
+                mpid = _resolve_person_member_id(m_item, ctx_m)
+                if mpid not in seen_mpids:
+                    seen_mpids.add(mpid)
+                    resolved_entries.append((mpid, mpid))
+            elif isinstance(m_item, dict):
+                raw_id = m_item.get("id") if m_item.get("id") is not None else m_item.get("person")
+                mpid = _resolve_person_member_id(raw_id, ctx_m)
+                role = sanitize_no_email(str(m_item.get("role") or "").replace("\n", " ").strip())
+                if mpid not in seen_mpids:
+                    seen_mpids.add(mpid)
+                    resolved_entries.append((mpid, {"id": mpid, "role": role} if role else mpid))
+            else:
+                raise ValueError(f"Invalid member entry in `{ctx_m}` (expected string ID or `{{id, role}}` object).")
+
+        member_pids = [mpid for mpid, _ in resolved_entries]
+        if sid in catalog_ids["bands"]:
+            if not resolved_entries:
+                continue
+            band_path = _find_existing_band_file(sid)
+            if band_path is None:
+                continue
+            ex_fm, ex_body = load_yaml_frontmatter_and_body(band_path)
+            orig_band_text = band_path.read_text(encoding="utf-8")
+            ex_people_raw = ex_fm.get("people")
+            if ex_people_raw is None:
+                ex_people_list: list[Any] = []
+            elif isinstance(ex_people_raw, list):
+                ex_people_list = list(ex_people_raw)
+            else:
+                ex_people_list = [ex_people_raw]
+
+            existing_pids: set[str] = set()
+            for ep in ex_people_list:
+                if isinstance(ep, str):
+                    ep_id = ep.strip()
+                    if ep_id:
+                        existing_pids.add(ep_id)
+                        existing_pids.add(slugify_collection_id(ep_id, sep="_"))
+                elif isinstance(ep, dict):
+                    ep_id = str(ep.get("id") or ep.get("person") or "").strip()
+                    if ep_id:
+                        existing_pids.add(ep_id)
+                        existing_pids.add(slugify_collection_id(ep_id, sep="_"))
+
+            if sid in band_member_updates:
+                prev_upd = band_member_updates[sid]
+                ex_people_list = prev_upd["people_list"]
+                existing_pids.update(prev_upd["existing_pids"])
+                added_pids_acc = prev_upd["member_pids"]
+            else:
+                added_pids_acc = []
+
+            added_any = False
+            for mpid, entry_obj in resolved_entries:
+                if mpid not in existing_pids:
+                    ex_people_list.append(entry_obj)
+                    existing_pids.add(mpid)
+                    added_pids_acc.append(mpid)
+                    added_any = True
+
+            if added_any or sid in band_member_updates:
+                updated_fm = dict(ex_fm)
+                updated_fm["people"] = ex_people_list
+                updated_band_md = dump_yaml_frontmatter_and_body(updated_fm, body=ex_body)
+                if updated_band_md != orig_band_text:
+                    band_member_updates[sid] = {
+                        "path": band_path,
+                        "rel_path": os.path.relpath(band_path, root).replace(os.sep, "/"),
+                        "markdown": updated_band_md,
+                        "people_list": ex_people_list,
+                        "existing_pids": existing_pids,
+                        "member_pids": added_pids_acc,
+                    }
+        else:
+            if ("bands", sid) not in stub_defs_by_col_id:
+                if ("people", sid) in stub_defs_by_col_id:
+                    raise ValueError(
+                        f"Duplicate performer ID `{sid}` in `new_stubs` across `people` and `bands`."
+                    )
+                band_fm: dict[str, Any] = {"layout": "post", "title": title}
+                if resolved_entries:
+                    band_fm["people"] = [entry_obj for _, entry_obj in resolved_entries]
+                band_fm["clips"] = []
+                stub_defs_by_col_id[("bands", sid)] = {
+                    "collection": "bands",
+                    "id": sid,
+                    "title": title,
+                    "rel_path": f"_bands/{sid}.md",
+                    "markdown": dump_yaml_frontmatter_and_body(band_fm, body=""),
+                    "member_pids": member_pids,
+                }
+
+    stub_overlap = {s for (c, s) in stub_defs_by_col_id if c == "people"} & {
+        s for (c, s) in stub_defs_by_col_id if c == "bands"
+    }
+    if stub_overlap:
+        raise ValueError(
+            f"Duplicate performer ID(s) in `new_stubs` across `people` and `bands`: {', '.join(sorted(stub_overlap))}."
+        )
+
+    def resolve_performer_id(raw_val: Any, ctx_label: str) -> tuple[str, str]:
+        if isinstance(raw_val, dict):
+            raise ValueError(f"`{ctx_label}` must contain string IDs only, not nested objects.")
+        raw_s = str(raw_val or "").strip()
+        if not raw_s:
+            raise ValueError(f"Empty performer ID in `{ctx_label}`.")
+        if raw_s in catalog_ids["people"] and raw_s in catalog_ids["bands"]:
+            raise ValueError(f"Ambiguous performer ID `{raw_s}` exists in both `_people/` and `_bands/`.")
+        if raw_s in catalog_ids["people"]:
+            return "people", raw_s
+        if raw_s in catalog_ids["bands"]:
+            return "bands", raw_s
+        cand = slugify_collection_id(raw_s, sep="_")
+        in_p_cat = cand in catalog_ids["people"]
+        in_b_cat = cand in catalog_ids["bands"]
+        if in_p_cat and in_b_cat:
+            raise ValueError(f"Ambiguous performer ID `{cand}` exists in both `_people/` and `_bands/`.")
+        if in_p_cat:
+            return "people", cand
+        if in_b_cat:
+            return "bands", cand
+        in_p_stub = ("people", cand) in stub_defs_by_col_id
+        in_b_stub = ("bands", cand) in stub_defs_by_col_id
+        if in_p_stub and in_b_stub:
+            raise ValueError(f"Ambiguous performer ID `{cand}` exists in both `people` and `bands` `new_stubs`.")
+        if in_p_stub:
+            return "people", cand
+        if in_b_stub:
+            return "bands", cand
+        raise ValueError(
+            f"Unknown performer ID `{raw_s}` in `{ctx_label}` (not found in `_people/`, `_bands/`, or `new_stubs`)."
+        )
 
     def resolve_id(col: str, raw_val: Any, ctx_label: str) -> str:
         if isinstance(raw_val, dict):
@@ -339,6 +550,11 @@ def apply_segments_and_stubs_payload(
     g_prop = payload.get("global") or {}
     if not isinstance(g_prop, dict):
         raise ValueError("`global` must be an object when provided.")
+    for legacy_mk, repl_mk in (("songs", "song"), ("band", "performers"), ("bands", "performers")):
+        if legacy_mk in g_prop:
+            raise ValueError(
+                f"`global.{legacy_mk}` is not supported; use `global.{repl_mk}` instead."
+            )
 
     clip_type = g_prop.get("clip_type") if "clip_type" in g_prop else orig_fm.get("clip_type")
     if clip_type:
@@ -351,11 +567,53 @@ def apply_segments_and_stubs_payload(
     if event_raw:
         new_fm["event"] = resolve_id("events", event_raw, "global.event")
 
+    replace_global_lists = bool(payload.get("replace_global_tags"))
+    for sk, scol in GLOBAL_SCALAR_MUSIC_KEYS.items():
+        if sk in g_prop:
+            sval = g_prop[sk]
+            if isinstance(sval, (list, dict, bool)):
+                raise ValueError(
+                    f"`global.{sk}` must be a single string ID (or null/empty to clear), not {type(sval).__name__}."
+                )
+            if sval is not None and str(sval).strip() != "":
+                new_fm[sk] = resolve_id(scol, sval, f"global.{sk}")
+        elif not replace_global_lists and orig_fm.get(sk) is not None and str(orig_fm.get(sk)).strip() != "":
+            new_fm[sk] = resolve_id(scol, orig_fm[sk], f"orig.{sk}")
+
+    resolved_global_performers: list[tuple[str, str]] = []
+    if "performers" in g_prop:
+        raw_perfs = g_prop["performers"]
+        if isinstance(raw_perfs, (dict, bool)):
+            raise ValueError(
+                f"`global.performers` must be a list of performer IDs (or null/empty to clear), not {type(raw_perfs).__name__}."
+            )
+        if raw_perfs is not None and raw_perfs != "" and raw_perfs != []:
+            p_items = raw_perfs if isinstance(raw_perfs, list) else [raw_perfs]
+            seen_gp: set[str] = set()
+            for p_it in p_items:
+                if p_it is None or str(p_it).strip() == "":
+                    continue
+                pcol, pid = resolve_performer_id(p_it, "global.performers")
+                if pid not in seen_gp:
+                    seen_gp.add(pid)
+                    resolved_global_performers.append((pcol, pid))
+    elif not replace_global_lists and orig_fm.get("performers"):
+        orig_p = orig_fm["performers"]
+        p_items = orig_p if isinstance(orig_p, list) else [orig_p]
+        seen_gp = set()
+        for p_it in p_items:
+            if p_it is None or str(p_it).strip() == "":
+                continue
+            pcol, pid = resolve_performer_id(p_it, "orig.performers")
+            if pid not in seen_gp:
+                seen_gp.add(pid)
+                resolved_global_performers.append((pcol, pid))
+    if resolved_global_performers:
+        new_fm["performers"] = [pid for _, pid in resolved_global_performers]
+
     for copy_k in ("start_time", "end_time", "upload_date", "featured-img"):
         if copy_k in orig_fm and orig_fm[copy_k] is not None:
             new_fm[copy_k] = orig_fm[copy_k]
-
-    replace_global_lists = bool(payload.get("replace_global_tags"))
     for gk in GLOBAL_LIST_TAG_KEYS:
         merged_g: list[str] = []
         base_g = [] if replace_global_lists else (orig_fm.get(gk) or [])
@@ -396,6 +654,11 @@ def apply_segments_and_stubs_payload(
     for prop_seg in payload.get("segments") or []:
         if not isinstance(prop_seg, dict):
             raise ValueError("Invalid segment entry (expected object).")
+        for legacy_mk, repl_mk in (("songs", "song"), ("band", "performers"), ("bands", "performers")):
+            if legacy_mk in prop_seg:
+                raise ValueError(
+                    f"Segment `{prop_seg.get('id') or ''}` uses `{legacy_mk}`; use `{repl_mk}` instead."
+                )
         sid = str(prop_seg.get("id") or "").strip()
         is_known_existing = sid in existing_by_id and sid not in rejected_existing
         if replace_existing and is_known_existing:
@@ -414,6 +677,19 @@ def apply_segments_and_stubs_payload(
                     merged_ex[tk] = list(prop_seg[tk] or [])
                 elif tk in merged_ex:
                     del merged_ex[tk]
+            for sk in SEGMENT_SCALAR_ENTITY_KEYS:
+                if sk in prop_seg and prop_seg[sk] is not None and str(prop_seg[sk]).strip() != "":
+                    merged_ex[sk] = prop_seg[sk]
+                elif sk in merged_ex:
+                    del merged_ex[sk]
+            if "performers" in prop_seg:
+                p_in = prop_seg["performers"]
+                if p_in is None or p_in == "" or p_in == []:
+                    merged_ex.pop("performers", None)
+                else:
+                    merged_ex["performers"] = list(p_in) if isinstance(p_in, list) else [p_in]
+            elif "performers" in merged_ex:
+                del merged_ex["performers"]
             combined_raw.append((merged_ex, True))
         elif sid and sid in existing_ids_ordered:
             for idx, (ex_s, is_ex) in enumerate(combined_raw):
@@ -435,6 +711,23 @@ def apply_segments_and_stubs_payload(
                                 if it not in cur_l:
                                     cur_l.append(it)
                             merged_s[tk] = cur_l
+                    for sk in SEGMENT_SCALAR_ENTITY_KEYS:
+                        if sk in prop_seg:
+                            if prop_seg[sk] is None or str(prop_seg[sk]).strip() == "":
+                                merged_s.pop(sk, None)
+                            else:
+                                merged_s[sk] = prop_seg[sk]
+                    if "performers" in prop_seg:
+                        p_in = prop_seg["performers"]
+                        if p_in is None or p_in == "" or p_in == []:
+                            merged_s.pop("performers", None)
+                        else:
+                            p_items = p_in if isinstance(p_in, list) else [p_in]
+                            new_p: list[str] = []
+                            for it in p_items:
+                                if it not in new_p:
+                                    new_p.append(it)
+                            merged_s["performers"] = new_p
                     combined_raw[idx] = (merged_s, is_ex)
                     break
         else:
@@ -465,7 +758,34 @@ def apply_segments_and_stubs_payload(
             if clean_vals:
                 resolved_tags[tk] = clean_vals
 
-        if not resolved_tags and not is_existing:
+        resolved_scalars: dict[str, str] = {}
+        for sk, scol in SEGMENT_SCALAR_ENTITY_KEYS.items():
+            if sk in raw_seg and raw_seg[sk] is not None and str(raw_seg[sk]).strip() != "":
+                sval = raw_seg[sk]
+                if isinstance(sval, (list, dict, bool)):
+                    raise ValueError(
+                        f"`segments[{raw_seg.get('id') or idx}].{sk}` must be a single string ID, not {type(sval).__name__}."
+                    )
+                resolved_scalars[sk] = resolve_id(scol, sval, f"segments[{raw_seg.get('id') or idx}].{sk}")
+
+        resolved_performers: list[tuple[str, str]] = []
+        if "performers" in raw_seg and raw_seg["performers"] is not None:
+            p_vals = raw_seg["performers"]
+            if isinstance(p_vals, (dict, bool)):
+                raise ValueError(
+                    f"`segments[{raw_seg.get('id') or idx}].performers` must be a list of performer IDs."
+                )
+            p_list = p_vals if isinstance(p_vals, list) else [p_vals]
+            seen_sp: set[str] = set()
+            for pv in p_list:
+                if pv is None or str(pv).strip() == "":
+                    continue
+                pcol, pid = resolve_performer_id(pv, f"segments[{raw_seg.get('id') or idx}].performers")
+                if pid not in seen_sp:
+                    seen_sp.add(pid)
+                    resolved_performers.append((pcol, pid))
+
+        if not resolved_tags and not resolved_scalars and not resolved_performers and not is_existing:
             raise ValueError(f"Segment #{idx} (`{raw_seg.get('id')}`) must include at least one person or topic tag.")
 
         raw_sid = slugify_collection_id(str(raw_seg.get("id") or ""), sep="_")
@@ -474,6 +794,8 @@ def apply_segments_and_stubs_payload(
                 resolved_tags.get("aerials")
                 or resolved_tags.get("jazz")
                 or resolved_tags.get("routines")
+                or ([resolved_scalars["song"]] if "song" in resolved_scalars else None)
+                or ([pid for _, pid in resolved_performers] if resolved_performers else None)
                 or resolved_tags.get("people")
                 or [f"seg_{idx}"]
             )
@@ -494,6 +816,11 @@ def apply_segments_and_stubs_payload(
         }
         if raw_seg.get("title"):
             seg_out["title"] = sanitize_no_email(str(raw_seg["title"]).strip())
+        for sk in SEGMENT_SCALAR_ENTITY_KEYS:
+            if sk in resolved_scalars:
+                seg_out[sk] = resolved_scalars[sk]
+        if resolved_performers:
+            seg_out["performers"] = [pid for _, pid in resolved_performers]
         for tk in SEGMENT_TAG_KEYS:
             if tk in resolved_tags:
                 seg_out[tk] = resolved_tags[tk]
@@ -516,9 +843,9 @@ def apply_segments_and_stubs_payload(
             raise ValueError("`review_status` must be a mapping of topic -> status.")
         for raw_k, raw_v in payload["review_status"].items():
             topic = str(raw_k or "").strip()
-            if topic not in TOPIC_COLLECTIONS:
+            if topic not in REVIEW_TOPICS:
                 raise ValueError(
-                    f"Unknown topic `{topic}` in `review_status` (expected one of {', '.join(TOPIC_COLLECTIONS)})."
+                    f"Unknown topic `{topic}` in `review_status` (expected one of {', '.join(REVIEW_TOPICS)})."
                 )
             status = "unreviewed" if (raw_v is None or str(raw_v).strip() == "") else str(raw_v).strip().lower()
             if status not in VALID_REVIEW_STATUS_VALUES:
@@ -530,7 +857,7 @@ def apply_segments_and_stubs_payload(
                 merged_rs.pop(topic, None)
             else:
                 merged_rs[topic] = status
-    ordered_rs = {t: merged_rs[t] for t in TOPIC_COLLECTIONS if t in merged_rs}
+    ordered_rs = {t: merged_rs[t] for t in REVIEW_TOPICS if t in merged_rs}
     if ordered_rs:
         new_fm["review_status"] = ordered_rs
 
@@ -538,6 +865,11 @@ def apply_segments_and_stubs_payload(
     referenced_by_col: dict[str, set[str]] = {c: set() for c in TOPIC_COLLECTIONS}
     if new_fm.get("event"):
         referenced_by_col["events"].add(str(new_fm["event"]))
+    for sk, scol in GLOBAL_SCALAR_MUSIC_KEYS.items():
+        if new_fm.get(sk):
+            referenced_by_col[scol].add(str(new_fm[sk]))
+    for pcol, pid in resolved_global_performers:
+        referenced_by_col[pcol].add(pid)
     for gk in GLOBAL_LIST_TAG_KEYS:
         for gv in new_fm.get(gk) or []:
             referenced_by_col[gk].add(str(gv))
@@ -545,6 +877,22 @@ def apply_segments_and_stubs_payload(
         for tk in SEGMENT_TAG_KEYS:
             for tv in seg.get(tk) or []:
                 referenced_by_col[tk].add(str(tv))
+        for sk, scol in SEGMENT_SCALAR_ENTITY_KEYS.items():
+            if seg.get(sk):
+                referenced_by_col[scol].add(str(seg[sk]))
+        for pv in seg.get("performers") or []:
+            pcol, pid = resolve_performer_id(pv, f"segments[{seg.get('id') or ''}].performers")
+            referenced_by_col[pcol].add(pid)
+
+    # Keep musician stubs referenced via kept band stubs (new or member-appended)
+    for (col, sid), stub_info in stub_defs_by_col_id.items():
+        if col == "bands" and sid in referenced_by_col["bands"]:
+            for mpid in stub_info.get("member_pids") or []:
+                referenced_by_col["people"].add(str(mpid))
+    for sid, upd_info in band_member_updates.items():
+        if sid in referenced_by_col["bands"]:
+            for mpid in upd_info.get("member_pids") or []:
+                referenced_by_col["people"].add(str(mpid))
 
     created_stubs: list[str] = []
     for (col, sid), stub_info in stub_defs_by_col_id.items():
@@ -556,11 +904,18 @@ def apply_segments_and_stubs_payload(
             stub_abs.write_text(stub_info["markdown"], encoding="utf-8")
             created_stubs.append(stub_info["rel_path"])
 
+    updated_bands: list[str] = []
+    for sid, upd_info in band_member_updates.items():
+        if sid not in referenced_by_col.get("bands", set()):
+            continue
+        upd_info["path"].write_text(upd_info["markdown"], encoding="utf-8")
+        updated_bands.append(upd_info["rel_path"])
+
     for tail_k, tail_v in orig_fm.items():
         if (
             tail_k not in new_fm
             and tail_k not in GLOBAL_LIST_TAG_KEYS
-            and tail_k not in ("segments", "clip_id", "review_status")
+            and tail_k not in ("segments", "clip_id", "review_status", "song", "songs", "band", "bands", "performers")
         ):
             new_fm[tail_k] = tail_v
 
@@ -575,6 +930,8 @@ def apply_segments_and_stubs_payload(
         summary_md = f"- **Clip Tags Updated:** `{os.path.relpath(clip_path, root)}`\n"
     if created_stubs:
         summary_md += f"- **New Stub Pages Created:** {', '.join(f'`{s}`' for s in created_stubs)}\n"
+    for b_rel in updated_bands:
+        summary_md += f"- **Band Members Updated:** `{b_rel}`\n"
     return created_stubs, clip_modified, summary_md
 
 
@@ -1022,6 +1379,27 @@ def validate_all_clips(repo_dir: str | Path = ".") -> list[str]:
             errors.append(f"{clip_path}: invalid clip_type {meta['clip_type']!r}.")
         if meta.get("event") and str(meta["event"]) not in catalog_ids["events"]:
             errors.append(f"{clip_path}: event {meta['event']!r} not found in _events/.")
+        for legacy_mk, repl_mk in (("songs", "song"), ("band", "performers"), ("bands", "performers")):
+            if legacy_mk in meta:
+                errors.append(f"{clip_path}: top-level `{legacy_mk}` is not allowed; use `{repl_mk}`.")
+        for sk, scol in GLOBAL_SCALAR_MUSIC_KEYS.items():
+            if sk in meta and meta[sk] is not None:
+                if not isinstance(meta[sk], str) or not meta[sk].strip():
+                    errors.append(f"{clip_path}: top-level `{sk}` must be a non-empty string slug.")
+                elif meta[sk].strip() not in catalog_ids[scol]:
+                    errors.append(f"{clip_path}: top-level `{sk}` slug {meta[sk]!r} not found in _{scol}/.")
+        all_performer_ids = catalog_ids["people"] | catalog_ids["bands"]
+        if "performers" in meta and meta["performers"] is not None:
+            if not isinstance(meta["performers"], list):
+                errors.append(f"{clip_path}: top-level `performers` must be a list of performer slugs.")
+            else:
+                for pitem in meta["performers"]:
+                    if not isinstance(pitem, str) or not pitem.strip():
+                        errors.append(f"{clip_path}: top-level `performers` entry {pitem!r} must be a non-empty string slug.")
+                    elif pitem.strip() not in all_performer_ids:
+                        errors.append(
+                            f"{clip_path}: top-level `performers` slug {pitem!r} not found in _people/ or _bands/."
+                        )
 
         c_st = parse_timestamp_seconds(meta.get("start_time")) if meta.get("start_time") is not None else None
         c_et = parse_timestamp_seconds(meta.get("end_time")) if meta.get("end_time") is not None else None
@@ -1071,6 +1449,114 @@ def validate_all_clips(repo_dir: str | Path = ".") -> list[str]:
                 for tval in titems:
                     if isinstance(tval, dict) or str(tval) not in catalog_ids[tk]:
                         errors.append(f"{clip_path}: segment {sid or idx} `{tk}` invalid/missing slug {tval!r}.")
+            for legacy_mk, repl_mk in (("songs", "song"), ("band", "performers"), ("bands", "performers")):
+                if legacy_mk in seg:
+                    errors.append(
+                        f"{clip_path}: segment {sid or idx} `{legacy_mk}` is not allowed; use `{repl_mk}`."
+                    )
+            for sk, scol in SEGMENT_SCALAR_ENTITY_KEYS.items():
+                if sk in seg and seg[sk] is not None:
+                    if not isinstance(seg[sk], str) or not seg[sk].strip():
+                        errors.append(f"{clip_path}: segment {sid or idx} `{sk}` must be a non-empty string slug.")
+                    elif seg[sk].strip() not in catalog_ids[scol]:
+                        errors.append(f"{clip_path}: segment {sid or idx} `{sk}` invalid/missing slug {seg[sk]!r}.")
+            if "performers" in seg and seg["performers"] is not None:
+                if not isinstance(seg["performers"], list):
+                    errors.append(f"{clip_path}: segment {sid or idx} `performers` must be a list of performer slugs.")
+                else:
+                    for pval in seg["performers"]:
+                        if not isinstance(pval, str) or not pval.strip():
+                            errors.append(
+                                f"{clip_path}: segment {sid or idx} `performers` entry {pval!r} must be a non-empty string slug."
+                            )
+                        elif pval.strip() not in all_performer_ids:
+                            errors.append(
+                                f"{clip_path}: segment {sid or idx} `performers` invalid/missing slug {pval!r}."
+                            )
+    return errors
+
+
+def validate_all_bands(repo_dir: str | Path = ".") -> list[str]:
+    """Validate all `_bands/*.md` files for filename compliance, forbidden `slug` key, and `people:` member references."""
+    root = Path(repo_dir)
+    catalog_ids = build_repo_catalog(root)
+    errors: list[str] = []
+    bands_dir = root / "_bands"
+    if not bands_dir.is_dir():
+        return errors
+
+    for entry in sorted(bands_dir.iterdir()):
+        if entry.name.startswith("."):
+            continue
+        if entry.is_dir() or entry.suffix != ".md":
+            errors.append(f"{entry}: `_bands/` must contain flat `.md` band files only.")
+
+    people_ids: set[str] = set()
+    people_titles: dict[str, Path] = {}
+    people_dir = root / "_people"
+    if people_dir.is_dir():
+        for p_md in sorted(people_dir.rglob("*.md")):
+            if p_md.name.startswith("."):
+                continue
+            people_ids.add(p_md.stem)
+            p_fm, _ = load_yaml_frontmatter_and_body(p_md)
+            if p_fm.get("slug"):
+                people_ids.add(str(p_fm["slug"]).strip())
+            if p_fm.get("person_id"):
+                people_ids.add(str(p_fm["person_id"]).strip())
+            p_title = str(p_fm.get("title") or "").strip()
+            p_norm_t = slugify_collection_id(p_title, "_") if p_title else ""
+            if p_norm_t:
+                people_titles.setdefault(p_norm_t, p_md)
+
+    for band_path in sorted(bands_dir.glob("*.md")):
+        if band_path.name.startswith("."):
+            continue
+        if not is_compliant_clip_stem(band_path.stem):
+            errors.append(
+                f"{band_path}: non-compliant band filename stem {band_path.stem!r} "
+                f"(must be lowercase `[a-z0-9_-]+` starting with `[a-z0-9]` and not `YYYY-MM-DD-` prefixed)."
+            )
+        if band_path.stem in people_ids:
+            errors.append(
+                f"{band_path}: duplicate performer ID `{band_path.stem}` already exists in `_people/`."
+            )
+        meta, _ = load_yaml_frontmatter_and_body(band_path)
+        if not meta:
+            errors.append(f"{band_path}: missing or empty YAML frontmatter.")
+            continue
+        if "slug" in meta:
+            errors.append(
+                f"{band_path}: frontmatter must not override `slug` (must match filename `{band_path.stem}`)."
+            )
+        b_title = str(meta.get("title") or "").strip()
+        b_norm_t = slugify_collection_id(b_title, "_") if b_title else ""
+        if b_norm_t and b_norm_t in people_titles:
+            errors.append(
+                f"{band_path}: duplicate performer title {b_title!r} collides with `{people_titles[b_norm_t]}`."
+            )
+        if "people" in meta and meta["people"] is not None:
+            raw_people = meta["people"]
+            if not isinstance(raw_people, list):
+                errors.append(f"{band_path}: `people` must be a list.")
+                continue
+            for idx, entry in enumerate(raw_people, 1):
+                if isinstance(entry, str):
+                    pid = entry.strip()
+                    if not pid or pid not in catalog_ids["people"]:
+                        errors.append(f"{band_path}: `people[{idx}]` slug {entry!r} not found in _people/.")
+                elif isinstance(entry, dict):
+                    pid = str(entry.get("id") or entry.get("person") or "").strip()
+                    cname = str(entry.get("name") or "").strip()
+                    if pid:
+                        if pid not in catalog_ids["people"]:
+                            errors.append(f"{band_path}: `people[{idx}]` id {pid!r} not found in _people/.")
+                    elif not cname:
+                        errors.append(
+                            f"{band_path}: `people[{idx}]` dict must define `id`/`person` or non-empty `name`."
+                        )
+                else:
+                    errors.append(f"{band_path}: `people[{idx}]` must be a person slug string or mapping object.")
     return errors
 
 
@@ -1233,7 +1719,7 @@ def find_target_page_file(target_page: str, repo_dir: str = ".") -> str | None:
 
     collections = [
         "_routines", "_aerials", "_jazz", "_historical_clips",
-        "_people", "_historical_figures", "_events", "_clips", "_posts"
+        "_people", "_historical_figures", "_events", "_bands", "_songs", "_clips", "_posts"
     ]
     alias_map = {
         "solo_jazz": "_jazz",
@@ -1246,6 +1732,8 @@ def find_target_page_file(target_page: str, repo_dir: str = ".") -> str | None:
         "routines": "_routines",
         "aerials": "_aerials",
         "events": "_events",
+        "bands": "_bands",
+        "songs": "_songs",
         "posts": "_posts"
     }
 
@@ -1669,6 +2157,11 @@ def main():
                 for st_path in new_stubs_created:
                     if st_path not in created_files:
                         created_files.append(st_path)
+                for line in seg_summary_md.splitlines():
+                    if "**Band Members Updated:**" in line:
+                        for b_path in re.findall(r"`([^`]+)`", line):
+                            if b_path not in modified_files:
+                                modified_files.append(b_path)
                 assoc_msgs.append(seg_summary_md)
 
             # Associate with target page(s) if provided
@@ -1749,7 +2242,8 @@ def main():
                 set_github_output("abort_reason", str(exc))
                 sys.exit(0)
 
-            if not clip_mod and not new_stubs_created:
+            has_band_member_updates = "**Band Members Updated:**" in seg_summary_md
+            if not clip_mod and not new_stubs_created and not has_band_member_updates:
                 print(f"[INFO] No segment or stub changes produced for '{clip_stem}'.")
                 abort_comment = (
                     f"👋 Thank you for your contribution to Lindy Collection!\n\n"
@@ -1763,6 +2257,11 @@ def main():
 
             if clip_mod:
                 modified_files.append(clip_file)
+            for line in seg_summary_md.splitlines():
+                if "**Band Members Updated:**" in line:
+                    for b_path in re.findall(r"`([^`]+)`", line):
+                        if b_path not in modified_files:
+                            modified_files.append(b_path)
             for st_path in new_stubs_created:
                 created_files.append(st_path)
             associated_page_msg = seg_summary_md

@@ -107,6 +107,7 @@ Individual people are stored in `_people/` as a single source of truth:
 - Regular entries in `_people/<person_id>.md` output to `/people/<person_id>/`.
 - Founding/historical figures live in `_people/historical_figures/<person_id>.md`, which automatically applies `historical_figure: true` and `permalink: /:path/` (`/historical_figures/<person_id>/`) via `_config.yml` `defaults:` with no redundant frontmatter required.
 - People default to the `dancer` category unless classified otherwise via a `categories:` frontmatter list (supporting multiple subcategories, e.g. `categories: [dancer, musician]` or `categories: [musician]`).
+- People who play in bands can also carry an optional inverse `bands:` frontmatter list (e.g., `bands: [count_basie_orchestra]`) in addition to member references inside `_bands/*.md`.
 
 Clips in `_clips/<clip_id>.md` can identify people featured across the entire video via a top-level `people:` frontmatter list (for time-bounded appearances such as competition spotlights, use `segments:` below instead):
 
@@ -116,9 +117,37 @@ people:
   - norma_miller
 ```
 
+### Songs (`_songs/`) and Bands (`_bands/`)
+
+Songs and performing bands are first-class collections—**Songs** (`_songs/<song_id>.md`, `/songs/`) and **Bands** (`_bands/<band_id>.md`, `/bands/`)—surfaced via the Homepage Showcase, Lucky Bar, and Search (keeping the top header bar compact, matching `/people/`):
+
+- **Band (`_bands/<band_id>.md`)**: Supports an optional `people:` member list referencing `_people/*.md` (either bare person IDs or `{id, role}` mappings, plus optional inverse `bands:` on `_people/*.md`). Band pages render `"Band members"` chips and an interactive `"Songs:"` filter bar (`?song=<slug>`), while person pages link back to their bands:
+  ```yaml
+  ---
+  layout: post
+  title: Count Basie Orchestra
+  people:
+    - id: count_basie
+      role: Piano / Bandleader
+  clips: []
+  ---
+  ```
+- **Song (`_songs/<song_id>.md`)**: Song pages render an interactive `"Performed By:"` performer filter bar (`?performer=<slug>`) computed from whole-clip and segment-level Song ↔ Performer (`_people` musicians + `_bands` ensembles) co-occurrences across clips:
+  ```yaml
+  ---
+  layout: post
+  title: Shiny Stockings
+  clips: []
+  ---
+  ```
+- **Clip & Segment Tagging (`song:` & `performers:`)**: Tag singular `song: <song_id>` and polymorphic `performers: [<person_or_band_id>, ...]` at the top level of `_clips/<clip_id>.md` when one song plays for the whole clip, or on individual `segments[*]` for multi-song competition finals, jam circles, and live sets. Individual musicians/vocalists/soloists live in `_people/` (`categories: [musician]`) and ensembles/orchestras/choirs live in `_bands/`; IDs and normalized titles are enforced unique across both collections. `performers:` indexes clips onto each performer's page (with a `"Songs:"` filter bar) and renders under **"Music in this clip"** (`🎵` / `🎺` / `🎤`) without polluting dancers' Dance Partners.
+
+> [!IMPORTANT]
+> **No AI-Generated Content (`AGENTS.md`)**: `_bands/` and `_songs/` start empty (containing only `.gitkeep`). All automated stub creation in `.github/scripts/parse_submission.py`, `scripts/clip_utils.py`, and `scripts/tag_clips.py apply` writes strictly **frontmatter-only** Markdown files (`body=""`), stripping any Gemini reasoning or evidence notes.
+
 ### Multi-Highlight Videos (`segments:`) & Hash Deep-Links
 
-When a single source video contains multiple dancer spotlights, moves, or aerials (such as a competition final or jam circle), define a single video entry in `_clips/<video_id>.md` with a `segments:` list tagging any combination of category keys (`people`, `aerials`, `routines`, `jazz`, `historical_clips`, `events` — also usable at the top level of single-topic clips):
+When a single source video contains multiple dancer spotlights, moves, aerials, or song transitions (such as a competition final or jam circle), define a single video entry in `_clips/<video_id>.md` with a `segments:` list tagging any combination of category keys (`people`, `aerials`, `routines`, `jazz`, `historical_clips`, `events`, singular `song`, and `performers` — also usable at the top level of single-topic/single-song clips):
 
 ```yaml
 segments:
@@ -141,7 +170,7 @@ Each segment automatically:
 - Derives its display title from the linked topic/people pages unless overridden with `title:`.
 - Appears on the interactive **"In this video"** multi-lane timeline on `/clips/<video_id>/`.
 - Supports `#<segment_id>` deep-links (e.g. `/clips/ch_2024_olf/#irina_rafal`), bounding the embedded YouTube player and slow-motion replay controls (`1x`, `1/2x`, `1/4x`) to that segment's timestamps with one-click reset to the full video.
-- Bidirectionally populates clip preview cards (with `⏱` time badges and descriptions) onto every tagged `people`, `aerials`, `routines`, `jazz`, `historical_clips`, and `events` page without duplicating clip IDs across files.
+- Bidirectionally populates clip preview cards (with `⏱` time badges and descriptions) onto every tagged `people`, `aerials`, `routines`, `jazz`, `historical_clips`, `events`, `songs`, and `bands` page without duplicating clip IDs across files.
 
 - **Bulk Import YouTube Playlist(s) (`scripts/add_playlist.py`)**:
   *(Note: quote URLs containing `&list=` in your shell so `&` is not interpreted as a background operator.)*
@@ -168,11 +197,12 @@ Each segment automatically:
   ```
 
 - **Triage & Tag Clip Topics Locally (`scripts/tag_clips.py`)**:
-  Re-entrant multi-topic CLI and local YouTube Review Studio for triaging, validating (metadata → Gemini video), and reviewing `people`, `aerials`, `jazz`, `routines`, `historical_clips`, and `events` tags with per-topic `review_status` (`partial` / `complete`) tracking. See **[`docs/LOCAL_TAGGING.md`](docs/LOCAL_TAGGING.md)** for the full workflow:
+  Re-entrant multi-topic CLI and local Review Studio for triaging, validating (metadata → Gemini video), and reviewing `people`, `music` (combined `song` + polymorphic `performers`), `aerials`, `jazz`, `routines`, `historical_clips`, and `events` tags—iterating clip-by-clip across single-song and multi-segment music detections (`gemini-4-hydrogen` audio + `0.2 fps` frames + Google Search grounding + YouTube `"Music in this video"` description parsing) with per-topic `review_status` (`partial` / `complete`) tracking. See **[`docs/LOCAL_TAGGING.md`](docs/LOCAL_TAGGING.md)** for the full workflow:
   ```bash
   python3 scripts/tag_clips.py status
   python3 scripts/tag_clips.py propose --topic people --event ilhc_2022
-  python3 scripts/tag_clips.py review --topic people --event ilhc_2022 --open
+  python3 scripts/tag_clips.py propose --topic music --event ilhc_2022 --escalate video
+  python3 scripts/tag_clips.py review --topic music --event ilhc_2022 --open
   python3 scripts/tag_clips.py apply --event ilhc_2022
   ```
 
