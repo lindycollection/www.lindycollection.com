@@ -3,11 +3,19 @@
 
 from __future__ import annotations
 
+from http.server import ThreadingHTTPServer
+import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
+import urllib.error
+import urllib.request
 
 import frontmatter
 
@@ -19,6 +27,7 @@ import add_clip  # noqa: E402
 import add_playlist  # noqa: E402
 import backup_clips  # noqa: E402
 import clip_utils as cu  # noqa: E402
+import youtube_api as yt_api  # noqa: E402
 from yt_dlp.utils import DownloadError  # noqa: E402
 
 
@@ -503,6 +512,492 @@ class TestBackupClips(unittest.TestCase):
         targets, _unpublished, _filtered, errors = backup_clips.collect_backup_targets(clip_paths)
         self.assertEqual(errors, {})
         self.assertGreater(len(targets), 0)
+
+    def test_polite_defaults_preserve_original_stream_selection_and_rate_limit_parsing(self):
+        self.assertGreaterEqual(backup_clips.DEFAULT_SLEEP_REQUESTS, 2.0)
+        self.assertGreaterEqual(backup_clips.DEFAULT_SLEEP_INTERVAL, 10.0)
+        self.assertGreaterEqual(backup_clips.DEFAULT_MAX_SLEEP_INTERVAL, 30.0)
+        self.assertEqual(backup_clips.parse_rate_limit_bytes("3M"), 3 * 1024 * 1024)
+        self.assertEqual(backup_clips.parse_rate_limit_bytes("500K"), 500 * 1024)
+        self.assertIsNone(backup_clips.parse_rate_limit_bytes("0"))
+        self.assertIsNone(backup_clips.parse_rate_limit_bytes("none"))
+        with self.assertRaises(ValueError):
+            backup_clips.parse_rate_limit_bytes("not_a_speed")
+
+        opts = backup_clips.build_ydl_options(
+            self.backup_dir,
+            sleep_requests=2.0,
+            ratelimit_bytes=backup_clips.parse_rate_limit_bytes("3M"),
+        )
+        self.assertNotIn("format_sort", opts)
+        self.assertNotIn("format", opts)
+        self.assertEqual(opts["ratelimit"], 3 * 1024 * 1024)
+        self.assertEqual(opts["sleep_interval_requests"], 2.0)
+
+    @mock.patch("backup_clips.yt_dlp.YoutubeDL")
+    def test_steady_session_without_artificial_15_clip_rotation(self, mock_ydl_cls):
+        for i in range(20):
+            self._write_clip(
+                f"clip_{i:02d}",
+                f"---\nlayout: post\ntitle: Clip {i}\nyoutube_id: vidNum{i:05d}\n---\n",
+            )
+        sessions_created = 0
+
+        def make_ydl(_opts):
+            nonlocal sessions_created
+            sessions_created += 1
+            inst = mock.MagicMock()
+            inst._download_retcode = 0
+            inst.download.return_value = 0
+            ctx = mock.MagicMock()
+            ctx.__enter__.return_value = inst
+            return ctx
+
+        mock_ydl_cls.side_effect = make_ydl
+        rc = backup_clips.main(["--root-dir", str(self.root), "--no-sleep", "--quiet"])
+        self.assertEqual(rc, 0)
+        # Must reuse 1 steady YoutubeDL session rather than minting new anonymous sessions every 15 videos
+        self.assertEqual(sessions_created, 1)
+
+    @mock.patch("backup_clips.yt_dlp.YoutubeDL")
+    def test_circuit_breaker_stops_immediately_on_bot_wall_or_persistent_rate_limit(self, mock_ydl_cls):
+        for i in range(1, 5):
+            self._write_clip(
+                f"bot_clip_{i}",
+                f"---\nlayout: post\ntitle: Bot {i}\nyoutube_id: botWall000{i}\n---\n",
+            )
+
+        attempted_urls: list[str] = []
+        sessions_created = 0
+
+        def make_bot_ydl(_opts):
+            nonlocal sessions_created
+            sessions_created += 1
+            inst = mock.MagicMock()
+            inst._download_retcode = 0
+
+            def fake_download(urls):
+                attempted_urls.extend(urls)
+                raise DownloadError(
+                    "ERROR: [youtube] botWall0001: Sign in to confirm you\u2019re not a bot. "
+                    "This helps protect our community."
+                )
+
+            inst.download.side_effect = fake_download
+            ctx = mock.MagicMock()
+            ctx.__enter__.return_value = inst
+            return ctx
+
+        mock_ydl_cls.side_effect = make_bot_ydl
+        rc = backup_clips.main(["--root-dir", str(self.root), "--no-sleep", "--quiet"])
+        self.assertEqual(rc, 1)
+        # Zero retries and zero attempts on clips 2..4 when YouTube throws the bot wall!
+        self.assertEqual(sessions_created, 1)
+        self.assertEqual(attempted_urls, ["https://www.youtube.com/watch?v=botWall0001"])
+
+        # Persistent session rate-limit (retries once, fails again, then circuit-breaks before clip 2!)
+        attempted_urls.clear()
+        sessions_created = 0
+
+        def make_persistent_rl_ydl(_opts):
+            nonlocal sessions_created
+            sessions_created += 1
+            inst = mock.MagicMock()
+            inst._download_retcode = 0
+
+            def fake_download(urls):
+                attempted_urls.extend(urls)
+                raise DownloadError("ERROR: unable to download video data: HTTP Error 403: Forbidden")
+
+            inst.download.side_effect = fake_download
+            ctx = mock.MagicMock()
+            ctx.__enter__.return_value = inst
+            return ctx
+
+        mock_ydl_cls.side_effect = make_persistent_rl_ydl
+        rc2 = backup_clips.main(["--root-dir", str(self.root), "--no-sleep", "--quiet"])
+        self.assertEqual(rc2, 1)
+        self.assertEqual(sessions_created, 2)
+        self.assertEqual(
+            attempted_urls,
+            [
+                "https://www.youtube.com/watch?v=botWall0001",
+                "https://www.youtube.com/watch?v=botWall0001",
+            ],
+        )
+
+    @mock.patch("backup_clips.yt_dlp.YoutubeDL")
+    def test_worktree_auto_discovers_main_repo_backup_directory(self, mock_ydl_cls):
+        # Simulate a main Git checkout with ./backup/ containing already0001.mp4, plus a linked Git worktree
+        main_repo = self.root / "main_repo"
+        (main_repo / ".git" / "worktrees" / "feature_wt").mkdir(parents=True)
+        (main_repo / ".git" / "worktrees" / "feature_wt" / "commondir").write_text("../..\n", encoding="utf-8")
+        (main_repo / "backup").mkdir()
+        (main_repo / "backup" / "already0001.mp4").write_bytes(b"already-downloaded-in-main")
+
+        wt_repo = self.root / "worktrees" / "feature_wt"
+        (wt_repo / "_clips").mkdir(parents=True)
+        (wt_repo / ".git").write_text(
+            f"gitdir: {main_repo / '.git' / 'worktrees' / 'feature_wt'}\n",
+            encoding="utf-8",
+        )
+        (wt_repo / "_clips" / "c1.md").write_text(
+            "---\nlayout: post\ntitle: Already\nyoutube_id: already0001\n---\n",
+            encoding="utf-8",
+        )
+
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("LINDY_BACKUP_DIR", None)
+            self.assertEqual(yt_api.discover_git_main_worktree(wt_repo), main_repo.resolve())
+            self.assertEqual(yt_api.resolve_backup_dir(wt_repo), (main_repo / "backup").resolve())
+            rc = backup_clips.main(["--root-dir", str(wt_repo), "--no-sleep", "--quiet"])
+
+        self.assertEqual(rc, 0)
+        # Because already0001.mp4 exists in main_repo/backup, YoutubeDL is never called!
+        mock_ydl_cls.assert_not_called()
+
+
+class TestYouTubeDataApiAndLocalBackupPlayer(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        for folder in ("_clips", "_events"):
+            (self.root / folder).mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_duration_chapters_and_backup_priority_helpers(self):
+        self.assertEqual(yt_api.parse_iso8601_duration("PT3M42S"), 222)
+        self.assertEqual(yt_api.parse_iso8601_duration("PT1H02M03S"), 3723)
+        self.assertEqual(yt_api.parse_iso8601_duration("P1DT1H"), 90000)
+        self.assertEqual(yt_api.parse_iso8601_duration("PT0S"), 0)
+        self.assertIsNone(yt_api.parse_iso8601_duration(""))
+        self.assertIsNone(yt_api.parse_iso8601_duration("invalid"))
+
+        desc = "ILHC Finals\n0:00 Intro & Jam\n1:15 - Spotlights\n[3:30] All-Skate\n"
+        chaps = yt_api.parse_chapters_from_description(desc, duration_sec=300)
+        self.assertEqual(
+            chaps,
+            [
+                {"start_time": 0, "end_time": 75, "title": "Intro & Jam"},
+                {"start_time": 75, "end_time": 210, "title": "Spotlights"},
+                {"start_time": 210, "end_time": 300, "title": "All-Skate"},
+            ],
+        )
+        # Single timestamp without 0:00 start is not misread as chapters
+        self.assertEqual(yt_api.parse_chapters_from_description("Jump to 1:20 for the flip!", 200), [])
+
+        # MP4 container wins over MKV/WebM when multiple exist; incomplete/stream fragments ignored
+        bdir = self.root / "backup"
+        bdir.mkdir()
+        (bdir / "vidMP4Wins1.mkv").write_bytes(b"mkv")
+        (bdir / "vidMP4Wins1.mp4").write_bytes(b"mp4")
+        (bdir / "vidPartOnly.mp4").write_bytes(b"partial")
+        (bdir / "vidPartOnly.mp4.part").write_bytes(b"part")
+        (bdir / "vidFragOnly.f137.mp4").write_bytes(b"frag")
+        idx = yt_api.index_backup_files_by_id(bdir)
+        self.assertEqual(idx["vidMP4Wins1"].name, "vidMP4Wins1.mp4")
+        self.assertNotIn("vidPartOnly", idx)
+        self.assertNotIn("vidFragOnly", idx)
+
+    @mock.patch("clip_utils.yt_dlp.YoutubeDL")
+    def test_add_clip_and_playlist_via_youtube_data_api_v3_and_fallback(self, mock_ydl_cls):
+        # Ensure yt-dlp is NEVER invoked when YouTube Data API v3 succeeds!
+        mock_ydl_cls.side_effect = AssertionError("yt-dlp must not be called when YouTube Data API v3 succeeds!")
+        api_calls: list[tuple[str, str]] = []
+
+        def fake_urlopen(req: urllib.request.Request, timeout: int = 30):
+            # Verify API key is sent in X-Goog-Api-Key header and NOT leaked in URL query string
+            self.assertNotIn("test-yt-key-123", req.full_url)
+            self.assertEqual(req.get_header("X-goog-api-key"), "test-yt-key-123")
+            api_calls.append((req.get_method(), req.full_url))
+
+            if "/youtube/v3/videos" in req.full_url:
+                body = {
+                    "items": [
+                        {
+                            "id": "apiVid00001",
+                            "snippet": {
+                                "title": "ILHC 2024 Classic Finals",
+                                "description": "0:00 Jam\n1:10 Spotlights",
+                                "publishedAt": "2024-05-26T18:00:00Z",
+                                "channelTitle": "ILHC Official",
+                            },
+                            "contentDetails": {"duration": "PT4M15S"},
+                            "status": {"privacyStatus": "public"},
+                        }
+                    ]
+                }
+            elif "/youtube/v3/playlists" in req.full_url:
+                body = {"items": [{"id": "PLapiTest1", "snippet": {"title": "API Event Playlist"}}]}
+            elif "/youtube/v3/playlistItems" in req.full_url:
+                if "pageToken=PAGE2" not in req.full_url:
+                    body = {
+                        "nextPageToken": "PAGE2",
+                        "items": [
+                            {
+                                "snippet": {"title": "Heat 1", "resourceId": {"videoId": "plApiVid001"}},
+                                "contentDetails": {"videoPublishedAt": "2024-06-01T12:00:00Z"},
+                                "status": {"privacyStatus": "public"},
+                            },
+                            {
+                                "snippet": {"title": "Private video", "resourceId": {"videoId": "plPrivVid02"}},
+                                "contentDetails": {},
+                                "status": {"privacyStatus": "private"},
+                            },
+                        ],
+                    }
+                else:
+                    body = {
+                        "items": [
+                            {
+                                "snippet": {"title": "Heat 2", "resourceId": {"videoId": "plApiVid003"}},
+                                "contentDetails": {"videoPublishedAt": "2024-06-02T12:00:00Z"},
+                                "status": {"privacyStatus": "unlisted"},
+                            }
+                        ]
+                    }
+            else:
+                raise AssertionError(f"Unexpected URL: {req.full_url}")
+
+            resp = mock.MagicMock()
+            resp.read.return_value = json.dumps(body).encode("utf-8")
+            resp.__enter__.return_value = resp
+            return resp
+
+        with mock.patch("youtube_api.urllib.request.urlopen", side_effect=fake_urlopen):
+            # 1. Batch chunking >50 IDs sends 2 chunked requests
+            many_ids = [f"vidChunk{i:03d}" for i in range(55)] + ["apiVid00001"]
+            batch_res = yt_api.fetch_youtube_videos_batch(many_ids, "test-yt-key-123")
+            self.assertEqual(len(api_calls), 2)
+            self.assertEqual(batch_res["apiVid00001"]["duration_sec"], 255)
+            self.assertEqual(len(batch_res["apiVid00001"]["chapters"]), 2)
+
+            # 2. add_clip.py via --youtube-api-key (0 yt-dlp calls)
+            rc_clip = add_clip.main(
+                [
+                    "https://www.youtube.com/watch?v=apiVid00001",
+                    "--youtube-api-key",
+                    "test-yt-key-123",
+                    "--clip-type",
+                    "competition",
+                    "--yes",
+                    "--root-dir",
+                    str(self.root),
+                ]
+            )
+            self.assertEqual(rc_clip, 0)
+            c_meta = frontmatter.load(self.root / "_clips" / "ilhc_2024_classic_finals.md").metadata
+            self.assertEqual(c_meta["youtube_id"], "apiVid00001")
+            self.assertEqual(c_meta["upload_date"], "2024-05-26T18:00:00Z")
+
+            # 3. add_playlist.py via YOUTUBE_API_KEY env var (paginates playlistItems, skips private, 0 per-video lookups!)
+            api_calls.clear()
+            with mock.patch.dict(os.environ, {"YOUTUBE_API_KEY": "test-yt-key-123"}):
+                rc_pl = add_playlist.main(
+                    [
+                        "PLapiTest1",
+                        "--event",
+                        "api_ev_2024",
+                        "--create-event",
+                        "--yes",
+                        "--root-dir",
+                        str(self.root),
+                    ]
+                )
+            self.assertEqual(rc_pl, 0)
+            # Exactly 3 API calls: 1 playlists.list + 2 paginated playlistItems.list (0 per-video calls!)
+            self.assertEqual(len(api_calls), 3)
+            self.assertTrue((self.root / "_clips" / "heat_1.md").is_file())
+            self.assertTrue((self.root / "_clips" / "heat_2.md").is_file())
+            self.assertEqual(
+                frontmatter.load(self.root / "_clips" / "heat_2.md").metadata["upload_date"],
+                "2024-06-02T12:00:00Z",
+            )
+
+    def test_standalone_backup_media_server_cors_and_byte_range(self):
+        bdir = self.root / "backup"
+        bdir.mkdir()
+        payload = b"0123456789abcdefMP4PAYLOAD"
+        (bdir / "locVid00001.mp4").write_bytes(payload)
+
+        # Test HTTP handler via serve_local_backup_media logic on ephemeral port
+        class _MiniHandler(urllib.request.BaseHandler):
+            pass
+
+        del _MiniHandler
+        # Spin up youtube_api's HTTP handler in a background thread by patching ThreadingHTTPServer port=0
+        real_server_cls = ThreadingHTTPServer
+        holder: dict[str, ThreadingHTTPServer] = {}
+
+        def capture_server(addr, handler_cls):
+            srv = real_server_cls((addr[0], 0), handler_cls)
+            holder["srv"] = srv
+            return srv
+
+        with mock.patch("youtube_api.ThreadingHTTPServer", side_effect=capture_server):
+            t = threading.Thread(
+                target=yt_api.serve_local_backup_media,
+                kwargs={"backup_dir": bdir, "host": "127.0.0.1", "port": 0},
+                daemon=True,
+            )
+            t.start()
+            while "srv" not in holder:
+                pass
+            srv = holder["srv"]
+            port = srv.server_address[1]
+            try:
+                req_idx = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/backup-index",
+                    headers={"Origin": "http://localhost:4000"},
+                )
+                with urllib.request.urlopen(req_idx, timeout=5) as r_idx:
+                    self.assertEqual(r_idx.headers.get("Access-Control-Allow-Origin"), "http://localhost:4000")
+                    idx_data = json.loads(r_idx.read().decode("utf-8"))
+                    self.assertEqual(idx_data["backups"], {"locVid00001": ".mp4"})
+
+                # Untrusted non-localhost Origin must NOT receive Access-Control-Allow-Origin
+                req_evil = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/backup-index",
+                    headers={"Origin": "https://evil.example"},
+                )
+                with urllib.request.urlopen(req_evil, timeout=5) as r_evil:
+                    self.assertIsNone(r_evil.headers.get("Access-Control-Allow-Origin"))
+
+                # Partial byte-range video stream
+                req_vid = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/backup-by-yt/locVid00001",
+                    headers={"Range": "bytes=10-15", "Origin": "http://localhost:4000"},
+                )
+                with urllib.request.urlopen(req_vid, timeout=5) as r_vid:
+                    self.assertEqual(r_vid.status, 206)
+                    self.assertEqual(r_vid.headers.get("Access-Control-Allow-Origin"), "http://localhost:4000")
+                    self.assertEqual(r_vid.read(), b"abcdef")
+            finally:
+                srv.shutdown()
+
+    def test_local_backup_player_js_shim_and_fallback(self):
+        node_bin = shutil.which("node") or shutil.which("nodejs")
+        gjs_bin = shutil.which("gjs")
+        if not node_bin and not gjs_bin:
+            self.skipTest("Neither node nor gjs runtime available")
+
+        js_path = cu.REPO_ROOT / "assets" / "js" / "local-backup-player.js"
+        js_src = js_path.read_text(encoding="utf-8")
+
+        harness = (
+            "globalThis._LC_SKIP_LOCAL_BACKUP_AUTOBOOT = true;\n"
+            "globalThis.setInterval = () => 1; globalThis.clearInterval = () => {};\n"
+            "globalThis.setTimeout = () => 1; globalThis.clearTimeout = () => {};\n"
+            "function makeEl(tag, id) {\n"
+            "  return {\n"
+            "    tagName: String(tag || 'DIV').toUpperCase(), id: id || '', innerHTML: '', textContent: '',\n"
+            "    hidden: false, controls: false, playsInline: false, preload: '', src: '',\n"
+            "    currentTime: 0, duration: 120, paused: true, ended: false, readyState: 4, playbackRate: 1,\n"
+            "    muted: false, volume: 1, style: {}, children: [], parentElement: { style: { position: 'static' } },\n"
+            "    appendChild(c) { this.children.push(c); c.parentElement = this; return c; },\n"
+            "    setAttribute() {}, removeAttribute(k) { if (k === 'src') this.src = ''; },\n"
+            "    load() { if (typeof this.onloadedmetadata === 'function') this.onloadedmetadata(); },\n"
+            "    play() { this.paused = false; if (typeof this.onplay === 'function') this.onplay(); return { catch() {} }; },\n"
+            "    pause() { this.paused = true; if (typeof this.onpause === 'function') this.onpause(); }\n"
+            "  };\n"
+            "}\n"
+            "const els = { videoid_1: makeEl('DIV', 'videoid_1') };\n"
+            "const store = {};\n"
+            "globalThis.localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; }, removeItem: k => { delete store[k]; } };\n"
+            "globalThis.getComputedStyle = el => ({ position: (el && el.style && el.style.position) || 'static' });\n"
+            "globalThis.document = {\n"
+            "  head: makeEl('HEAD', ''), body: makeEl('BODY', ''),\n"
+            "  getElementById: id => els[id] || null, createElement: t => makeEl(t, ''),\n"
+            "  querySelector: () => null\n"
+            "};\n"
+            "globalThis.location = { hostname: 'www.lindycollection.com' };\n"
+            "globalThis.window = globalThis;\n"
+            + js_src
+            + "\n"
+            "const prodCfg = globalThis.LindyLocalBackupPlayer.resolveBackupServerConfig();\n"
+            "globalThis.location.hostname = 'localhost';\n"
+            "const devCfg = globalThis.LindyLocalBackupPlayer.resolveBackupServerConfig();\n"
+            "store.lc_local_backup_server = 'off';\n"
+            "const offCfg = globalThis.LindyLocalBackupPlayer.resolveBackupServerConfig();\n"
+            "delete store.lc_local_backup_server;\n"
+            "\n"
+            "// Test HybridPlayer local playback, seek, rate, state events, and RealYT fallback on unbacked-up clip\n"
+            "let readyCount = 0; const states = []; let realYtCalls = 0;\n"
+            "const origAppend = globalThis.document.head.appendChild;\n"
+            "globalThis.document.head.appendChild = function(el) {\n"
+            "  origAppend.call(this, el);\n"
+            "  if (el && String(el.tagName).toLowerCase() === 'script') {\n"
+            "    // Simulate Google's https://www.youtube.com/iframe_api loading RealYT\n"
+            "    globalThis.YT = {\n"
+            "      PlayerState: { ENDED: 0, PLAYING: 1, PAUSED: 2 },\n"
+            "      Player: function(target, opts) {\n"
+            "        realYtCalls++;\n"
+            "        this._vid = opts.videoId;\n"
+            "        this.getVideoData = () => ({ video_id: this._vid, title: 'Real YT', author: 'Ch' });\n"
+            "        this.getCurrentTime = () => 42;\n"
+            "        this.getPlayerState = () => 2;\n"
+            "        this.seekTo = () => {}; this.playVideo = () => {}; this.pauseVideo = () => {};\n"
+            "        this.setPlaybackRate = () => {}; this.destroy = () => {};\n"
+            "        if (opts.events && opts.events.onReady) opts.events.onReady({ target: this });\n"
+            "      }\n"
+            "    };\n"
+            "    if (typeof globalThis.onYouTubeIframeAPIReady === 'function') globalThis.onYouTubeIframeAPIReady();\n"
+            "  }\n"
+            "  return el;\n"
+            "};\n"
+            "const env = globalThis.LindyLocalBackupPlayer.createHybridEnvironment(\n"
+            "  { base: 'http://127.0.0.1:8765', query: '' },\n"
+            "  { backedUp001: '.mp4' }\n"
+            ");\n"
+            "globalThis.YT = env;\n"
+            "const pl = new globalThis.YT.Player('videoid_1', {\n"
+            "  videoId: 'backedUp001',\n"
+            "  playerVars: { start: 12 },\n"
+            "  events: {\n"
+            "    onReady: () => { readyCount++; },\n"
+            "    onStateChange: ev => { states.push(ev.data); }\n"
+            "  }\n"
+            "});\n"
+            "const initTime = pl.getCurrentTime();\n"
+            "const initSrc = pl._videoEl ? pl._videoEl.src : '';\n"
+            "pl.setPlaybackRate(0.5);\n"
+            "pl.playVideo();\n"
+            "const playState = pl.getPlayerState();\n"
+            "pl.seekTo(33.5, true);\n"
+            "const afterSeek = pl.getCurrentTime();\n"
+            "pl.pauseVideo();\n"
+            "// Switch to a video NOT in backupMap -> delegates cleanly to RealYT.Player!\n"
+            "pl.cueVideoById({ videoId: 'remoteYt002', startSeconds: 5 });\n"
+            "const emitOut = (typeof process !== 'undefined' && typeof console !== 'undefined') ? console.log : print;\n"
+            "emitOut(JSON.stringify({\n"
+            "  prodCfg, devBase: devCfg && devCfg.base, offCfg,\n"
+            "  readyCount, initTime, initSrc, rate: pl.getPlaybackRate(),\n"
+            "  playState, afterSeek, states,\n"
+            "  realYtCalls, switchedVid: pl.getVideoData().video_id,\n"
+            "  ytStillShim: Boolean(globalThis.YT && globalThis.YT._isLocalBackupShim)\n"
+            "}));\n"
+        )
+
+        cmd = [node_bin, "-e", harness] if node_bin else [gjs_bin, "-c", harness]
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=True)
+        out = json.loads(proc.stdout.strip().splitlines()[-1])
+
+        self.assertIsNone(out["prodCfg"])
+        self.assertEqual(out["devBase"], "http://127.0.0.1:8765")
+        self.assertIsNone(out["offCfg"])
+        self.assertEqual(out["readyCount"], 1)
+        self.assertEqual(out["initTime"], 12)
+        self.assertEqual(out["initSrc"], "http://127.0.0.1:8765/api/backup-by-yt/backedUp001")
+        self.assertEqual(out["rate"], 0.5)
+        self.assertEqual(out["playState"], 1)
+        self.assertEqual(out["afterSeek"], 33.5)
+        self.assertIn(1, out["states"])
+        self.assertIn(2, out["states"])
+        self.assertEqual(out["realYtCalls"], 1)
+        self.assertEqual(out["switchedVid"], "remoteYt002")
+        self.assertTrue(out["ytStillShim"])
 
 
 if __name__ == "__main__":

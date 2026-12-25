@@ -45,6 +45,12 @@ from scripts.tagging.review_ui import (  # noqa: E402
     serve_review_studio,
 )
 from scripts.tagging.topics import run_proposer_for_topic  # noqa: E402
+from scripts.youtube_api import (  # noqa: E402
+    YouTubeApiError,
+    fetch_youtube_videos_batch,
+    is_youtube_rate_limit_error,
+    resolve_youtube_api_key,
+)
 
 SYSTEMD_UNIT_NAME = "lindy-tagging-studio.service"
 
@@ -52,7 +58,7 @@ SYSTEMD_UNIT_NAME = "lindy-tagging-studio.service"
 def cmd_status(args: argparse.Namespace) -> int:
     conn = open_workspace_db(args.db)
     try:
-        sync_workspace(conn, args.root_dir)
+        sync_workspace(conn, args.root_dir, backup_dir=args.backup_dir)
         dash = get_status_dashboard(conn, event_id=args.event, topic_filter=args.topic)
     finally:
         conn.close()
@@ -99,20 +105,21 @@ def cmd_status(args: argparse.Namespace) -> int:
 def cmd_sync(args: argparse.Namespace) -> int:
     conn = open_workspace_db(args.db)
     try:
-        stats = sync_workspace(conn, args.root_dir)
+        stats = sync_workspace(conn, args.root_dir, backup_dir=args.backup_dir)
         print(
             f"Synced workspace {args.db}: {stats['total']} total clips "
             f"({stats['updated']} updated, {stats['unchanged']} unchanged, {stats['removed']} pruned)."
         )
         if args.fetch_yt:
+            yt_api_key = (
+                None
+                if getattr(args, "no_youtube_api", False)
+                else resolve_youtube_api_key(getattr(args, "youtube_api_key", None))
+            )
             cookies_path = resolve_yt_cookies_path(
                 args.cookies,
                 use_default=not getattr(args, "no_cookies", False),
             )
-            if cookies_path:
-                print(f"Using YouTube cookies: {cookies_path}")
-            elif args.cookies is not None:
-                print(f"Note: YouTube cookies file not found ({args.cookies}); continuing without cookies.")
             sql = """
                 SELECT DISTINCT c.youtube_id, c.clip_id
                 FROM clips c
@@ -126,45 +133,127 @@ def cmd_sync(args: argparse.Namespace) -> int:
             targets = conn.execute(sql, params).fetchall()
             if args.limit > 0:
                 targets = targets[: args.limit]
-            print(f"Fetching YouTube descriptions for {len(targets)} clip(s) (Ctrl+C safe; resumes anytime)...")
+
             fetched = 0
-            try:
-                for idx, row in enumerate(targets, 1):
-                    info, err = fetch_yt_description(
-                        row["youtube_id"],
-                        cookies_path=cookies_path,
-                        repo_root=args.root_dir,
-                    )
-                    if err == "missing_yt_dlp":
-                        print("  yt-dlp not available (activate lcvenv or install yt-dlp first).")
-                        break
-                    if info is None:
-                        print(f"  [{idx}/{len(targets)}] Skipped {row['clip_id']} ({err})")
-                        continue
-                    with conn:
-                        conn.execute(
-                            """
-                            INSERT OR REPLACE INTO yt_metadata (
-                                youtube_id, description, duration_sec, channel, chapters_json, fetched_at
-                            ) VALUES (?, ?, ?, ?, ?, ?)
-                            """,
-                            (
-                                row["youtube_id"],
-                                info["description"],
-                                info["duration_sec"],
-                                info["channel"],
-                                json.dumps(info["chapters"]),
-                                now_utc_iso(),
-                            ),
+            remaining_targets = list(targets)
+            if yt_api_key and remaining_targets:
+                print(
+                    f"Fetching YouTube descriptions for {len(remaining_targets)} clip(s) "
+                    "via official YouTube Data API v3 (50 videos/request)..."
+                )
+                try:
+                    for offset in range(0, len(remaining_targets), 50):
+                        chunk_rows = remaining_targets[offset : offset + 50]
+                        batch_map = fetch_youtube_videos_batch(
+                            [r["youtube_id"] for r in chunk_rows],
+                            yt_api_key,
                         )
-                    fetched += 1
-                    print(f"  [{idx}/{len(targets)}] Cached {row['clip_id']} ({len(info['description'])} chars)")
-                    if args.sleep > 0 and idx < len(targets):
-                        time.sleep(args.sleep)
-            except KeyboardInterrupt:
-                print(f"\nInterrupted cleanly after caching {fetched} YouTube description(s).")
-            else:
-                print(f"Cached {fetched} YouTube description(s).")
+                        with conn:
+                            for row in chunk_rows:
+                                info = batch_map.get(row["youtube_id"])
+                                if info is None:
+                                    print(
+                                        f"  Skipped {row['clip_id']} "
+                                        "(private or unavailable via YouTube Data API v3)"
+                                    )
+                                    continue
+                                conn.execute(
+                                    """
+                                    INSERT OR REPLACE INTO yt_metadata (
+                                        youtube_id, description, duration_sec, channel, chapters_json, fetched_at
+                                    ) VALUES (?, ?, ?, ?, ?, ?)
+                                    """,
+                                    (
+                                        row["youtube_id"],
+                                        info["description"],
+                                        info["duration_sec"],
+                                        info["channel"],
+                                        json.dumps(info["chapters"]),
+                                        now_utc_iso(),
+                                    ),
+                                )
+                                fetched += 1
+                    print(f"Cached {fetched} YouTube description(s) via YouTube Data API v3.")
+                    remaining_targets = []
+                except KeyboardInterrupt:
+                    print(f"\nInterrupted cleanly after caching {fetched} YouTube description(s).")
+                    remaining_targets = []
+                except YouTubeApiError as api_exc:
+                    print(
+                        f"Note: YouTube Data API v3 failed ({api_exc}); "
+                        "falling back to polite yt-dlp for remaining clips.",
+                        file=sys.stderr,
+                    )
+                    remaining_targets = [
+                        r
+                        for r in remaining_targets
+                        if conn.execute(
+                            "SELECT 1 FROM yt_metadata WHERE youtube_id = ?",
+                            (r["youtube_id"],),
+                        ).fetchone()
+                        is None
+                    ]
+
+            if remaining_targets:
+                if not yt_api_key and not getattr(args, "no_youtube_api", False):
+                    print(
+                        "Tip: YOUTUBE_API_KEY is not set — configure YOUTUBE_API_KEY or ~/.config/lindycollection/config.yaml "
+                        "(https://developers.google.com/youtube/v3/getting-started) to batch-fetch 50 videos/request via official YouTube Data API v3."
+                    )
+                if cookies_path:
+                    print(f"Using YouTube cookies: {cookies_path}")
+                elif args.cookies is not None:
+                    print(f"Note: YouTube cookies file not found ({args.cookies}); continuing without cookies.")
+                print(
+                    f"Fetching YouTube descriptions for {len(remaining_targets)} clip(s) "
+                    "via yt-dlp (Ctrl+C safe; resumes anytime)..."
+                )
+                try:
+                    for idx, row in enumerate(remaining_targets, 1):
+                        info, err = fetch_yt_description(
+                            row["youtube_id"],
+                            cookies_path=cookies_path,
+                            repo_root=args.root_dir,
+                            use_youtube_api=False,
+                        )
+                        if err == "missing_yt_dlp":
+                            print("  yt-dlp not available (set YOUTUBE_API_KEY, activate lcvenv, or install yt-dlp).")
+                            break
+                        if info is None:
+                            print(f"  [{idx}/{len(remaining_targets)}] Skipped {row['clip_id']} ({err})")
+                            if is_youtube_rate_limit_error(err or ""):
+                                print(
+                                    "  Circuit breaker tripped: YouTube flagged or rate-limited yt-dlp. "
+                                    "Stopping immediately to avoid extending IP cooldown "
+                                    "(tip: set YOUTUBE_API_KEY to fetch metadata via official YouTube Data API v3).",
+                                    file=sys.stderr,
+                                )
+                                return 1
+                            continue
+                        with conn:
+                            conn.execute(
+                                """
+                                INSERT OR REPLACE INTO yt_metadata (
+                                    youtube_id, description, duration_sec, channel, chapters_json, fetched_at
+                                ) VALUES (?, ?, ?, ?, ?, ?)
+                                """,
+                                (
+                                    row["youtube_id"],
+                                    info["description"],
+                                    info["duration_sec"],
+                                    info["channel"],
+                                    json.dumps(info["chapters"]),
+                                    now_utc_iso(),
+                                ),
+                            )
+                        fetched += 1
+                        print(f"  [{idx}/{len(remaining_targets)}] Cached {row['clip_id']} ({len(info['description'])} chars)")
+                        if args.sleep > 0 and idx < len(remaining_targets):
+                            time.sleep(args.sleep)
+                except KeyboardInterrupt:
+                    print(f"\nInterrupted cleanly after caching {fetched} YouTube description(s).")
+                else:
+                    print(f"Cached {fetched} YouTube description(s).")
     finally:
         conn.close()
     return 0
@@ -173,7 +262,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
 def cmd_propose(args: argparse.Namespace) -> int:
     conn = open_workspace_db(args.db)
     try:
-        sync_workspace(conn, args.root_dir)
+        sync_workspace(conn, args.root_dir, backup_dir=args.backup_dir)
         ks = load_knowledge_store(args.root_dir)
         gemini: GeminiValidator | None = None
         if args.escalate != "none":
@@ -229,6 +318,7 @@ def cmd_review(args: argparse.Namespace) -> int:
     return serve_review_studio(
         db_path=args.db,
         repo_root=args.root_dir,
+        backup_dir=args.backup_dir,
         host=args.host,
         port=args.port,
         lan_mode=args.lan,
@@ -237,11 +327,19 @@ def cmd_review(args: argparse.Namespace) -> int:
         initial_event=args.event,
         open_browser=args.open,
         cookies_path=cookies_path,
+        youtube_api_key=getattr(args, "youtube_api_key", None),
+        use_youtube_api=not getattr(args, "no_youtube_api", False),
     )
 
 
-def _render_systemd_user_unit(repo_root: Path, python_exe: str, port: int) -> str:
+def _render_systemd_user_unit(
+    repo_root: Path,
+    python_exe: str,
+    port: int,
+    backup_dir: Path | None = None,
+) -> str:
     script_path = (repo_root / "scripts" / "tag_clips.py").resolve()
+    b_arg = f" --backup-dir {backup_dir.expanduser().resolve()}" if backup_dir is not None else ""
     return (
         "[Unit]\n"
         "Description=Lindy Collection Multi-Topic Tagging Studio (LAN)\n"
@@ -249,7 +347,7 @@ def _render_systemd_user_unit(repo_root: Path, python_exe: str, port: int) -> st
         "[Service]\n"
         "Type=simple\n"
         f"WorkingDirectory={repo_root.resolve()}\n"
-        f"ExecStart={python_exe} {script_path} review --lan --port {port}\n"
+        f"ExecStart={python_exe} {script_path} review --lan --port {port}{b_arg}\n"
         "Restart=on-failure\n"
         "RestartSec=3\n\n"
         "[Install]\n"
@@ -261,7 +359,7 @@ def cmd_service(args: argparse.Namespace) -> int:
     unit_dir = Path.home() / ".config" / "systemd" / "user"
     unit_path = unit_dir / SYSTEMD_UNIT_NAME
     token = ensure_studio_token(args.db.parent, rotate=args.rotate_token)
-    unit_text = _render_systemd_user_unit(args.root_dir, sys.executable, args.port)
+    unit_text = _render_systemd_user_unit(args.root_dir, sys.executable, args.port, args.backup_dir)
 
     if args.action == "print":
         print(f"# Target path: {unit_path}\n")
@@ -316,7 +414,7 @@ def cmd_service(args: argparse.Namespace) -> int:
 def cmd_apply(args: argparse.Namespace) -> int:
     conn = open_workspace_db(args.db)
     try:
-        sync_workspace(conn, args.root_dir)
+        sync_workspace(conn, args.root_dir, backup_dir=args.backup_dir)
         res = apply_approved_proposals(
             conn,
             repo_root=args.root_dir,
@@ -345,6 +443,12 @@ def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--db", type=Path, default=DEFAULT_SQLITE_PATH, help=argparse.SUPPRESS)
     common.add_argument("--root-dir", type=Path, default=REPO_ROOT, help=argparse.SUPPRESS)
+    common.add_argument(
+        "--backup-dir",
+        type=Path,
+        default=None,
+        help="Optional local video backup directory (defaults to LINDY_BACKUP_DIR, ./backup, or main git worktree backup/)",
+    )
 
     parser = argparse.ArgumentParser(
         prog="scripts/tag_clips.py",
@@ -367,8 +471,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Netscape-format cookies.txt path for yt-dlp (defaults to ~/yt-cookies.txt if present)",
     )
     p_sync.add_argument("--no-cookies", action="store_true", help="Disable automatic ~/yt-cookies.txt detection")
+    p_sync.add_argument(
+        "--youtube-api-key",
+        default=None,
+        help="Optional YouTube Data API v3 key override (defaults to YOUTUBE_API_KEY env var if set)",
+    )
+    p_sync.add_argument(
+        "--no-youtube-api",
+        action="store_true",
+        help="Disable official YouTube Data API v3 batch lookup and force yt-dlp",
+    )
     p_sync.add_argument("--limit", type=int, default=0, help="Max YouTube descriptions to fetch (0 = all)")
-    p_sync.add_argument("--sleep", type=float, default=0.5, help="Delay in seconds between yt-dlp requests")
+    p_sync.add_argument("--sleep", type=float, default=2.0, help="Delay in seconds between yt-dlp requests (default: 2.0)")
 
     p_prop = sub.add_parser("propose", parents=[common], help="Generate proposals for a topic into SQLite")
     p_prop.add_argument("-t", "--topic", choices=TOPICS, default="people", help="Topic class to propose (default: people)")
@@ -413,6 +527,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Netscape-format cookies.txt path for server-side yt-dlp metadata calls (defaults to ~/yt-cookies.txt if present)",
     )
     p_rev.add_argument("--no-cookies", action="store_true", help="Disable automatic ~/yt-cookies.txt detection")
+    p_rev.add_argument(
+        "--youtube-api-key",
+        default=None,
+        help="Optional YouTube Data API v3 key for 📥 YT Desc button (defaults to YOUTUBE_API_KEY env var)",
+    )
+    p_rev.add_argument(
+        "--no-youtube-api",
+        action="store_true",
+        help="Disable official YouTube Data API v3 in Review Studio",
+    )
     p_rev.add_argument("--open", action="store_true", help="Open browser tab automatically (desktop only)")
 
     p_app = sub.add_parser("apply", parents=[common], help="Write approved tags, stubs, and review_status to repo")
@@ -444,6 +568,8 @@ def main(argv: list[str] | None = None) -> int:
     if not args.subcommand:
         args.event = None
         args.topic = None
+        if not hasattr(args, "backup_dir"):
+            args.backup_dir = None
         return cmd_status(args)
     dispatch = {
         "status": cmd_status,

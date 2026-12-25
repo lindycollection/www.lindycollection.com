@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 from typing import Any
 
+from scripts.tagging.db import resolve_backup_media_path
 from scripts.tagging.gemini import GeminiValidator
 from scripts.tagging.knowledge import KnowledgeStore, NICKNAME_EQUIV, normalize_ascii, slugify_id
 from scripts.tagging.topics import ProposalDraft
@@ -664,7 +665,7 @@ def propose_people_for_clip(
     if res["typo_warnings"]:
         signals["typo_warnings"] = res["typo_warnings"]
 
-    local_vid = (repo_root / clip_row["local_backup_relpath"]) if clip_row.get("local_backup_relpath") else None
+    local_vid = resolve_backup_media_path(clip_row.get("local_backup_relpath"), repo_root=repo_root)
     ev_title = (ks.catalog.get("events", {}).get(ev_id or "") or {}).get("title") if ev_id else None
 
     if gemini is not None:

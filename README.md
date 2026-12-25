@@ -89,12 +89,13 @@ To add a new original image, place the file in `_original_assets/` and run `./re
 Helper scripts in `scripts/` (powered by the shared library `scripts/clip_utils.py`) create clip pages in `_clips/` with auto-fetched metadata:
 
 - **Single Clip (`scripts/add_clip.py`)**:
+  *(Set `YOUTUBE_API_KEY`, save `youtube_api_key` in `~/.config/lindycollection/config.yaml`, or pass `--youtube-api-key` to fetch YouTube metadata via the official [YouTube Data API v3](https://developers.google.com/youtube/v3/getting-started) without `yt-dlp` scraping—see [`docs/LOCAL_TAGGING.md`](docs/LOCAL_TAGGING.md#how-to-get--save-a-free-youtube_api_key-youtube-data-api-v3) for setup steps. Falls back transparently to `yt-dlp` when unset.)*
   ```bash
   # Interactive mode:
   python3 scripts/add_clip.py
 
   # Or non-interactive with flags (including optional whole-clip person identification):
-  python3 scripts/add_clip.py "<VIDEO_URL_OR_ID>" \
+  YOUTUBE_API_KEY="..." python3 scripts/add_clip.py "<VIDEO_URL_OR_ID>" \
     --event <event_id> \
     --person <person_id> \
     --clip-type competition \
@@ -173,27 +174,30 @@ Each segment automatically:
 - Bidirectionally populates clip preview cards (with `⏱` time badges and descriptions) onto every tagged `people`, `aerials`, `routines`, `jazz`, `historical_clips`, `events`, `songs`, and `bands` page without duplicating clip IDs across files.
 
 - **Bulk Import YouTube Playlist(s) (`scripts/add_playlist.py`)**:
-  *(Note: quote URLs containing `&list=` in your shell so `&` is not interpreted as a background operator.)*
+  *(Note: quote URLs containing `&list=` in your shell so `&` is not interpreted as a background operator. When `YOUTUBE_API_KEY` is set, playlist items and upload dates are fetched in 50-video batches via official YouTube Data API v3.)*
   ```bash
   # Interactive mode (accepts one or more playlist URLs or IDs):
   python3 scripts/add_playlist.py "<PLAYLIST_URL_1>" "<PLAYLIST_URL_2>"
 
   # Non-interactive bulk import tagging an event (and optionally creating _events/<event_id>.md):
-  python3 scripts/add_playlist.py "<PLAYLIST_URL_1>" "<PLAYLIST_URL_2>" \
+  YOUTUBE_API_KEY="..." python3 scripts/add_playlist.py "<PLAYLIST_URL_1>" "<PLAYLIST_URL_2>" \
     --event <event_id> \
     --create-event \
     --clip-type competition \
     --yes
   ```
 
-- **Back Up Clip Videos (`scripts/backup_clips.py`)**:
-  *(For full-resolution stream merging and YouTube JS challenge solving without system `ffmpeg`/`deno`, install `pip install "yt-dlp[default,deno]" imageio-ffmpeg` in your virtual environment.)*
+- **Back Up Clip Videos & Local Preview Media Server (`scripts/backup_clips.py`)**:
+  *(Paces downloads with `15–45s` jitter and a `3M` rate cap, auto-discovers the main Git worktree's `backup/` directory or `LINDY_BACKUP_DIR`, and circuit-breaks immediately if YouTube signals a bot check or rate limit. For full-resolution stream merging and YouTube JS challenge solving without system `ffmpeg`/`deno`, install `pip install "yt-dlp[default,deno]" imageio-ffmpeg` in your virtual environment.)*
   ```bash
   # Audit clip frontmatter and check pending vs already-backed-up videos without downloading:
   python3 scripts/backup_clips.py --dry-run
 
-  # Download/resume backups of all published YouTube, playlist, and Instagram clips into ./backup/:
-  python3 scripts/backup_clips.py
+  # Download/resume backups of published clips in polite batches (e.g. 25 at a time):
+  python3 scripts/backup_clips.py --limit 25
+
+  # Serve local ./backup/ videos on 127.0.0.1:8765 so localhost:4000 (ghrocker) plays local HTML5 video instead of YouTube embeds:
+  python3 scripts/backup_clips.py --serve
   ```
 
 - **Triage & Tag Clip Topics Locally (`scripts/tag_clips.py`)**:

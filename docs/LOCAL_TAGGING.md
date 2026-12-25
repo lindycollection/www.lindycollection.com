@@ -46,14 +46,37 @@ python3 scripts/tag_clips.py status --event ilhc_2022
 ```
 
 ### Step 2: (Optional) Cache YouTube Descriptions (`sync --fetch-yt`)
-Many first-name-only competition titles (`ILHC 2019`–`2026`, `Camp Hollywood 2019`–`2026`) list full dancer names in the YouTube description. `sync --fetch-yt` (and the **`📥 YT Desc (15)`** button in the Review Studio) automatically uses `~/yt-cookies.txt` when present (or an explicit `--cookies PATH` / `YT_COOKIES_FILE` env var; pass `--no-cookies` to disable) and caches descriptions incrementally into SQLite (`Ctrl+C` safe; resumes where it left off):
+Many first-name-only competition titles (`ILHC 2019`–`2026`, `Camp Hollywood 2019`–`2026`) list full dancer names in the YouTube description.
+- **Recommended (`YOUTUBE_API_KEY`)**: When `YOUTUBE_API_KEY` is exported (or saved once in `~/.config/lindycollection/config.yaml` under `youtube_api_key`, or passed via `--youtube-api-key`), `sync --fetch-yt` and the Review Studio's **`📥 YT Desc (50 · API)`** button batch-fetch 50 videos per HTTP call via the official **YouTube Data API v3** with zero `yt-dlp` scraping or bot-flag risk.
+- **Fallback (`yt-dlp`)**: When no API key is configured, Review Studio displays a reminder banner (with an optional session key input) and falls back to polite `yt-dlp` pacing (`--sleep 2.0` default, opportunistically using `~/yt-cookies.txt` or `--cookies PATH`; pass `--no-cookies` to disable), circuit-breaking immediately if YouTube rate-limits the connection:
 
 ```bash
+# Official YouTube Data API v3 (50 videos/request, 0 scraping):
+YOUTUBE_API_KEY="..." python3 scripts/tag_clips.py sync --event ilhc_2022 --fetch-yt
+
+# Or polite yt-dlp fallback:
 source ../lcvenv/bin/activate
 python3 scripts/tag_clips.py sync --event ilhc_2022 --fetch-yt
-# Or specify an explicit Netscape cookies file:
-python3 scripts/tag_clips.py sync --event ilhc_2022 --fetch-yt --cookies ~/yt-cookies.txt
 ```
+
+#### How to Get & Save a Free `YOUTUBE_API_KEY` (YouTube Data API v3)
+YouTube Data API v3 includes a **free 10,000-unit daily quota** (`videos.list` and `playlistItems.list` cost **1 unit per 50 videos**, enough for ~500,000 video lookups/day with no billing charge):
+
+1. **Create or select a project** in the [Google Cloud Console](https://console.cloud.google.com/) (see the official [YouTube Data API v3 Getting Started guide](https://developers.google.com/youtube/v3/getting-started)).
+2. **Enable the API**: Open [YouTube Data API v3 in the Google Cloud API Library](https://console.cloud.google.com/apis/library/youtube.googleapis.com) and click **Enable**.
+3. **Create & restrict an API key**:
+   - Open [APIs & Services → Credentials](https://console.cloud.google.com/apis/credentials) and click **+ Create Credentials → API key**.
+   - Click **Edit API key** (or **Restrict key**), scroll to **API restrictions**, select **Restrict key**, check **YouTube Data API v3**, and click **Save**.
+4. **Save the key once on your machine** so `tag_clips.py`, Review Studio (including the `systemd --user` LAN service), `add_clip.py`, and `add_playlist.py` all pick it up automatically across terminals and Git worktrees:
+   ```bash
+   mkdir -p ~/.config/lindycollection
+   chmod 700 ~/.config/lindycollection
+   cat > ~/.config/lindycollection/config.yaml <<'EOF'
+   youtube_api_key: "AIzaSyYOUR_KEY_HERE"
+   EOF
+   chmod 600 ~/.config/lindycollection/config.yaml
+   ```
+   *(Official references: [Getting Started](https://developers.google.com/youtube/v3/getting-started) · [videos.list Reference](https://developers.google.com/youtube/v3/docs/videos/list) · [Quota Calculator](https://developers.google.com/youtube/v3/determine_quota_cost))*
 
 ### Step 3: Generate Topic Proposals (`propose`)
 Run any topic (`people`, `music`, `aerials`, `jazz`, `routines`, `historical_clips`, `events`) at your desired escalation rung. Re-running `propose` never overwrites proposals you have already accepted, edited, or rejected in SQLite:
@@ -79,10 +102,12 @@ GEMINI_API_KEY="..." python3 scripts/tag_clips.py propose --topic music --event 
 ```
 
 ### Step 4: Review in the Browser Studio (`review`)
-Launch the local Review Studio (`http://127.0.0.1:8765`), which reads/writes directly to `.tagging/workspace.sqlite3`. Whenever a clip has a backed-up video in `./backup/`, the docked player streams it directly via an **HTML5 `<video>` HTTP byte-range stream** (avoiding browser third-party YouTube iframe cookie prompts) with a **`💾 Local ⇄ YT`** toggle and automatic fallback to **YouTube IFrame API (`YT.Player`)** embeds for clips not in `./backup/` (or containers unsupported by the client browser):
+Launch the local Review Studio (`http://127.0.0.1:8765`), which reads/writes directly to `.tagging/workspace.sqlite3`. Whenever a clip has a backed-up video in `./backup/` (automatically discovered across Git worktrees, `LINDY_BACKUP_DIR`, or `--backup-dir PATH`), the docked player streams it directly via an **HTML5 `<video>` HTTP byte-range stream** (avoiding browser third-party YouTube iframe cookie/bot prompts and lazy-loading `youtube.com/iframe_api` only when needed) with a **`💾 Local ⇄ YT`** toggle. While Review Studio (or `python3 scripts/backup_clips.py --serve`) is running on `127.0.0.1:8765`, local Jekyll previews at `http://localhost:4000` (clip pages, Segment Editor, Routine Sync Calibrator, and Synchronized Practice) also automatically play backed-up videos locally via `assets/js/local-backup-player.js`:
 
 ```bash
 python3 scripts/tag_clips.py review --topic people --event ilhc_2022 --open
+# Or point explicitly to a shared backup folder on another drive:
+python3 scripts/tag_clips.py review --backup-dir /path/to/backup --topic people
 ```
 
 - **Switch Topics Live**: Click `🧑 People`, `🎵 Music`, `🤸 Aerials`, `🎷 Solo Jazz`, `📋 Routines`, `🎞️ Historical Clips`, or `📅 Events` in the top bar at any time—including browsing `Unreviewed Clips` or `◐ Partial Clips` directly for manual tagging.

@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 import sys
+import time
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -41,6 +42,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-t", "--clip-type", choices=VALID_CLIP_TYPES, default=None)
     parser.add_argument("--id-prefix", default=None, help="Optional prefix for generated clip_id filenames")
     parser.add_argument("-m", "--meta", action="append", default=[], metavar="KEY=VALUE")
+    parser.add_argument(
+        "--youtube-api-key",
+        default=None,
+        help="Optional YouTube Data API v3 key override (defaults to YOUTUBE_API_KEY env var if set)",
+    )
+    parser.add_argument(
+        "--no-youtube-api",
+        action="store_true",
+        help="Disable official YouTube Data API v3 lookup and force yt-dlp",
+    )
+    parser.add_argument(
+        "--sleep",
+        type=float,
+        default=1.0,
+        help="Seconds to sleep between per-video yt-dlp metadata lookups when Data API v3 is not used (default: 1.0)",
+    )
+    parser.add_argument("--no-sleep", action="store_true", help="Disable delay between per-video yt-dlp lookups")
     parser.add_argument("-n", "--dry-run", action="store_true", help="Preview clips without writing files")
     parser.add_argument("-y", "--yes", action="store_true", help="Run non-interactively")
     parser.add_argument("--root-dir", type=Path, default=REPO_ROOT, help=argparse.SUPPRESS)
@@ -57,10 +75,25 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("At least one YouTube playlist URL or ID is required.")
 
         normalized_urls = [normalize_playlist_url(raw) for raw in raw_playlists]
-        playlists_data = [fetch_playlist_videos(url) for url in normalized_urls]
+        playlists_data = [
+            fetch_playlist_videos(
+                url,
+                youtube_api_key=args.youtube_api_key,
+                use_youtube_api=not args.no_youtube_api,
+            )
+            for url in normalized_urls
+        ]
     except (ValueError, RuntimeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
+
+    from clip_utils import resolve_youtube_api_key
+
+    if not args.no_youtube_api and not resolve_youtube_api_key(args.youtube_api_key):
+        print(
+            "Tip: YOUTUBE_API_KEY is not set — set YOUTUBE_API_KEY or ~/.config/lindycollection/config.yaml "
+            "(https://developers.google.com/youtube/v3/getting-started) to import playlists via official YouTube Data API v3 without yt-dlp scraping."
+        )
 
     for playlist_title, videos in playlists_data:
         print(f"Playlist: {playlist_title} ({len(videos)} playable video(s))")
@@ -85,9 +118,17 @@ def main(argv: list[str] | None = None) -> int:
     created_ids: list[str] = []
     skipped = 0
     unavailable_skipped = 0
+    sleep_sec = 0.0 if args.no_sleep else max(0.0, args.sleep)
+    ydl_calls_made = 0
+    rate_limit_tripped = False
 
-    with create_video_ydl() as video_ydl:
+    from contextlib import ExitStack
+
+    with ExitStack() as stack:
+        video_ydl = None
         for playlist_idx, (playlist_title, videos) in enumerate(playlists_data, 1):
+            if rate_limit_tripped:
+                break
             if len(playlists_data) > 1:
                 print(f"\n--- Importing Playlist {playlist_idx}/{len(playlists_data)}: {playlist_title} ---")
             for idx, video in enumerate(videos, 1):
@@ -97,7 +138,36 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"[{idx}/{len(videos)}] Skipping {youtube_id} ({video['title']}): already in _clips/")
                     continue
 
-                details = fetch_clip_metadata(youtube_id, ydl=video_ydl)
+                if video.get("title") and video["title"] != youtube_id and video.get("upload_date"):
+                    # Already populated in batch via YouTube Data API v3 playlistItems.list — 0 extra requests needed!
+                    details: dict[str, str] = {
+                        "platform": "youtube",
+                        "youtube_id": youtube_id,
+                        "title": video["title"],
+                        "upload_date": video["upload_date"],
+                    }
+                else:
+                    if video_ydl is None:
+                        video_ydl = stack.enter_context(create_video_ydl())
+                    if ydl_calls_made > 0 and sleep_sec > 0:
+                        time.sleep(sleep_sec)
+                    details = fetch_clip_metadata(
+                        youtube_id,
+                        ydl=video_ydl,
+                        youtube_api_key=args.youtube_api_key,
+                        use_youtube_api=not args.no_youtube_api,
+                    )
+                    ydl_calls_made += 1
+
+                if details.get("rate_limited"):
+                    rate_limit_tripped = True
+                    print(
+                        f"Circuit breaker tripped: YouTube rate-limited metadata lookup on {youtube_id}. "
+                        "Stopping remaining playlist lookups to avoid extending IP cooldown "
+                        "(tip: set YOUTUBE_API_KEY to import playlists via official YouTube Data API v3).",
+                        file=sys.stderr,
+                    )
+                    break
                 if details.get("unavailable"):
                     unavailable_skipped += 1
                     print(f"[{idx}/{len(videos)}] Skipping unavailable video {youtube_id}: {details['unavailable']}")
@@ -132,7 +202,7 @@ def main(argv: list[str] | None = None) -> int:
         f"\nDone: {len(created_ids)} clip(s) added across {len(playlists_data)} playlist(s), "
         f"{skipped} existing skipped{unavail_note}."
     )
-    return 0
+    return 1 if rate_limit_tripped else 0
 
 
 if __name__ == "__main__":

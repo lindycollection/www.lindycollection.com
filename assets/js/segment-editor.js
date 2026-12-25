@@ -870,9 +870,16 @@
         if (typeof prevReady === "function") prevReady();
         if (state.pendingVideoId && !state.ytPlayer) instantiateSegYtPlayer(state.pendingVideoId, state.pendingStartSec);
       };
-      if (!document.querySelector('script[src*="youtube.com/iframe_api"]')) {
+      if (!document.querySelector('script[src*="youtube.com/iframe_api"]') && !document.querySelector('script[src*="local-backup-player.js"]')) {
+        var locHost = String((typeof window !== "undefined" && window.location && window.location.hostname) || "");
+        var useLocal = (locHost === "localhost" || locHost === "127.0.0.1" || locHost === "[::1]");
+        try {
+          var ov = typeof window !== "undefined" && window.localStorage && window.localStorage.getItem("lc_local_backup_server");
+          if (ov && !/^(0|off|false|none)$/i.test(ov)) useLocal = true;
+          else if (ov && /^(0|off|false|none)$/i.test(ov)) useLocal = false;
+        } catch (e) {}
         var tag = document.createElement("script");
-        tag.src = "https://www.youtube.com/iframe_api";
+        tag.src = useLocal ? "/assets/js/local-backup-player.js" : "https://www.youtube.com/iframe_api";
         document.head.appendChild(tag);
       }
     }
