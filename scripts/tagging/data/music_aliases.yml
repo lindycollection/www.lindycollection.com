@@ -1,17 +1,40 @@
 schema_version: 1
 song_aliases:
+  a zoot suit for my sunday gal: a_zoot_suit_for_my_sunday_gal
   aint misbehavin: aint_misbehavin
+  air mail special: air_mail_special
   all gods chillun got rhythm: all_gods_chillun_got_rhythm
   all of me: all_of_me
   big apple contest: big_apple_contest
   boo wah boo wah: boo_wah_boo_wah
+  cadillac boogie: cadillac_boogie
+  camp hollywood special: camp_hollywood_special
   christopher columbus: christopher_columbus
+  circus in rhythm: circus_in_rhythm
+  cottontail: cottontail
   dinah: dinah
   doggin around: doggin_around
   doin the jive: doin_the_jive
+  down south camp meetin: down_south_camp_meetin
+  easy street: easy_street
   geechy joe: geechy_joe
+  good enough for granddad: good_enough_for_granddad
+  good rockin tonight: good_rockin_tonight
+  harlem camp meeting: harlem_camp_meeting
+  have mercy baby: have_mercy_baby
+  hellzapoppin jam: hellzapoppin_jam
+  hellzapoppin lindy hop sequence: hellzapoppin_lindy_hop_sequence
+  honeysuckle rose: honeysuckle_rose
+  hotcha razz ma tazz: hotcha_razz_ma_tazz
+  how do song and dance man: how_do_song_and_dance_man
+  i love a parade: i_love_a_parade
+  im a shy guy: im_a_shy_guy
   it aint necessarily so: it_aint_necessarily_so
+  jitter bug: jitter_bug
   jive at five: jive_at_five
+  johnson rag: jumpin_at_the_woodside
+  jumpin at the woodside: jumpin_at_the_woodside
+  lets scuffle: lets_scuffle
   long about midnight: long_about_midnight
   lumby: lumby
   minnie the moocher: minnie_the_moocher
@@ -19,16 +42,35 @@ song_aliases:
   my my aint that something: my_my_aint_that_something
   one oclock jump: one_oclock_jump
   rhythm cone: rhythm_cone
+  rhythm in a riff: rhythm_in_a_riff
+  rockin in rhythm: rockin_in_rhythm
+  see dat hat see dose shoes mr sippy the old mill pond: see_dat_hat_see_dose_shoes_mr_sippy_the_old_mill_pond
   shake that thing: shake_that_thing
+  shine: shine
+  shorty george: shorty_george
   st louis blues: st_louis_blues
   stompin at the savoy: stompin_at_the_savoy
   stormy weather: stormy_weather
+  struttin with kate: struttin_with_kate
   sweet georgia brown: sweet_georgia_brown
   sweet sue just you: sweet_sue_just_you
+  swing time in the rockies: swing_time_in_the_rockies
+  take the a train: take_the_a_train
   tap tap tap: tap_tap_tap
+  the frim fram sauce: the_frim_fram_sauce
+  the joint is jumpin: the_joint_is_jumpin
   the jumpin jive: the_jumpin_jive
+  the lady with the fan: the_lady_with_the_fan
   tickle toe: tickle_toe
+  unlucky woman: unlucky_woman
+  we the cats shall hep ya: we_the_cats_shall_hep_ya
+  zaz zuh zaz: zaz_zuh_zaz
 performer_aliases:
+  ben webster: ben_webster
+  bill bojangles robinson: bill_bojangles_robinson
+  bill elliott swing orchestra: bill_elliott_swing_orchestra
+  billy eckstine: billy_eckstine
+  billy eckstine his orchestra: billy_eckstine_and_his_orchestra
   cab calloway: cab_calloway_and_his_orchestra
   cab calloway and his cotton club orchestra: cab_calloway_and_his_orchestra
   cab calloway and his orchestra: cab_calloway_and_his_orchestra
@@ -37,22 +79,46 @@ performer_aliases:
   charlie barnet: charlie_barnet
   charlie barnet and his orchestra: charlie_barnet_and_his_orchestra
   chick webb and his orchestra: chick_webb_and_his_orchestra
+  chick webb his orchestra: chick_webb_and_his_orchestra
   cincinnati pops orchestra: cincinnati_pops_orchestra
   count basie: count_basie
   count basie his orchestra: count_basie_and_his_orchestra
+  dorothy dandridge: dorothy_dandridge
+  duke ellington his orchestra: duke_ellington_and_his_orchestra
   ella fitzgerald: ella_fitzgerald
   eyal vilner big band: eyal_vilner_big_band
+  fats waller: fats_waller
+  fats waller and his rhythm: fats_waller_and_his_rhythm
   harlem kiddies: harlem_kiddies
   ivie anderson: ivie_anderson
+  jimmy liggins his drops of joy: jimmy_liggins_and_his_drops_of_joy
+  lena horne: lena_horne
   louis armstrong: louis_armstrong
-  ray bloch and his orchestra: ray_bloch_and_his_orchestra
+  louis armstrong his orchestra: louis_armstrong_and_his_orchestra
+  marion taps miller: marion_taps_miller
+  nat king cole: nat_king_cole
+  nat king cole trio: nat_king_cole_trio
+  paul white: paul_white
+  pete johnson: pete_johnson
+  ray bloch and his orchestra: count_basie_and_his_orchestra
+  squirrel nut zippers: squirrel_nut_zippers
+  ted fio rito his orchestra: ted_fio_rito_and_his_orchestra
+  teddy wilson his orchestra: teddy_wilson_and_his_orchestra
   the careless lovers: the_careless_lovers
   the crinoline choir: the_crinoline_choir
+  the delta rhythm boys: the_delta_rhythm_boys
+  the dominoes: the_dominoes
   the four vagabonds: the_four_vagabonds
   the solomon douglas swingtet: the_solomon_douglas_swingtet
   vince giordano the nighthawks: vince_giordano_and_the_nighthawks
   wycliffe gordon: wycliffe_gordon
+  wynonie harris: wynonie_harris
 performer_kinds:
+  ben_webster: people
+  bill_bojangles_robinson: people
+  bill_elliott_swing_orchestra: bands
+  billy_eckstine: people
+  billy_eckstine_and_his_orchestra: bands
   cab_calloway: people
   cab_calloway_and_his_orchestra: bands
   cab_calloway_orchestra: bands
@@ -62,65 +128,142 @@ performer_kinds:
   cincinnati_pops_orchestra: bands
   count_basie: people
   count_basie_and_his_orchestra: bands
+  dorothy_dandridge: people
+  duke_ellington_and_his_orchestra: bands
   ella_fitzgerald: people
   eyal_vilner_big_band: bands
+  fats_waller: people
+  fats_waller_and_his_rhythm: bands
   harlem_kiddies: bands
   ivie_anderson: people
+  jimmy_liggins_and_his_drops_of_joy: bands
+  lena_horne: people
   louis_armstrong: people
+  louis_armstrong_and_his_orchestra: bands
+  marion_taps_miller: people
+  nat_king_cole: people
+  nat_king_cole_trio: bands
+  paul_white: people
+  pete_johnson: people
   ray_bloch_and_his_orchestra: bands
+  squirrel_nut_zippers: bands
+  ted_fio_rito_and_his_orchestra: bands
+  teddy_wilson_and_his_orchestra: bands
   the_careless_lovers: bands
   the_crinoline_choir: bands
+  the_delta_rhythm_boys: bands
+  the_dominoes: bands
   the_four_vagabonds: bands
   the_solomon_douglas_swingtet: bands
   vince_giordano_and_the_nighthawks: bands
   wycliffe_gordon: people
+  wynonie_harris: people
 display_names:
+  a_zoot_suit_for_my_sunday_gal: A Zoot Suit (For My Sunday Gal)
   aint_misbehavin: Ain't Misbehavin
+  air_mail_special: Air Mail Special
   all_gods_chillun_got_rhythm: All God's Chillun Got Rhythm
   all_of_me: All of Me
+  ben_webster: Ben Webster
   big_apple_contest: Big Apple Contest
+  bill_bojangles_robinson: Bill "Bojangles" Robinson
+  bill_elliott_swing_orchestra: Bill Elliott Swing Orchestra
+  billy_eckstine: Billy Eckstine
+  billy_eckstine_and_his_orchestra: Billy Eckstine & His Orchestra
   boo_wah_boo_wah: Boo-Wah Boo-Wah
   cab_calloway: Cab Calloway
   cab_calloway_and_his_orchestra: Cab Calloway and His Orchestra
   cab_calloway_orchestra: Cab Calloway Orchestra
+  cadillac_boogie: Cadillac Boogie
+  camp_hollywood_special: Camp Hollywood Special
   charlie_barnet: Charlie Barnet
   charlie_barnet_and_his_orchestra: Charlie Barnet and His Orchestra
-  chick_webb_and_his_orchestra: Chick Webb and His Orchestra
+  chick_webb_and_his_orchestra: Chick Webb & His Orchestra
   christopher_columbus: Christopher Columbus
   cincinnati_pops_orchestra: Cincinnati Pops Orchestra
+  circus_in_rhythm: Circus in Rhythm
+  cottontail: Cottontail
   count_basie: Count Basie
   count_basie_and_his_orchestra: Count Basie & His Orchestra
   dinah: Dinah
   doggin_around: Doggin' Around
   doin_the_jive: Doin' the Jive
+  dorothy_dandridge: Dorothy Dandridge
+  down_south_camp_meetin: Down South Camp Meetin
+  duke_ellington_and_his_orchestra: Duke Ellington & His Orchestra
+  easy_street: Easy Street
   ella_fitzgerald: Ella Fitzgerald
   eyal_vilner_big_band: Eyal Vilner Big Band
+  fats_waller: Fats Waller
+  fats_waller_and_his_rhythm: Fats Waller and His Rhythm
   geechy_joe: Geechy Joe
+  good_enough_for_granddad: Good Enough for Granddad
+  good_rockin_tonight: Good Rockin' Tonight
+  harlem_camp_meeting: Harlem Camp Meeting
   harlem_kiddies: Harlem Kiddies
+  have_mercy_baby: Have Mercy Baby
+  hellzapoppin_jam: Hellzapoppin' Jam
+  hellzapoppin_lindy_hop_sequence: Hellzapoppin' (Lindy Hop Sequence)
+  honeysuckle_rose: Honeysuckle Rose
+  hotcha_razz_ma_tazz: Hotcha Razz-Ma-Tazz
+  how_do_song_and_dance_man: How Do! (Song and Dance Man)
+  i_love_a_parade: I Love a Parade
+  im_a_shy_guy: I'm a Shy Guy
   it_aint_necessarily_so: It Ain't Necessarily So
   ivie_anderson: Ivie Anderson
+  jimmy_liggins_and_his_drops_of_joy: Jimmy Liggins & His Drops of Joy
+  jitter_bug: Jitter Bug
   jive_at_five: Jive at Five
+  jumpin_at_the_woodside: Jumpin at the Woodside
+  lena_horne: Lena Horne
+  lets_scuffle: Let's Scuffle
   long_about_midnight: Long About Midnight
   louis_armstrong: Louis Armstrong
+  louis_armstrong_and_his_orchestra: Louis Armstrong & His Orchestra
   lumby: Lumby
+  marion_taps_miller: Marion "Taps" Miller
   minnie_the_moocher: Minnie the Moocher
   murder_he_says: Murder, He Says
   my_my_aint_that_something: My, My, Ain't That Something
+  nat_king_cole: Nat King Cole
+  nat_king_cole_trio: Nat King Cole Trio
   one_oclock_jump: One O'Clock Jump
+  paul_white: Paul White
+  pete_johnson: Pete Johnson
   ray_bloch_and_his_orchestra: Ray Bloch and His Orchestra
   rhythm_cone: Rhythm Cone
+  rhythm_in_a_riff: Rhythm in a Riff
+  rockin_in_rhythm: Rockin' in Rhythm
+  see_dat_hat_see_dose_shoes_mr_sippy_the_old_mill_pond: See Dat Hat, See Dose Shoes / Mr. Sippy (The Old Mill Pond)
   shake_that_thing: Shake That Thing
+  shine: Shine
+  shorty_george: Shorty George
+  squirrel_nut_zippers: Squirrel Nut Zippers
   st_louis_blues: St. Louis Blues
   stompin_at_the_savoy: Stompin' at the Savoy
   stormy_weather: Stormy Weather
+  struttin_with_kate: Struttin' With Kate
   sweet_georgia_brown: Sweet Georgia Brown
   sweet_sue_just_you: Sweet Sue, Just You
+  swing_time_in_the_rockies: Swing Time in the Rockies
+  take_the_a_train: Take the 'A' Train
   tap_tap_tap: Tap Tap Tap
+  ted_fio_rito_and_his_orchestra: Ted Fio Rito & His Orchestra
+  teddy_wilson_and_his_orchestra: Teddy Wilson & His Orchestra
   the_careless_lovers: The Careless Lovers
   the_crinoline_choir: The Crinoline Choir
+  the_delta_rhythm_boys: The Delta Rhythm Boys
+  the_dominoes: The Dominoes
   the_four_vagabonds: The Four Vagabonds
+  the_frim_fram_sauce: The Frim Fram Sauce
+  the_joint_is_jumpin: The Joint Is Jumpin
   the_jumpin_jive: The Jumpin' Jive
+  the_lady_with_the_fan: The Lady with the Fan
   the_solomon_douglas_swingtet: The Solomon Douglas Swingtet
   tickle_toe: Tickle Toe
+  unlucky_woman: Unlucky Woman
   vince_giordano_and_the_nighthawks: Vince Giordano & The Nighthawks
+  we_the_cats_shall_hep_ya: We the Cats Shall Hep Ya
   wycliffe_gordon: Wycliffe Gordon
+  wynonie_harris: Wynonie Harris
+  zaz_zuh_zaz: Zaz Zuh Zaz

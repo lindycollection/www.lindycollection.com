@@ -17,6 +17,14 @@ segments:
   people:
   - frankie_manning
   - catrine_ljunggren
+- id: tickle_toe_1
+  start_time: "0:30"
+  end_time: "3:03"
+  song: tickle_toe
+  performers:
+  - count_basie_and_his_orchestra
+review_status:
+  music: partial
 ---
 
 Al Minns and Frankie dancing at the Swedish Swing Society at the beginning of the revival.
