@@ -1,0 +1,171 @@
+beats_per_bar: 8
+bars_per_phrase: 4
+sections:
+- id: chorus_1
+  title: Chorus 1
+  bars:
+  - Fall Off the Log
+  - beats: 8
+    splits:
+    - move: Scoot around
+      beats: 2
+    - move: Lowdown
+      beats: 6
+      jazz: lowdown
+      note: LRL
+  - Fall Off the Log
+  - beats: 8
+    splits:
+    - move: Scoot Around
+      beats: 2
+    - move: Lowdown
+      beats: 6
+      jazz: lowdown
+      note: LRL
+  - beats: 8
+    splits:
+    - move: Shoe Shine
+      beats: 4
+      jazz: shoe_shine
+      note: L Shoe
+    - move: Claps
+      beats: 4
+      note: R Forward
+  - Boogie Forward
+  - beats: 8
+    splits:
+    - move: Shoe Shine
+      beats: 4
+      jazz: shoe_shine
+      note: L Shoe
+    - move: Claps
+      beats: 4
+      note: R Forward
+  - Boogie Forward
+  - Apple Jacks
+  - Apple Jacks
+  - Rocks
+  - Drunken Sailor
+  - move: Shorty George
+    jazz: shorty_george
+    note: Can be switched with Boogie Back below
+  - move: Boogie Back
+    jazz: boogie_back
+    note: Can be switched with Shorty George above
+  - Shorty George
+  - T.O.B.A Break
+  - Knee Slaps
+  - Crossovers with hold
+  - Suzie Q
+  - Reverse Break
+  - Mess Around
+  - beats: 8
+    splits:
+    - move: Fall Off the Log
+      beats: 4
+      jazz: fall-off-the-log
+    - move: Black Bottom
+      beats: 4
+      jazz: black_bottom
+  - Eagle Slide
+  - Boogie Drop
+  - Mambo Step
+  - Mambo Step
+  - move: Paddle Turn
+    jazz: paddle_turn
+    note: 4 Corners
+  - beats: 8
+    splits:
+    - move: Fall Off the Log
+      beats: 4
+      jazz: fall-off-the-log
+    - move: Hop Back on Right
+      beats: 4
+  - move: Truckin'
+    jazz: truckin
+    note: Start Left
+  - Truckin'
+  - Hop Back Right
+  - Heel Digs
+  - Struttin'
+  - Struttin'
+  - Box Step
+  - Box Step
+  - Box Step
+  - Box Step
+  - Box Step
+  - Box Step
+  - Bumps
+  - Bumps
+  - Bumps
+  - Bumps
+  - Knee Slaps
+  - Knee Slaps
+  - Knee Slaps
+  - Knee Slaps
+- id: chorus_2
+  title: Chorus 2
+  bars:
+  - Fall Off the Log
+  - beats: 8
+    splits:
+    - move: Scoot around
+      beats: 2
+    - move: Lowdown
+      beats: 6
+      jazz: lowdown
+      note: LRL
+  - Fall Off the Log
+  - beats: 8
+    splits:
+    - move: Scoot Around
+      beats: 2
+    - move: Lowdown
+      beats: 6
+      jazz: lowdown
+      note: LRL
+  - beats: 8
+    splits:
+    - move: Shoe Shine
+      beats: 4
+      jazz: shoe_shine
+      note: L Shoe
+    - move: Claps
+      beats: 4
+      note: R Forward
+  - Boogie Forward
+  - beats: 8
+    splits:
+    - move: Shoe Shine
+      beats: 4
+      jazz: shoe_shine
+      note: L Shoe
+    - move: Claps
+      beats: 4
+      note: R Forward
+  - Boogie Forward
+  - Apple Jacks
+  - Apple Jacks
+  - Rocks
+  - Drunken Sailor
+  - move: Shorty George
+    jazz: shorty_george
+    note: Can be switched with Boogie Back below
+  - move: Boogie Back
+    jazz: boogie_back
+    note: Can be switched with Shorty George above
+  - Shorty George
+  - T.O.B.A Break
+  - Knee Slaps
+  - Crossovers with hold
+  - Suzie Q
+  - Reverse Break
+  - Mess Around
+  - beats: 8
+    splits:
+    - move: Fall Off the Log
+      beats: 4
+      jazz: fall-off-the-log
+    - move: Black Bottom
+      beats: 4
+      jazz: black_bottom
