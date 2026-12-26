@@ -1001,9 +1001,22 @@
 
     html.push('<div class="routine-viz__scroll-area" data-role="karaoke-scroll">');
 
+    var seenSecAnchors = {};
     for (var sIdx = 0; sIdx < normalized.sections.length; sIdx++) {
       var sec = normalized.sections[sIdx];
-      html.push('<div class="routine-viz__section" data-section-idx="' + sIdx + '">');
+      var secIdAttr = "";
+      if (sec.title || normalized.sections.length > 1) {
+        var rawSecSlug = slugify(sec.id || sec.title || ("section_" + (sIdx + 1)), "_") || ("section_" + (sIdx + 1));
+        var uniqueSecSlug = rawSecSlug;
+        var dupIdx = 2;
+        while (Object.prototype.hasOwnProperty.call(seenSecAnchors, uniqueSecSlug)) {
+          uniqueSecSlug = rawSecSlug + "_" + dupIdx;
+          dupIdx += 1;
+        }
+        seenSecAnchors[uniqueSecSlug] = true;
+        secIdAttr = ' id="choreography-' + escapeHtml(uniqueSecSlug) + '"';
+      }
+      html.push('<div class="routine-viz__section"' + secIdAttr + ' data-section-idx="' + sIdx + '">');
       if (sec.title || isKaraoke) {
         html.push('<div class="routine-viz__section-head">');
         html.push('<h3 class="routine-viz__section-title">' + escapeHtml(sec.title || "Routine") + '</h3>');
@@ -1329,7 +1342,7 @@
       var nextSearch = search
         .replace(/([?&])practice=(?:1|true)&?/gi, "$1")
         .replace(/[?&]$/, "");
-      var nextHash = hash === "#practice" ? "" : hash;
+      var nextHash = isPracticeHash(hash) ? "" : hash;
       if (nextSearch !== search || nextHash !== hash) {
         root.history.replaceState(null, "", root.location.pathname + nextSearch + nextHash);
       }
@@ -1691,6 +1704,12 @@
       }
     }
 
+    function onHashChange() {
+      if (stageEl && !isPracticeMode && root.location && isPracticeHash(root.location.hash)) {
+        enterPracticeMode({ fromUserGesture: false });
+      }
+    }
+
     if (typeof document !== "undefined") {
       document.addEventListener("lindy:segment-cleared", clearLoopHighlights);
       if (stageEl) {
@@ -1700,6 +1719,7 @@
         document.addEventListener("webkitfullscreenchange", onFullscreenChange);
         if (typeof root.addEventListener === "function") {
           root.addEventListener("resize", onWindowResize);
+          root.addEventListener("hashchange", onHashChange);
         }
       }
     }
@@ -2072,6 +2092,7 @@
             document.removeEventListener("webkitfullscreenchange", onFullscreenChange);
             if (typeof root.removeEventListener === "function") {
               root.removeEventListener("resize", onWindowResize);
+              root.removeEventListener("hashchange", onHashChange);
             }
           }
         }
@@ -2102,13 +2123,17 @@
     });
   }
 
+  function isPracticeHash(hash) {
+    return /^#(?:practice|practice-mode|synchronized-practice)$/i.test(String(hash || ""));
+  }
+
   function hasPracticeUrlFlag() {
     if (!root.location) {
       return false;
     }
     var search = String(root.location.search || "");
     var hash = String(root.location.hash || "");
-    return /[?&]practice=(?:1|true)\b/i.test(search) || hash === "#practice";
+    return /[?&]practice=(?:1|true)\b/i.test(search) || isPracticeHash(hash);
   }
 
   function autoHydratePageCharts() {
@@ -2183,6 +2208,8 @@
     renderChartHTML: renderChartHTML,
     mountKaraokeController: mountKaraokeController,
     mountReferenceInteractions: mountReferenceInteractions,
+    isPracticeHash: isPracticeHash,
+    hasPracticeUrlFlag: hasPracticeUrlFlag,
     autoHydratePageCharts: autoHydratePageCharts
   };
 })(typeof window !== "undefined" ? window : globalThis);

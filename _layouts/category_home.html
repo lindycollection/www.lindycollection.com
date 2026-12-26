@@ -35,15 +35,60 @@ layout: compress
             {% include clip_view.html clips=page.clips %}
           {% endif %}
 
+          {% assign collection_posts = site[page.collection] %}
+          {% if page.filter_historical_figure %}
+            {% assign collection_posts = collection_posts | where: "historical_figure", true %}
+          {% endif %}
+
+          {% assign fcat_target = nil %}
+          {% if page.filter_category and page.collection == 'people' %}
+            {% assign fcat_target = page.filter_category | downcase | strip %}
+          {% endif %}
+          {% assign default_person_cats = "dancer" | split: "," %}
+          {% capture sort_rows -%}
+            {%- for post in collection_posts -%}
+              {%- assign cp_stem = post.path | split: "/" | last | replace: ".md", "" -%}
+              {%- assign cp_key = page.collection | append: "/" | append: cp_stem -%}
+              {%- assign cp_ent = nil -%}
+              {%- if site.data.entity_index -%}
+                {%- assign cp_ent = site.data.entity_index[cp_key] -%}
+              {%- endif -%}
+              {%- assign cp_include = true -%}
+              {%- if fcat_target -%}
+                {%- assign cp_cats = default_person_cats -%}
+                {%- if cp_ent and cp_ent.categories -%}
+                  {%- assign cp_cats = cp_ent.categories -%}
+                {%- endif -%}
+                {%- unless cp_cats contains fcat_target -%}
+                  {%- assign cp_include = false -%}
+                {%- endunless -%}
+              {%- endif -%}
+              {%- if cp_include -%}
+                {%- if cp_ent and cp_ent.sort_rank -%}
+                  {%- assign cp_sort_key = "0:" | append: cp_ent.sort_rank -%}
+                {%- else -%}
+                  {%- assign cp_fb_clips = 0 -%}
+                  {%- if post.clips -%}
+                    {%- assign cp_fb_clips = post.clips | size -%}
+                  {%- endif -%}
+                  {%- assign cp_fb_inv = 999999 | minus: cp_fb_clips -%}
+                  {%- assign cp_fb_title = post.title | default: cp_stem | strip_newlines | downcase | replace: "|", " " | replace: ";", " " | strip -%}
+                  {%- assign cp_sort_key = "1:" | append: cp_fb_inv | append: ":" | append: cp_fb_title | append: ":" | append: cp_stem -%}
+                {%- endif -%}
+                {{- cp_sort_key -}}|{{- forloop.index0 -}};
+              {%- endif -%}
+            {%- endfor -%}
+          {%- endcapture %}
+          {% assign sorted_rows = sort_rows | split: ";" | sort %}
+
+          {% if page.collection == 'routines' %}
+            {% include routine_highlights.html sorted_rows=sorted_rows collection_posts=collection_posts %}
+          {% endif %}
+
           {% include action_sidebar.html %}
 
           <section class="blog">
             <div class="container">
-              {% assign collection_posts = site[page.collection] %}
-              {% if page.filter_historical_figure %}
-                {% assign collection_posts = collection_posts | where: "historical_figure", true %}
-              {% endif %}
-
               {% assign cf_group = nil %}
               {% unless page.filter_category %}
                 {% if page.collection == 'people' %}
@@ -77,47 +122,6 @@ layout: compress
                 {% endfor %}
               </div>
               {% endif %}
-
-              {% assign fcat_target = nil %}
-              {% if page.filter_category and page.collection == 'people' %}
-                {% assign fcat_target = page.filter_category | downcase | strip %}
-              {% endif %}
-              {% assign default_person_cats = "dancer" | split: "," %}
-              {% capture sort_rows -%}
-                {%- for post in collection_posts -%}
-                  {%- assign cp_stem = post.path | split: "/" | last | replace: ".md", "" -%}
-                  {%- assign cp_key = page.collection | append: "/" | append: cp_stem -%}
-                  {%- assign cp_ent = nil -%}
-                  {%- if site.data.entity_index -%}
-                    {%- assign cp_ent = site.data.entity_index[cp_key] -%}
-                  {%- endif -%}
-                  {%- assign cp_include = true -%}
-                  {%- if fcat_target -%}
-                    {%- assign cp_cats = default_person_cats -%}
-                    {%- if cp_ent and cp_ent.categories -%}
-                      {%- assign cp_cats = cp_ent.categories -%}
-                    {%- endif -%}
-                    {%- unless cp_cats contains fcat_target -%}
-                      {%- assign cp_include = false -%}
-                    {%- endunless -%}
-                  {%- endif -%}
-                  {%- if cp_include -%}
-                    {%- if cp_ent and cp_ent.sort_rank -%}
-                      {%- assign cp_sort_key = "0:" | append: cp_ent.sort_rank -%}
-                    {%- else -%}
-                      {%- assign cp_fb_clips = 0 -%}
-                      {%- if post.clips -%}
-                        {%- assign cp_fb_clips = post.clips | size -%}
-                      {%- endif -%}
-                      {%- assign cp_fb_inv = 999999 | minus: cp_fb_clips -%}
-                      {%- assign cp_fb_title = post.title | default: cp_stem | strip_newlines | downcase | replace: "|", " " | replace: ";", " " | strip -%}
-                      {%- assign cp_sort_key = "1:" | append: cp_fb_inv | append: ":" | append: cp_fb_title | append: ":" | append: cp_stem -%}
-                    {%- endif -%}
-                    {{- cp_sort_key -}}|{{- forloop.index0 -}};
-                  {%- endif -%}
-                {%- endfor -%}
-              {%- endcapture %}
-              {% assign sorted_rows = sort_rows | split: ";" | sort %}
 
               <div class="post-list" itemscope="" itemtype="https://schema.org/Blog">
                 {% for row in sorted_rows %}

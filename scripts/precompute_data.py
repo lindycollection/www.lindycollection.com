@@ -129,6 +129,7 @@ class Archive:
     root_pages: list[dict[str, Any]]
     routine_data_keys: set[str]
     routine_leaf_strings: dict[str, frozenset[str]]
+    routine_bar_counts: dict[str, int]
 
 
 def _load_doc(path: Path) -> tuple[dict[str, Any], str]:
@@ -418,14 +419,32 @@ def _normalize_clip_segments(
     return tuple(out)
 
 
+def _count_routine_bars(robj: Any) -> int:
+    if not isinstance(robj, dict):
+        return 0
+    sections = robj.get("sections")
+    if isinstance(sections, list) and len(sections) > 0:
+        return sum(
+            len(s["bars"])
+            for s in sections
+            if isinstance(s, dict) and isinstance(s.get("bars"), list)
+        )
+    bars = robj.get("bars")
+    if isinstance(bars, list):
+        return len(bars)
+    return 0
+
+
 def _load_archive(project_dir: Path) -> Archive:
     routine_data_keys: set[str] = set()
     routine_leaf_strings: dict[str, frozenset[str]] = {}
+    routine_bar_counts: dict[str, int] = {}
     routines_data_dir = project_dir / "_data" / "routines"
     if routines_data_dir.is_dir():
         for rp in sorted(routines_data_dir.glob("*.y*ml")):
             routine_data_keys.add(rp.stem)
             robj = yaml.load(rp.read_text(encoding="utf-8", errors="replace"), Loader=_YAML_LOADER)
+            routine_bar_counts[rp.stem] = _count_routine_bars(robj)
             leaves: set[str] = set()
             stack = [robj]
             while stack:
@@ -627,6 +646,7 @@ def _load_archive(project_dir: Path) -> Archive:
         root_pages=root_pages,
         routine_data_keys=routine_data_keys,
         routine_leaf_strings=routine_leaf_strings,
+        routine_bar_counts=routine_bar_counts,
     )
 
 
@@ -1129,10 +1149,33 @@ def generate_entity_index(
             ftoks = []
             if has_choreo:
                 entry["has_choreography"] = True
+                r_data_k = rec.routine_data_key if rec.routine_data_key in routine_data_keys else rec.stem
+                bar_cnt = arc.routine_bar_counts.get(r_data_k, 0)
+                if bar_cnt:
+                    entry["choreography_bars"] = bar_cnt
                 ftoks.append("choreography")
             if sync_slugs:
                 entry["has_sync"] = True
                 entry["sync_count"] = len(sync_slugs)
+                ordered_sync_slugs = [oc for oc in ordered_clips if oc in sync_slugs] + sorted(
+                    sync_slugs - set(ordered_clips)
+                )
+                sync_clips_list: list[dict[str, Any]] = []
+                for sc_slug in ordered_sync_slugs:
+                    cobj = clips_by_slug.get(sc_slug)
+                    if not cobj:
+                        continue
+                    sc_item: dict[str, Any] = {
+                        "slug": cobj.slug,
+                        "title": str(cobj.fm.get("title") or _humanize_slug(cobj.slug)).strip(),
+                        "url": cobj.url,
+                    }
+                    sc_ctype = str(cobj.fm.get("clip_type") or "").strip()
+                    if sc_ctype:
+                        sc_item["clip_type"] = sc_ctype
+                    sync_clips_list.append(sc_item)
+                if sync_clips_list:
+                    entry["sync_clips"] = sync_clips_list
                 ftoks.append("synchronized_practice")
             if ftoks:
                 entry["filter_tokens"] = " ".join(ftoks)

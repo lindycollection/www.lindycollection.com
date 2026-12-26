@@ -55,7 +55,7 @@
       <span class="clip-card-seg-count">{{ ci_total_seg_count }} {% if ci_total_seg_count == 1 %}Segment{% else %}Segments{% endif %}</span>
       {% endif %}
       {% if ci_has_sync %}
-      <a class="lc-chip lc-chip--practice lc-chip--interactive" href="{{ ci.url | relative_url }}?practice=1" title="Launch full-screen Synchronized Practice mode"><span aria-hidden="true">⛶</span><span>Synchronized Practice</span></a>
+      <a class="lc-chip lc-chip--practice lc-chip--interactive" href="{{ ci.url | relative_url }}#practice" title="Launch full-screen Synchronized Practice mode"><span aria-hidden="true">⛶</span><span>Synchronized Practice</span></a>
       {% endif %}
     </div>
     {% endif %}

@@ -1,0 +1,37 @@
+{% assign rc_has_choreo = include.has_choreography | default: false %}
+{% assign rc_bars = include.choreography_bars | default: 0 | plus: 0 %}
+{% assign rc_has_sync = false %}
+{% if include.sync_clips and include.sync_clips.size > 0 %}
+  {% assign rc_has_sync = true %}
+{% endif %}
+{% assign rc_show = false %}
+{% if rc_has_choreo %}
+  {% assign rc_show = true %}
+{% elsif rc_has_sync %}
+  {% assign rc_show = true %}
+{% endif %}
+
+{% if rc_show %}
+<aside class="routine-callout"{% if rc_has_sync %} id="practice"{% endif %} aria-label="Choreography and practice mode">
+  <div class="routine-callout__top">
+    <div class="routine-callout__copy">
+      <h2 class="routine-callout__title">{% if rc_has_choreo %}{% if rc_has_sync %}Written Choreography &amp; Synchronized Practice{% else %}Written Choreography Available Below{% endif %}{% else %}Synchronized Practice Available{% endif %}</h2>
+      <p class="routine-callout__desc">{% if rc_has_choreo %}{% if rc_has_sync %}Read the article and watch the clips first, jump straight to the full written choreography below, or open a clip directly in Synchronized Practice mode.{% else %}Read the article and watch the clips first, or jump straight to the full written choreography sequence below.{% endif %}{% else %}Open a synced clip below directly in full-screen Synchronized Practice mode.{% endif %}</p>
+    </div>
+    {% if rc_has_choreo %}
+    <a class="routine-choreo-btn routine-choreo-btn--primary" href="#choreography">
+      <span>Jump to Choreography</span>
+      {% if rc_bars > 0 %}
+      <span class="routine-choreo-btn__badge">{{ rc_bars }} {% if rc_bars == 1 %}bar{% else %}bars{% endif %}</span>
+      {% endif %}
+      <span aria-hidden="true">↓</span>
+    </a>
+    {% endif %}
+  </div>
+  {% if rc_has_sync %}
+  <div class="routine-callout__practice">
+    {% include routine_practice_links.html clips=include.sync_clips label="Jump to Practice Mode:" %}
+  </div>
+  {% endif %}
+</aside>
+{% endif %}

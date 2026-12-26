@@ -1,0 +1,73 @@
+{% assign rh_rows = include.sorted_rows %}
+{% assign rh_posts = include.collection_posts %}
+{% assign rh_match_count = 0 %}
+
+{% capture rh_cards_html %}
+{% if rh_rows and rh_posts %}
+  {% for row in rh_rows %}
+    {% if row != "" %}
+      {% assign rh_idx = row | split: "|" | last | plus: 0 %}
+      {% assign rh_post = rh_posts[rh_idx] %}
+      {% include resolve_routine_features.html doc=rh_post %}
+      {% if rf_is_interactive %}
+        {% assign rh_match_count = rh_match_count | plus: 1 %}
+        {% assign rh_clip_count = 0 %}
+        {% if rf_ent %}
+          {% assign rh_clip_count = rf_ent.clip_count | default: 0 | plus: 0 %}
+        {% endif %}
+        {% assign rh_thumb_url = "" %}
+        {% if rh_post.featured-img %}
+          {% assign rh_thumb_url = site.url | append: "/assets/img/posts/" | append: rh_post.featured-img | append: "_thumb.jpg" %}
+        {% elsif rf_ent and rf_ent.thumb_featured_img and rf_ent.thumb_featured_img != "" %}
+          {% assign rh_thumb_url = site.url | append: "/assets/img/posts/" | append: rf_ent.thumb_featured_img | append: "_thumb.jpg" %}
+        {% elsif rf_ent and rf_ent.thumb_youtube_id and rf_ent.thumb_youtube_id != "" %}
+          {% assign rh_thumb_url = "https://img.youtube.com/vi/" | append: rf_ent.thumb_youtube_id | append: "/hqdefault.jpg" %}
+        {% endif %}
+        <article class="routine-highlights__card">
+          <div class="routine-highlights__card-top">
+            {% if rh_thumb_url != "" %}
+            <a class="routine-highlights__thumb-link" href="{{ rh_post.url | relative_url }}" aria-hidden="true" tabindex="-1">
+              <img class="routine-highlights__thumb" src="{{ rh_thumb_url }}" alt="{{ rh_post.title | escape }}" width="160" height="90" loading="lazy" decoding="async">
+            </a>
+            {% endif %}
+            <div class="routine-highlights__card-head">
+              <h3 class="routine-highlights__card-heading">
+                <a class="routine-highlights__card-title" href="{{ rh_post.url | relative_url }}">{{ rh_post.title | escape }}</a>
+              </h3>
+              {% if rh_clip_count > 0 %}
+              <span class="routine-highlights__meta">{{ rh_clip_count }} {% if rh_clip_count == 1 %}Clip{% else %}Clips{% endif %}</span>
+              {% endif %}
+            </div>
+          </div>
+          <div class="routine-highlights__actions">
+            {% if rf_has_choreography %}
+            <a class="routine-choreo-btn lc-chip lc-chip--choreography lc-chip--interactive" href="{{ rh_post.url | relative_url }}#choreography">
+              <span>Written Choreography</span>
+              {% if rf_choreography_bars > 0 %}
+              <span class="routine-choreo-btn__badge">{{ rf_choreography_bars }} {% if rf_choreography_bars == 1 %}bar{% else %}bars{% endif %}</span>
+              {% endif %}
+              <span aria-hidden="true">→</span>
+            </a>
+            {% endif %}
+            {% if rf_sync_clips and rf_sync_clips.size > 0 %}
+              {% include routine_practice_links.html clips=rf_sync_clips label="Practice Mode Clips:" stacked=true %}
+            {% endif %}
+          </div>
+        </article>
+      {% endif %}
+    {% endif %}
+  {% endfor %}
+{% endif %}
+{% endcapture %}
+
+{% if rh_match_count > 0 %}
+<section class="routine-highlights" aria-label="Routines with choreography and practice interfaces">
+  <div class="routine-highlights__header">
+    <h2 class="routine-highlights__title">Choreography &amp; Synchronized Practice</h2>
+    <p class="routine-highlights__lead">Explore bar-by-bar written choreography charts or jump directly into full-screen Synchronized Practice mode synced to video.</p>
+  </div>
+  <div class="routine-highlights__grid">
+    {{ rh_cards_html }}
+  </div>
+</section>
+{% endif %}

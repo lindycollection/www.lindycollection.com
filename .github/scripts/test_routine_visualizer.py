@@ -46,6 +46,77 @@ def _run_js_harness(expr_js: str) -> dict:
     raise unittest.SkipTest("Neither node nor gjs runtime available")
 
 
+MOCK_PRACTICE_DOM_JS = """
+globalThis.setInterval = () => 1;
+globalThis.clearInterval = () => {};
+globalThis.requestAnimationFrame = () => 1;
+globalThis.cancelAnimationFrame = () => {};
+
+function makeMockNode(role) {
+  const classes = new Set();
+  const attrs = {};
+  const listeners = {};
+  return {
+    role: role || '',
+    textContent: '',
+    hidden: false,
+    value: '1',
+    checked: true,
+    clientWidth: 0,
+    scrollWidth: 0,
+    naturalWidth: 1280,
+    complete: true,
+    style: { fontSize: '', width: '', setProperty() {}, removeProperty() {} },
+    classList: {
+      add(...cs) { cs.forEach(c => classes.add(c)); },
+      remove(...cs) { cs.forEach(c => classes.delete(c)); },
+      toggle(c, force) {
+        if (force === undefined) {
+          if (classes.has(c)) { classes.delete(c); return false; }
+          classes.add(c); return true;
+        }
+        if (force) classes.add(c); else classes.delete(c);
+        return Boolean(force);
+      },
+      contains(c) { return classes.has(c); }
+    },
+    setAttribute(k, v) { attrs[k] = String(v); },
+    getAttribute(k) { return attrs[k] || null; },
+    addEventListener(ev, fn) { listeners[ev] = fn; },
+    trigger(ev, payload) { if (listeners[ev]) listeners[ev](payload || { preventDefault() {}, stopPropagation() {} }); }
+  };
+}
+
+function createPracticeHarness() {
+  const roles = {};
+  [
+    'beat-badge', 'now-kicker', 'now-line', 'now-move', 'now-repeat', 'now-detail',
+    'next-line', 'next-move', 'next-distance', 'teleprompter-progress', 'lookahead-select',
+    'autoscroll-toggle', 'karaoke-scroll', 'enter-practice-btn', 'practice-play-btn',
+    'practice-restart-btn', 'practice-replay-btn', 'practice-speed-select',
+    'practice-loop-routine-btn', 'practice-drawer-btn', 'practice-exit-btn',
+    'active-subloop-chip'
+  ].forEach(r => { roles[r] = makeMockNode(r); });
+  roles['lookahead-select'].value = '2';
+
+  const stageEl = makeMockNode('stage');
+  const bodyEl = makeMockNode('body');
+  const teleprompterNode = makeMockNode('teleprompter');
+  const containerEl = {
+    querySelector(sel) {
+      if (sel === '.routine-teleprompter') return teleprompterNode;
+      const m = sel.match(/data-role="([^"]+)"/);
+      return m ? (roles[m[1]] || null) : null;
+    },
+    querySelectorAll() { return []; },
+    addEventListener() {},
+    closest(sel) { return sel === '[data-practice-stage]' ? stageEl : null; }
+  };
+  return { roles, stageEl, bodyEl, containerEl, teleprompterNode };
+}
+"""
+
+
 class TestRoutineVisualizerJS(unittest.TestCase):
     def test_flat_bars_phrase_wrapping_splits_and_footnotes(self):
         res = _run_js_harness(
@@ -485,56 +556,9 @@ class TestRoutineVisualizerJS(unittest.TestCase):
 
     def test_practice_mode_controller_paused_cue_end_pause_loop_and_exit(self):
         res = _run_js_harness(
-            """
-            globalThis.setInterval = () => 1;
-            globalThis.clearInterval = () => {};
-            globalThis.requestAnimationFrame = () => 1;
-            globalThis.cancelAnimationFrame = () => {};
-
-            function makeSimpleNode(role) {
-              const classes = new Set();
-              const attrs = {};
-              const listeners = {};
-              return {
-                role: role || '',
-                textContent: '',
-                hidden: false,
-                value: '1',
-                checked: true,
-                style: { width: '', setProperty() {}, removeProperty() {} },
-                classList: {
-                  add(...cs) { cs.forEach(c => classes.add(c)); },
-                  remove(...cs) { cs.forEach(c => classes.delete(c)); },
-                  toggle(c, force) {
-                    if (force === undefined) {
-                      if (classes.has(c)) { classes.delete(c); return false; }
-                      classes.add(c); return true;
-                    }
-                    if (force) classes.add(c); else classes.delete(c);
-                    return Boolean(force);
-                  },
-                  contains(c) { return classes.has(c); }
-                },
-                setAttribute(k, v) { attrs[k] = String(v); },
-                getAttribute(k) { return attrs[k] || null; },
-                addEventListener(ev, fn) { listeners[ev] = fn; },
-                trigger(ev, payload) { if (listeners[ev]) listeners[ev](payload || { preventDefault() {}, stopPropagation() {} }); }
-              };
-            }
-
-            const roles = {};
-            [
-              'beat-badge', 'now-kicker', 'now-move', 'now-repeat', 'now-detail',
-              'next-move', 'next-distance', 'teleprompter-progress', 'lookahead-select',
-              'autoscroll-toggle', 'karaoke-scroll', 'enter-practice-btn', 'practice-play-btn',
-              'practice-restart-btn', 'practice-replay-btn', 'practice-speed-select',
-              'practice-loop-routine-btn', 'practice-drawer-btn', 'practice-exit-btn',
-              'active-subloop-chip'
-            ].forEach(r => { roles[r] = makeSimpleNode(r); });
-            roles['lookahead-select'].value = '2';
-
-            const stageEl = makeSimpleNode('stage');
-            const bodyEl = makeSimpleNode('body');
+            MOCK_PRACTICE_DOM_JS
+            + """
+            const { roles, stageEl, bodyEl, containerEl } = createPracticeHarness();
             let replacedUrl = null;
             globalThis.location = { pathname: '/clips/demo/', search: '?practice=1', hash: '' };
             globalThis.history = { replaceState(_s, _t, url) { replacedUrl = url; } };
@@ -545,16 +569,6 @@ class TestRoutineVisualizerJS(unittest.TestCase):
               removeEventListener() {}
             };
             globalThis.players = { videoid_1: { video_id: 'yt123' } };
-
-            const containerEl = {
-              querySelector(sel) {
-                const m = sel.match(/data-role="([^"]+)"/);
-                return m ? (roles[m[1]] || null) : null;
-              },
-              querySelectorAll() { return []; },
-              addEventListener() {},
-              closest(sel) { return sel === '[data-practice-stage]' ? stageEl : null; }
-            };
 
             let playerState = 5; // CUED
             let currentTime = 0;
@@ -676,16 +690,15 @@ class TestRoutineVisualizerJS(unittest.TestCase):
         normalized_css = compiled_css.replace("none!important", "none !important")
         self.assertIn(".lc-chip[hidden]{display:none !important}", normalized_css)
         self.assertIn(".spotlight-card__chips[hidden]{display:none !important}", normalized_css)
+        self.assertIn(".routine-callout{", compiled_css)
+        self.assertIn(".routine-highlights{", compiled_css)
+        self.assertIn(".post-card--highlighted{", compiled_css)
 
     def test_fixed_hud_adaptive_font_sizing_poster_curtain_and_no_progress_slideback(self):
 
         res = _run_js_harness(
-            """
-            globalThis.setInterval = () => 1;
-            globalThis.clearInterval = () => {};
-            globalThis.requestAnimationFrame = () => 1;
-            globalThis.cancelAnimationFrame = () => {};
-
+            MOCK_PRACTICE_DOM_JS
+            + """
             const norm = V.normalizeRoutine({
               beats_per_bar: 8,
               bars: [
@@ -702,58 +715,12 @@ class TestRoutineVisualizerJS(unittest.TestCase):
               'next'
             );
 
-            function makeNode(role) {
-              const classes = new Set();
-              const attrs = {};
-              const listeners = {};
-              return {
-                role: role || '',
-                textContent: '',
-                hidden: false,
-                value: '1',
-                checked: true,
-                clientWidth: 0,
-                scrollWidth: 0,
-                naturalWidth: 1280,
-                complete: true,
-                style: { fontSize: '', width: '', setProperty() {}, removeProperty() {} },
-                classList: {
-                  add(...cs) { cs.forEach(c => classes.add(c)); },
-                  remove(...cs) { cs.forEach(c => classes.delete(c)); },
-                  toggle(c, force) {
-                    if (force === undefined) {
-                      if (classes.has(c)) { classes.delete(c); return false; }
-                      classes.add(c); return true;
-                    }
-                    if (force) classes.add(c); else classes.delete(c);
-                    return Boolean(force);
-                  },
-                  contains(c) { return classes.has(c); }
-                },
-                setAttribute(k, v) { attrs[k] = String(v); },
-                getAttribute(k) { return attrs[k] || null; },
-                addEventListener(ev, fn) { listeners[ev] = fn; },
-                trigger(ev, payload) { if (listeners[ev]) listeners[ev](payload || { preventDefault() {}, stopPropagation() {} }); }
-              };
-            }
-
-            const roles = {};
-            [
-              'beat-badge', 'now-kicker', 'now-line', 'now-move', 'now-repeat', 'now-detail',
-              'next-line', 'next-move', 'next-distance', 'teleprompter-progress', 'lookahead-select',
-              'autoscroll-toggle', 'karaoke-scroll', 'enter-practice-btn', 'practice-play-btn',
-              'practice-restart-btn', 'practice-replay-btn', 'practice-speed-select',
-              'practice-loop-routine-btn', 'practice-drawer-btn', 'practice-exit-btn',
-              'active-subloop-chip'
-            ].forEach(r => { roles[r] = makeNode(r); });
-            roles['lookahead-select'].value = '2';
-
-            const overlayEl = makeNode('overlay');
-            const posterEl = makeNode('poster');
+            const { roles, stageEl, bodyEl, containerEl } = createPracticeHarness();
+            const overlayEl = makeMockNode('overlay');
+            const posterEl = makeMockNode('poster');
             posterEl.setAttribute('src', 'https://img.youtube.com/vi/yt123/maxresdefault.jpg');
             posterEl.setAttribute('data-fallback-src', 'https://img.youtube.com/vi/yt123/hqdefault.jpg');
 
-            const stageEl = makeNode('stage');
             stageEl.querySelector = (sel) => {
               if (sel === '[data-practice-video-overlay]') return overlayEl;
               if (sel === '[data-practice-video-poster]') return posterEl;
@@ -762,20 +729,8 @@ class TestRoutineVisualizerJS(unittest.TestCase):
 
             globalThis.location = { pathname: '/clips/demo/', search: '?practice=1', hash: '' };
             globalThis.history = { replaceState() {} };
-            globalThis.document = { body: makeNode('body'), fullscreenElement: null, addEventListener() {}, removeEventListener() {} };
+            globalThis.document = { body: bodyEl, fullscreenElement: null, addEventListener() {}, removeEventListener() {} };
             globalThis.players = { videoid_1: { video_id: 'yt123' } };
-
-            const teleprompterNode = makeNode('teleprompter');
-            const containerEl = {
-              querySelector(sel) {
-                if (sel === '.routine-teleprompter') return teleprompterNode;
-                const m = sel.match(/data-role="([^"]+)"/);
-                return m ? (roles[m[1]] || null) : null;
-              },
-              querySelectorAll() { return []; },
-              addEventListener() {},
-              closest(sel) { return sel === '[data-practice-stage]' ? stageEl : null; }
-            };
 
             let playerState = 5;
             let currentTime = 0;
@@ -856,6 +811,107 @@ class TestRoutineVisualizerJS(unittest.TestCase):
         self.assertTrue(res["bar2FontSize"].endswith("rem"))
         self.assertLess(float(res["bar2FontSize"].replace("rem", "")), res["shortNowRem"])
         self.assertEqual(res["exitedFontSize"], "")
+
+    def test_practice_hash_anchor_entry_hashchange_and_section_ids(self):
+        res = _run_js_harness(
+            MOCK_PRACTICE_DOM_JS
+            + """
+            const hashChecks = {
+              practice: V.isPracticeHash('#practice'),
+              practiceMode: V.isPracticeHash('#practice-mode'),
+              syncPractice: V.isPracticeHash('#synchronized-practice'),
+              practiceUpper: V.isPracticeHash('#PRACTICE'),
+              other: V.isPracticeHash('#choreography'),
+              empty: V.isPracticeHash('')
+            };
+
+            globalThis.location = { pathname: '/clips/demo/', search: '', hash: '#practice' };
+            const flagHash = V.hasPracticeUrlFlag();
+            globalThis.location = { pathname: '/clips/demo/', search: '', hash: '#practice-mode' };
+            const flagHashMode = V.hasPracticeUrlFlag();
+            globalThis.location = { pathname: '/clips/demo/', search: '?practice=1', hash: '' };
+            const flagQuery = V.hasPracticeUrlFlag();
+            globalThis.location = { pathname: '/clips/demo/', search: '', hash: '#choreography' };
+            const flagOther = V.hasPracticeUrlFlag();
+
+            const multiSecNorm = V.normalizeRoutine({
+              beats_per_bar: 8,
+              sections: [
+                { id: 'intro', title: 'Intro', bars: ['Move A'] },
+                { id: 'intro', title: 'Intro', bars: ['Move B'] }
+              ]
+            });
+            const multiSecHtml = V.renderChartHTML(multiSecNorm, { mode: 'reference' });
+
+            const flatNorm = V.normalizeRoutine({
+              beats_per_bar: 8,
+              bars: ['Move A', 'Move B']
+            });
+            const flatHtml = V.renderChartHTML(flatNorm, { mode: 'reference' });
+
+            const { stageEl, bodyEl, containerEl } = createPracticeHarness();
+            let replacedUrl = null;
+            const winListeners = {};
+            globalThis.location = { pathname: '/clips/demo/', search: '', hash: '#practice' };
+            globalThis.history = { replaceState(_s, _t, url) { replacedUrl = url; } };
+            globalThis.addEventListener = (ev, fn) => { winListeners[ev] = fn; };
+            globalThis.removeEventListener = (ev, fn) => { if (winListeners[ev] === fn) delete winListeners[ev]; };
+            globalThis.document = { body: bodyEl, fullscreenElement: null, addEventListener() {}, removeEventListener() {} };
+            globalThis.players = { videoid_1: { video_id: 'yt123' } };
+
+            const ctrl = V.mountKaraokeController(containerEl, flatNorm, { start_time: 10.0, bpm: 120 }, {
+              getPlayer: () => ({ getPlayerState() { return 5; }, getCurrentTime() { return 0; }, cueVideoById() {} }),
+              practiceStageEl: stageEl,
+              autoEnterPractice: V.hasPracticeUrlFlag()
+            });
+            const enteredFromHash = ctrl.isPracticeMode();
+
+            ctrl.exitPracticeMode();
+            const afterExitHashMode = ctrl.isPracticeMode();
+            const urlAfterExit = replacedUrl;
+
+            globalThis.location.hash = '#practice-mode';
+            if (winListeners.hashchange) winListeners.hashchange();
+            const enteredOnHashChange = ctrl.isPracticeMode();
+
+            ctrl.destroy();
+            const listenerRemoved = !winListeners.hashchange;
+
+            return {
+              hashChecks,
+              flagHash,
+              flagHashMode,
+              flagQuery,
+              flagOther,
+              hasFirstSecId: multiSecHtml.includes('id="choreography-intro"'),
+              hasDedupSecId: multiSecHtml.includes('id="choreography-intro_2"'),
+              flatOmitsSecId: !flatHtml.includes('id="choreography-'),
+              enteredFromHash,
+              afterExitHashMode,
+              urlAfterExit,
+              enteredOnHashChange,
+              listenerRemoved
+            };
+            """
+        )
+        self.assertTrue(res["hashChecks"]["practice"])
+        self.assertTrue(res["hashChecks"]["practiceMode"])
+        self.assertTrue(res["hashChecks"]["syncPractice"])
+        self.assertTrue(res["hashChecks"]["practiceUpper"])
+        self.assertFalse(res["hashChecks"]["other"])
+        self.assertFalse(res["hashChecks"]["empty"])
+        self.assertTrue(res["flagHash"])
+        self.assertTrue(res["flagHashMode"])
+        self.assertTrue(res["flagQuery"])
+        self.assertFalse(res["flagOther"])
+        self.assertTrue(res["hasFirstSecId"])
+        self.assertTrue(res["hasDedupSecId"])
+        self.assertTrue(res["flatOmitsSecId"])
+        self.assertTrue(res["enteredFromHash"])
+        self.assertFalse(res["afterExitHashMode"])
+        self.assertEqual(res["urlAfterExit"], "/clips/demo/")
+        self.assertTrue(res["enteredOnHashChange"])
+        self.assertTrue(res["listenerRemoved"])
 
 
 if __name__ == "__main__":
