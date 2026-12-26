@@ -27,17 +27,14 @@
     {% assign resolved_person_category_labels = "Dancer" | split: "," %}
   {% endif %}
 {% elsif post.collection == 'routines' %}
-  {% if card_ent %}
-    {% assign resolved_routine_has_choreography = card_ent.has_choreography | default: false %}
-    {% assign resolved_routine_has_sync = card_ent.has_sync | default: false %}
-    {% assign resolved_routine_filter_tokens = card_ent.filter_tokens | default: "" %}
-  {% else %}
-    {% assign resolved_routine_has_choreography = false %}
-    {% assign resolved_routine_has_sync = false %}
-    {% assign resolved_routine_filter_tokens = "" %}
-  {% endif %}
+  {% include resolve_routine_features.html doc=post stem=card_stem ent=card_ent %}
+  {% assign resolved_routine_has_choreography = rf_has_choreography %}
+  {% assign resolved_routine_has_sync = rf_has_sync %}
+  {% assign resolved_routine_sync_clips = rf_sync_clips %}
+  {% assign resolved_routine_filter_tokens = rf_filter_tokens %}
+  {% assign resolved_routine_is_interactive = rf_is_interactive %}
 {% endif %}
-<a class="post-card"{% if post.collection == 'people' %} data-person-categories="{{ resolved_person_categories | join: ' ' }}"{% elsif post.collection == 'routines' %} data-routine-features="{{ resolved_routine_filter_tokens }}"{% endif %} href="{{ post.url | relative_url }}" itemprop="blogPosts" itemscope="" itemtype="https://schema.org/BlogPosting">
+<article class="post-card{% if post.collection == 'routines' and resolved_routine_is_interactive %} post-card--highlighted{% endif %}"{% if post.collection == 'people' %} data-person-categories="{{ resolved_person_categories | join: ' ' }}"{% elsif post.collection == 'routines' %} data-routine-features="{{ resolved_routine_filter_tokens }}"{% endif %} itemprop="blogPosts" itemscope="" itemtype="https://schema.org/BlogPosting">
   {% if post.featured-img %}
   <figure class="post-card__thumb">
     <img
@@ -105,7 +102,7 @@
   {% endif %}
   <div class="post-card__inner">
     <div class="post-card__header">
-      <h2>{{ post.title | strip_html | truncate: 50 }}</h2>
+      <h2><a class="post-card__title-link" href="{{ post.url | relative_url }}" itemprop="url"><span itemprop="headline">{{ post.title | strip_html | truncate: 50 }}</span></a></h2>
       <span class="post-card__meta">
         {% if post.collection == 'people' %}
           {% if resolved_is_historical_figure and page.filter_historical_figure != true %}
@@ -117,10 +114,15 @@
           {% endfor %}
         {% elsif post.collection == 'routines' %}
           {% if resolved_routine_has_choreography %}
-            <span class="lc-chip lc-chip--choreography lc-chip--card">Choreography</span>
+            <a class="lc-chip lc-chip--choreography lc-chip--card lc-chip--interactive post-card__sublink" href="{{ post.url | relative_url }}#choreography" title="Jump directly to written choreography">Choreography</a>
           {% endif %}
           {% if resolved_routine_has_sync %}
-            <span class="lc-chip lc-chip--practice lc-chip--card">Synchronized Practice</span>
+            {% if resolved_routine_sync_clips and resolved_routine_sync_clips.size == 1 %}
+              {% assign card_practice_href = resolved_routine_sync_clips[0].url | relative_url | append: "#practice" %}
+            {% else %}
+              {% assign card_practice_href = post.url | relative_url | append: "#practice" %}
+            {% endif %}
+            <a class="lc-chip lc-chip--practice lc-chip--card lc-chip--interactive post-card__sublink" href="{{ card_practice_href }}" title="Jump to Synchronized Practice"><span aria-hidden="true">⛶</span><span>Synchronized Practice</span></a>
           {% endif %}
         {% endif %}
         {% if card_clips %}
@@ -161,4 +163,4 @@
       <p>{{ post.content | strip_html | truncatewords: 20 }}</p>
     {% endif %}
   </div>
-</a>
+</article>

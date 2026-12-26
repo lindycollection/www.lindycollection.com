@@ -13,6 +13,7 @@
 {% assign rv_sync = include.routine_sync %}
 {% assign rv_player_key = include.player_key | default: "videoid_1" %}
 {% assign rv_heading = include.heading | default: "Choreography Sequence" %}
+{% assign rv_anchor_id = include.anchor_id | default: "choreography" | strip %}
 
 {% assign rv_bpb = rv_data.beats_per_bar | default: 8 | plus: 0 %}
 {% if rv_bpb <= 0 %}{% assign rv_bpb = 8 %}{% endif %}
@@ -92,7 +93,7 @@
   {% endfor %}
 {% endif %}
 
-<div class="routine-viz-mount" data-routine-viz-mount>
+<div{% if rv_anchor_id != "" %} id="{{ rv_anchor_id | escape }}"{% endif %} class="routine-viz-mount" data-routine-viz-mount>
   <script type="application/json" class="routine-viz-config">{
     "mode": {{ rv_mode | jsonify }},
     "playerKey": {{ rv_player_key | jsonify }},
@@ -178,6 +179,7 @@
         {% assign rv_sec_count = rv_raw_sections | size %}
       {% endif %}
 
+      {% assign rv_seen_sec_anchors = "|" %}
       {% for rv_s_idx in (1..rv_sec_count) %}
         {% if rv_use_top_bars %}
           {% assign rv_sec_title = "" %}
@@ -209,7 +211,37 @@
 
         {% if rv_show_sec and rv_sec_bars and rv_sec_bars.size > 0 %}
         {% assign rv_p_units = rv_sec_bpp | times: 4 %}
-        <div class="routine-viz__section">
+        {% assign rv_sec_anchor = "" %}
+        {% assign rv_emit_sec_id = false %}
+        {% if rv_use_top_bars == false %}
+          {% if rv_sec_title != "" %}
+            {% assign rv_emit_sec_id = true %}
+          {% elsif rv_sec_count > 1 %}
+            {% assign rv_emit_sec_id = true %}
+          {% endif %}
+        {% endif %}
+        {% if rv_emit_sec_id %}
+          {% assign rv_sec_num_fallback = "section_" | append: rv_s_idx %}
+          {% assign rv_sec_raw_id = rv_sec.id | default: rv_sec_title | default: rv_sec_num_fallback | append: "" | strip | slugify | replace: "-", "_" %}
+          {% if rv_sec_raw_id == "" %}
+            {% assign rv_sec_raw_id = rv_sec_num_fallback %}
+          {% endif %}
+          {% assign rv_sec_unique_id = rv_sec_raw_id %}
+          {% assign rv_sec_probe = "|" | append: rv_sec_unique_id | append: "|" %}
+          {% if rv_seen_sec_anchors contains rv_sec_probe %}
+            {% for rv_dup_n in (2..50) %}
+              {% assign rv_cand_id = rv_sec_raw_id | append: "_" | append: rv_dup_n %}
+              {% assign rv_cand_probe = "|" | append: rv_cand_id | append: "|" %}
+              {% unless rv_seen_sec_anchors contains rv_cand_probe %}
+                {% assign rv_sec_unique_id = rv_cand_id %}
+                {% break %}
+              {% endunless %}
+            {% endfor %}
+          {% endif %}
+          {% assign rv_seen_sec_anchors = rv_seen_sec_anchors | append: rv_sec_unique_id | append: "|" %}
+          {% assign rv_sec_anchor = "choreography-" | append: rv_sec_unique_id %}
+        {% endif %}
+        <div class="routine-viz__section"{% if rv_sec_anchor != "" %} id="{{ rv_sec_anchor | escape }}"{% endif %}>
           {% if rv_sec_title != "" or rv_is_karaoke %}
           <div class="routine-viz__section-head">
             <h3 class="routine-viz__section-title">{{ rv_sec_title | default: "Routine" | escape }}</h3>

@@ -107,9 +107,17 @@ class TestPrecomputeEntityIndex(unittest.TestCase):
         self.assertIn("irina_rafal_spot_1", seg_ids)
         self.assertIn("pancake", seg_ids)
 
-        shim_sham = ent_idx["routines/shim_sham"]
-        self.assertTrue(shim_sham["has_choreography"])
-        self.assertTrue(shim_sham["has_sync"])
+        for rkey, exp_bars in (("routines/shim_sham", 40), ("routines/doin_the_jive", 46)):
+            rent = ent_idx[rkey]
+            self.assertTrue(rent["has_choreography"])
+            self.assertTrue(rent["has_sync"])
+            self.assertEqual(rent["choreography_bars"], exp_bars)
+            self.assertGreater(len(rent["sync_clips"]), 0)
+            for sc in rent["sync_clips"]:
+                self.assertTrue(sc["slug"])
+                self.assertTrue(sc["title"])
+                self.assertTrue(sc["url"])
+                self.assertIn(sc["slug"], self.real_arc.clips_by_slug)
 
         cab = ent_idx["people/cab_calloway"]
         self.assertTrue(cab["is_historical_figure"])

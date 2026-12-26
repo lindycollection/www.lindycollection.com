@@ -1,0 +1,44 @@
+{% comment %}
+  Shared routine choreography & synchronized-practice resolver (Jekyll 3.10 / Liquid 4.0 compatible).
+  Sets: `rf_ent`, `rf_data_key`, `rf_has_choreography`, `rf_choreography_bars`,
+        `rf_sync_clips`, `rf_has_sync`, `rf_is_interactive`, `rf_filter_tokens`.
+  Inputs: `include.doc` (defaults to `page`), optional `include.stem`, optional `include.ent`.
+{% endcomment %}
+{% assign rf_doc = include.doc | default: page %}
+{% assign rf_stem = include.stem | default: "" %}
+{% if rf_stem == "" %}
+  {% assign rf_stem = rf_doc.path | split: "/" | last | replace: ".md", "" %}
+{% endif %}
+{% assign rf_data_key = rf_doc.routine_data | default: rf_doc.slug | default: rf_stem %}
+{% assign rf_ent = include.ent %}
+{% if rf_ent == nil and site.data.entity_index %}
+  {% assign rf_ekey = "routines/" | append: rf_stem %}
+  {% assign rf_ent = site.data.entity_index[rf_ekey] %}
+{% endif %}
+
+{% assign rf_has_choreography = false %}
+{% if site.data.routines and site.data.routines[rf_data_key] %}
+  {% assign rf_has_choreography = true %}
+{% endif %}
+
+{% assign rf_choreography_bars = 0 %}
+{% assign rf_sync_clips = nil %}
+{% assign rf_has_sync = false %}
+{% assign rf_filter_tokens = "" %}
+{% if rf_ent %}
+  {% assign rf_choreography_bars = rf_ent.choreography_bars | default: 0 | plus: 0 %}
+  {% assign rf_sync_clips = rf_ent.sync_clips %}
+  {% if rf_sync_clips and rf_sync_clips.size > 0 %}
+    {% assign rf_has_sync = true %}
+  {% else %}
+    {% assign rf_has_sync = rf_ent.has_sync | default: false %}
+  {% endif %}
+  {% assign rf_filter_tokens = rf_ent.filter_tokens | default: "" %}
+{% endif %}
+
+{% assign rf_is_interactive = false %}
+{% if rf_has_choreography %}
+  {% assign rf_is_interactive = true %}
+{% elsif rf_has_sync %}
+  {% assign rf_is_interactive = true %}
+{% endif %}

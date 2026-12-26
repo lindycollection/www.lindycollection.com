@@ -51,11 +51,22 @@ layout: compress
   {% assign resolved_person_category_labels = "Dancer" | split: "," %}
   {% assign resolved_routine_has_choreography = false %}
   {% assign resolved_routine_has_sync = false %}
+  {% assign resolved_routine_bars = 0 %}
+  {% assign resolved_routine_sync_clips = nil %}
+  {% assign r_data_key = "" %}
   {% unless page.collection == 'clips' %}
     {% assign page_ent_stem = page.path | split: "/" | last | replace: ".md", "" %}
     {% assign page_ent_key = page.collection | append: "/" | append: page_ent_stem %}
     {% if site.data.entity_index %}
       {% assign page_ent = site.data.entity_index[page_ent_key] %}
+    {% endif %}
+    {% if page.collection == 'routines' %}
+      {% include resolve_routine_features.html doc=page stem=page_ent_stem ent=page_ent %}
+      {% assign r_data_key = rf_data_key %}
+      {% assign resolved_routine_has_choreography = rf_has_choreography %}
+      {% assign resolved_routine_bars = rf_choreography_bars %}
+      {% assign resolved_routine_sync_clips = rf_sync_clips %}
+      {% assign resolved_routine_has_sync = rf_has_sync %}
     {% endif %}
     {% if page_ent %}
       {% assign effective_page_clips = page_ent.clips %}
@@ -65,9 +76,6 @@ layout: compress
         {% assign resolved_is_historical_figure = page_ent.is_historical_figure | default: false %}
         {% assign resolved_person_categories = page_ent.categories %}
         {% assign resolved_person_category_labels = page_ent.category_labels %}
-      {% elsif page.collection == 'routines' %}
-        {% assign resolved_routine_has_choreography = page_ent.has_choreography | default: false %}
-        {% assign resolved_routine_has_sync = page_ent.has_sync | default: false %}
       {% endif %}
     {% endif %}
     {% if page.collection == 'people' and site.data.person_partners %}
@@ -122,10 +130,10 @@ layout: compress
             {% endfor %}
           {% elsif page.collection == 'routines' %}
             {% if resolved_routine_has_choreography %}
-              <span>Choreography</span>
+              <span><a href="#choreography" style="color: inherit; border-bottom: 1px dotted rgba(255,255,255,0.7);">Choreography</a></span>
             {% endif %}
             {% if resolved_routine_has_sync %}
-              <span>Synchronized Practice</span>
+              <span><a href="#practice" style="color: inherit; border-bottom: 1px dotted rgba(255,255,255,0.7);">Synchronized Practice</a></span>
             {% endif %}
           {% elsif page.collection == 'bands' %}
             {% if page_band_people and page_band_people.size > 0 %}
@@ -177,10 +185,10 @@ layout: compress
               <span style="display: inline-block; padding: 2px 10px; background: #edf2f7; color: #4a5568; font-size: 0.85em; border-radius: 4px; text-transform: uppercase; font-weight: bold;">{{ page.clip_type }}</span>
               {% endif %}
               {% if page_has_routine_sync %}
-              <button type="button" class="lc-chip lc-chip--practice lc-chip--interactive" data-action="enter-practice-mode" title="Launch full-screen Synchronized Practice mode">
+              <a href="#practice" class="lc-chip lc-chip--practice lc-chip--interactive" data-action="enter-practice-mode" title="Launch full-screen Synchronized Practice mode">
                 <span aria-hidden="true">⛶</span>
                 <span>Synchronized Practice</span>
-              </button>
+              </a>
               {% endif %}
             </div>
             {% endif %}
@@ -230,7 +238,7 @@ layout: compress
             }
           </script>
 
-          {% if page_has_routine_sync %}<div class="clip-practice-stage" data-practice-stage>{% endif %}
+          {% if page_has_routine_sync %}<div id="practice" class="clip-practice-stage" data-practice-stage>{% endif %}
           <div class="standalone-clip-player" style="width: 100%; aspect-ratio: 16/9; background: #000; border-radius: 8px; margin-bottom: 24px; clear: both;">
             {% if page.youtube_id %}
             <h3 class="standalone-clip-player__ext-link" style="margin-bottom: 12px;"><a href="https://www.youtube.com/watch?v={{page.youtube_id}}" target="_blank" rel="noopener">{{ page.title }} - Watch on YouTube</a></h3>
@@ -267,6 +275,10 @@ layout: compress
           </div>
           {% endif %}
 
+          {% if page.collection == 'routines' %}
+            {% include routine_callout.html has_choreography=resolved_routine_has_choreography choreography_bars=resolved_routine_bars sync_clips=resolved_routine_sync_clips %}
+          {% endif %}
+
           {{ content }}
 
           {% if page.collection == 'people' and effective_partner_count > 0 %}
@@ -299,12 +311,6 @@ layout: compress
             {% endif %}
           {% endif %}
 
-          {% if page.collection == 'routines' %}
-            {% assign r_page_stem = page.path | split: "/" | last | replace: ".md", "" %}
-            {% assign r_data_key = page.routine_data | default: page.slug | default: r_page_stem %}
-            {% include routine_visualizer.html routine_id=r_data_key mode="reference" %}
-          {% endif %}
-
           {% if page.collection == 'clips' %}
             {% include video_segments_timeline.html clip=page %}
             {% include clip_music.html clip=page clip_music=page_clip_music %}
@@ -316,6 +322,10 @@ layout: compress
           {% endif %}
 
           {% include clip_view.html clips=effective_page_clips segments_by_clip=effective_segments_by_clip %}
+
+          {% if page.collection == 'routines' and resolved_routine_has_choreography %}
+            {% include routine_visualizer.html routine_id=r_data_key mode="reference" anchor_id="choreography" %}
+          {% endif %}
 
           {% include action_sidebar.html backlinks=backlinks top="80px" %}
 

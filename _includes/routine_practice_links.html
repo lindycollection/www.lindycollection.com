@@ -1,0 +1,18 @@
+{% if include.clips and include.clips.size > 0 %}
+<div class="routine-practice-links{% if include.stacked %} routine-practice-links--stacked{% endif %}">
+  {% if include.label and include.label != "" %}
+  <span class="routine-practice-links__label">{{ include.label | escape }}</span>
+  {% endif %}
+  <div class="routine-practice-links__list">
+    {% for sclip in include.clips %}
+    <a class="routine-practice-links__item lc-chip lc-chip--practice lc-chip--interactive" href="{{ sclip.url | relative_url }}#practice" title="Open {{ sclip.title | escape }} directly in Synchronized Practice mode">
+      <span aria-hidden="true">⛶</span>
+      <span>{{ sclip.title | escape }}</span>
+      {% if sclip.clip_type %}
+      <span class="routine-practice-links__type">{{ sclip.clip_type | escape }}</span>
+      {% endif %}
+    </a>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
