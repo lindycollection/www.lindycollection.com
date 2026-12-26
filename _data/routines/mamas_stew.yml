@@ -1,0 +1,72 @@
+beats_per_bar: 8
+bars_per_phrase: 4
+sections:
+- id: chorus_1
+  title: Chorus 1
+  bars:
+  - RLRR Kicks
+  - LRLL Kicks
+  - RLRR Kicks
+  - LRLL Kicks
+  - R Cross Front + Hold, L Cross Front + Hold
+  - R Cross Front + Hold, L Cross Front + Hold
+  - Mambo Steps RIght Foot
+  - Mambo Steps Left Foot
+  - move: Squat Charleston
+    jazz: squat_charleston
+    note: RLR
+  - move: Squat Charleston
+    jazz: squat_charleston
+    note: LRL
+  - move: Squat Charleston
+    jazz: squat_charleston
+    note: RLR
+  - Squat Charleston Break
+  - move: Boogie Back
+    jazz: boogie_back
+    note: Jump style not kick ball change
+  - Boogie Forward
+  - move: Boogie Back
+    jazz: boogie_back
+    note: Jump Style
+  - Boogie Forward
+  - move: Pivots
+    note: Right Foot Travelling
+  - move: Slip Slops
+    jazz: slip_slops
+    note: Travel Right First
+  - Pivots
+  - Slip Slops
+  - beats: 8
+    splits:
+    - move: Fall Off the Log
+      beats: 4
+      jazz: fall-off-the-log
+      note: R Fall (truncated)
+    - move: Rocks
+      beats: 4
+      jazz: rocks
+      note: Only one Left
+  - beats: 8
+    splits:
+    - move: Fall Off the Log
+      beats: 4
+      jazz: fall-off-the-log
+      note: L Fall (truncated)
+    - move: Rocks
+      beats: 4
+      jazz: rocks
+      note: One R Rock
+  - beats: 8
+    splits:
+    - move: Fall Off the Log
+      beats: 4
+      jazz: fall-off-the-log
+      note: R Fall (truncated)
+    - move: Rocks
+      beats: 4
+      jazz: rocks
+      note: One L Rock
+  - move: Pimp Walk
+    jazz: pimp_walk
+    note: Pimp Walk Off
