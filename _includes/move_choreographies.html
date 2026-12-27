@@ -1,0 +1,24 @@
+{% if include.choreographies and include.choreographies.size > 0 %}
+{% include timeline_styles.html %}
+<section class="video-timeline people-timeline people-timeline--chips-only move-choreographies" aria-label="Included in choreographies">
+  <div class="video-timeline__header">
+    <h4 class="video-timeline__heading">{% if include.choreographies.size == 1 %}Included in Choreography{% else %}Included in Choreographies{% endif %}</h4>
+    <div class="video-timeline__meta">
+      <span class="lc-chip lc-chip--choreography">{{ include.choreographies.size }} {% if include.choreographies.size == 1 %}Choreography{% else %}Choreographies{% endif %}</span>
+    </div>
+  </div>
+  <div class="video-timeline__list">
+    {% for mc in include.choreographies %}
+      <a class="video-timeline__item"
+         href="{{ mc.url | relative_url }}"
+         style="--clip-color: #4f46e5;">
+        <span aria-hidden="true">👯</span>
+        <span class="video-timeline__item-title">{{ mc.title | escape }}</span>
+        {% if mc.occurrences and mc.occurrences > 1 %}
+          <span class="video-timeline__role">{{ mc.occurrences }}&times; in sequence</span>
+        {% endif %}
+      </a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}

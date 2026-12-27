@@ -290,6 +290,7 @@
         x: e.x || "",
         cc: e.cc || 0,
         sc: e.sc || 0,
+        chc: e.chc || 0,
         fl: e.fl || 0,
         cl: e.cl || null,
         th: e.th || "",
@@ -319,6 +320,7 @@
         x: seg.x || "",
         cc: 0,
         sc: 0,
+        chc: 0,
         fl: 0,
         cl: null,
         th: seg.th || "",
@@ -424,6 +426,7 @@
         x: excerpt,
         cc: 0,
         sc: segCount,
+        chc: 0,
         fl: hasSync ? 2 : 0,
         cl: null,
         th: (thTok && thTok !== "ig" && thTok.indexOf("f:") !== 0 && thTok.indexOf("y:") !== 0) ? ("y:" + thTok) : thTok,
@@ -671,6 +674,9 @@
     }
     if (doc.sc > 0) {
       statsParts.push(doc.sc + (doc.sc === 1 ? " Segment" : " Segments"));
+    }
+    if (doc.chc > 0) {
+      statsParts.push(doc.chc + (doc.chc === 1 ? " Choreography" : " Choreographies"));
     }
     if (doc.yr > 0) {
       statsParts.push(String(doc.yr));

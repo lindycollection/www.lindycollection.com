@@ -43,6 +43,8 @@ layout: compress
   {% assign effective_page_clips = page.clips %}
   {% assign effective_segments_by_clip = nil %}
   {% assign effective_segment_count = 0 %}
+  {% assign effective_choreographies = nil %}
+  {% assign effective_choreography_count = 0 %}
   {% assign effective_partner_count = 0 %}
   {% assign effective_person_partners = nil %}
   {% assign page_ent = nil %}
@@ -76,6 +78,14 @@ layout: compress
         {% assign resolved_is_historical_figure = page_ent.is_historical_figure | default: false %}
         {% assign resolved_person_categories = page_ent.categories %}
         {% assign resolved_person_category_labels = page_ent.category_labels %}
+      {% elsif page.collection == 'jazz' or page.collection == 'aerials' %}
+        {% assign effective_choreographies = page_ent.choreographies %}
+        {% assign effective_choreography_count = page_ent.choreography_count | default: 0 %}
+      {% endif %}
+    {% else %}
+      {% if bl_entry and bl_entry.choreographies %}
+        {% assign effective_choreographies = bl_entry.choreographies %}
+        {% assign effective_choreography_count = bl_entry.choreographies | size %}
       {% endif %}
     {% endif %}
     {% if page.collection == 'people' and site.data.person_partners %}
@@ -154,6 +164,11 @@ layout: compress
           {% if effective_segment_count > 0 %}
             <span>
               {{ effective_segment_count }} {% if effective_segment_count == 1 %}Segment{% else %}Segments{% endif %}
+            </span>
+          {% endif %}
+          {% if effective_choreography_count > 0 %}
+            <span>
+              {{ effective_choreography_count }} {% if effective_choreography_count == 1 %}Choreography{% else %}Choreographies{% endif %}
             </span>
           {% endif %}
           {% if page.collection == 'people' and effective_partner_count > 0 %}
@@ -309,6 +324,10 @@ layout: compress
             {% if page_ent and page_ent.performers_xref and page_ent.performers_xref.size > 0 %}
               {% include entity_clip_filter_xref.html items=page_ent.performers_xref total_clips=clip_count label="Performed By:" param_name="performer" subtitle_prefix="by " aria_label="Filter clips by performer" %}
             {% endif %}
+          {% endif %}
+
+          {% if effective_choreographies and effective_choreographies.size > 0 %}
+            {% include move_choreographies.html choreographies=effective_choreographies %}
           {% endif %}
 
           {% if page.collection == 'clips' %}

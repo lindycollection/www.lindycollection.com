@@ -658,6 +658,28 @@
   margin-left: -0.2rem;
 }
 
+.showcase-tag__choreo-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.35rem;
+  padding: 0 0.42rem;
+  border-radius: 999px;
+  background-color: #eef2ff;
+  border: 1px solid #c7d2fe;
+  color: #3730a3;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.showcase-tag__count + .showcase-tag__choreo-count,
+.showcase-tag__seg-count + .showcase-tag__choreo-count {
+  margin-left: -0.2rem;
+}
+
 .home-welcome {
   background-color: $bg-color;
   padding-bottom: 3rem;

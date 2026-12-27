@@ -130,6 +130,7 @@ class Archive:
     routine_data_keys: set[str]
     routine_leaf_strings: dict[str, frozenset[str]]
     routine_bar_counts: dict[str, int]
+    routine_data_objs: dict[str, dict[str, Any]]
 
 
 def _load_doc(path: Path) -> tuple[dict[str, Any], str]:
@@ -439,12 +440,15 @@ def _load_archive(project_dir: Path) -> Archive:
     routine_data_keys: set[str] = set()
     routine_leaf_strings: dict[str, frozenset[str]] = {}
     routine_bar_counts: dict[str, int] = {}
+    routine_data_objs: dict[str, dict[str, Any]] = {}
     routines_data_dir = project_dir / "_data" / "routines"
     if routines_data_dir.is_dir():
         for rp in sorted(routines_data_dir.glob("*.y*ml")):
             routine_data_keys.add(rp.stem)
             robj = yaml.load(rp.read_text(encoding="utf-8", errors="replace"), Loader=_YAML_LOADER)
             routine_bar_counts[rp.stem] = _count_routine_bars(robj)
+            if isinstance(robj, dict):
+                routine_data_objs[rp.stem] = robj
             leaves: set[str] = set()
             stack = [robj]
             while stack:
@@ -647,6 +651,7 @@ def _load_archive(project_dir: Path) -> Archive:
         routine_data_keys=routine_data_keys,
         routine_leaf_strings=routine_leaf_strings,
         routine_bar_counts=routine_bar_counts,
+        routine_data_objs=routine_data_objs,
     )
 
 
@@ -751,6 +756,153 @@ def generate_person_partners(
     return output
 
 
+def _slugify_routine_token(val: str, sep: str = "_") -> str:
+    decomposed = unicodedata.normalize("NFKD", str(val or ""))
+    s = "".join(ch for ch in decomposed if not unicodedata.combining(ch)).lower()
+    s = s.replace("'", "").replace("\u2019", "").replace("&", " and ")
+    s = re.sub(r"[^a-z0-9]+", sep, s)
+    s = re.sub(rf"{re.escape(sep)}+", sep, s)
+    return s.strip(sep)
+
+
+def _extract_routine_choreography_moves(arc: Archive) -> dict[str, list[dict[str, Any]]]:
+    jazz_by_id: dict[str, EntityRecord] = {}
+    aerials_by_id: dict[str, EntityRecord] = {}
+    by_title_jazz: dict[str, EntityRecord] = {}
+    by_title_aerials: dict[str, EntityRecord] = {}
+    by_url: dict[str, EntityRecord] = {}
+
+    for rec in arc.by_col["jazz"]:
+        if rec.fm.get("layout") == "redirect":
+            continue
+        for tok in (rec.stem, rec.slug, rec.stem.lower(), rec.slug.lower()):
+            if tok and tok not in jazz_by_id:
+                jazz_by_id[tok] = rec
+        t_low = rec.title.strip().lower()
+        if t_low and t_low not in by_title_jazz:
+            by_title_jazz[t_low] = rec
+        u_clean = rec.url.rstrip("/")
+        if u_clean:
+            by_url.setdefault(u_clean, rec)
+        for alias in (rec.slug, rec.stem):
+            if alias:
+                by_url.setdefault(f"/solo_jazz/{alias}", rec)
+
+    for rec in arc.by_col["aerials"]:
+        if rec.fm.get("layout") == "redirect":
+            continue
+        for tok in (rec.stem, rec.slug, rec.stem.lower(), rec.slug.lower()):
+            if tok and tok not in aerials_by_id:
+                aerials_by_id[tok] = rec
+        t_low = rec.title.strip().lower()
+        if t_low and t_low not in by_title_aerials:
+            by_title_aerials[t_low] = rec
+        u_clean = rec.url.rstrip("/")
+        if u_clean:
+            by_url.setdefault(u_clean, rec)
+
+    def _resolve_item(entry_dict: Optional[dict[str, Any]], move_name: str) -> Optional[EntityRecord]:
+        if entry_dict is not None:
+            raw_url = str(entry_dict.get("url") or "").strip()
+            if raw_url:
+                u_norm = raw_url.split("#", 1)[0].split("?", 1)[0].rstrip("/")
+                if u_norm in by_url:
+                    return by_url[u_norm]
+            j_raw = str(entry_dict.get("jazz") or "").strip()
+            if j_raw:
+                for cand in (j_raw, j_raw.lower(), _slugify_routine_token(j_raw, "_"), _slugify_routine_token(j_raw, "-")):
+                    if cand and cand in jazz_by_id:
+                        return jazz_by_id[cand]
+            a_raw = str(entry_dict.get("aerial") or "").strip()
+            if a_raw:
+                for cand in (a_raw, a_raw.lower(), _slugify_routine_token(a_raw, "-"), _slugify_routine_token(a_raw, "_")):
+                    if cand and cand in aerials_by_id:
+                        return aerials_by_id[cand]
+        if move_name:
+            has_explicit_jazz = bool(entry_dict and str(entry_dict.get("jazz") or "").strip())
+            has_explicit_aerial = bool(entry_dict and str(entry_dict.get("aerial") or "").strip())
+            norm_t = move_name.lower()
+            m_u = _slugify_routine_token(move_name, "_")
+            m_d = _slugify_routine_token(move_name, "-")
+            if not has_explicit_aerial and norm_t in by_title_jazz:
+                return by_title_jazz[norm_t]
+            if not has_explicit_jazz and norm_t in by_title_aerials:
+                return by_title_aerials[norm_t]
+            if not has_explicit_aerial:
+                hit = jazz_by_id.get(m_u) or jazz_by_id.get(m_d)
+                if hit is not None:
+                    return hit
+            if not has_explicit_jazz:
+                hit = aerials_by_id.get(m_d) or aerials_by_id.get(m_u)
+                if hit is not None:
+                    return hit
+        return None
+
+    agg: dict[tuple[str, str], list[int]] = {}
+    routine_by_stem: dict[str, EntityRecord] = {}
+    for r_rec in arc.by_col["routines"]:
+        if r_rec.fm.get("layout") == "redirect":
+            continue
+        robj = arc.routine_data_objs.get(r_rec.routine_data_key)
+        if not robj:
+            continue
+        routine_by_stem[r_rec.stem] = r_rec
+        raw_sections = robj.get("sections")
+        bar_lists: list[list[Any]] = []
+        if isinstance(raw_sections, list) and len(raw_sections) > 0:
+            for sec in raw_sections:
+                if isinstance(sec, dict) and isinstance(sec.get("bars"), list):
+                    bar_lists.append(sec["bars"])
+        elif isinstance(robj.get("bars"), list):
+            bar_lists.append(robj["bars"])
+
+        global_bar_num = 0
+        for bars in bar_lists:
+            for bar_entry in bars:
+                global_bar_num += 1
+                if isinstance(bar_entry, dict) and isinstance(bar_entry.get("splits"), list) and len(bar_entry["splits"]) > 0:
+                    items = bar_entry["splits"]
+                else:
+                    items = [bar_entry]
+                for item in items:
+                    if isinstance(item, str):
+                        move_name = item.strip()
+                        entry_dict: Optional[dict[str, Any]] = None
+                    elif isinstance(item, dict):
+                        if item.get("link") is False:
+                            continue
+                        raw_mv = item.get("move") if item.get("move") is not None else item.get("title")
+                        move_name = str(raw_mv or "").strip()
+                        entry_dict = item
+                    else:
+                        continue
+                    target_rec = _resolve_item(entry_dict, move_name)
+                    if target_rec is not None:
+                        pkey = (target_rec.key, r_rec.stem)
+                        if pkey not in agg:
+                            agg[pkey] = [1, global_bar_num]
+                        else:
+                            agg[pkey][0] += 1
+                            if global_bar_num < agg[pkey][1]:
+                                agg[pkey][1] = global_bar_num
+
+    out: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
+    for (mv_key, r_stem), (occ, first_bar) in agg.items():
+        r_rec = routine_by_stem[r_stem]
+        out[mv_key].append(
+            {
+                "id": r_rec.stem,
+                "title": r_rec.title,
+                "url": r_rec.url,
+                "occurrences": occ,
+                "first_bar": first_bar,
+            }
+        )
+    for mv_key in out:
+        out[mv_key].sort(key=lambda item: (_fold_sort_title(item["title"]), item["title"].casefold(), item["id"]))
+    return dict(out)
+
+
 def _build_category_filters(
     arc: Archive,
     entity_entries: dict[str, dict[str, Any]],
@@ -784,6 +936,32 @@ def _build_category_filters(
         r_pills.append({"slug": "synchronized_practice", "label": "Synchronized Practice", "count": sync_cnt})
     if r_pills:
         filters["routines"] = {"attr": "data-routine-features", "total": len(r_docs), "pills": r_pills}
+
+    for move_col in ("jazz", "aerials"):
+        m_docs = [r for r in arc.by_col[move_col] if r.fm.get("layout") != "redirect"]
+        in_choreo_cnt = 0
+        choreo_counts: defaultdict[str, int] = defaultdict(int)
+        choreo_meta: dict[str, tuple[str, str]] = {}
+        for r in m_docs:
+            ent = entity_entries.get(r.key, {})
+            choreos = ent.get("choreographies") or []
+            if choreos:
+                in_choreo_cnt += 1
+                for c in choreos:
+                    cid = str(c["id"])
+                    choreo_counts[cid] += 1
+                    choreo_meta.setdefault(cid, (str(c["title"]), str(c["url"])))
+        if in_choreo_cnt > 0:
+            m_pills: list[dict[str, Any]] = []
+            if len(choreo_counts) > 1:
+                m_pills.append({"slug": "in_choreography", "label": "In Choreography", "count": in_choreo_cnt})
+            for cid, cnt in sorted(
+                choreo_counts.items(),
+                key=lambda kv: (-kv[1], _fold_sort_title(choreo_meta[kv[0]][0]), choreo_meta[kv[0]][0].casefold(), kv[0]),
+            ):
+                ctitle, curl = choreo_meta[cid]
+                m_pills.append({"slug": cid, "label": ctitle, "count": cnt, "url": curl})
+            filters[move_col] = {"attr": "data-move-choreographies", "total": len(m_docs), "pills": m_pills}
     return filters
 
 
@@ -818,6 +996,7 @@ def generate_entity_index(
     data_dir = out_dir if out_dir is not None else (project_dir / "_data")
     clips_by_slug = arc.clips_by_slug
     routine_data_keys = arc.routine_data_keys
+    move_choreos = _extract_routine_choreography_moves(arc)
 
     active_xref_fields = {
         str(rec.fm["crossref"]).strip()
@@ -1206,6 +1385,12 @@ def generate_entity_index(
             b_songs_xref = _build_songs_xref_for_tokens()
             if b_songs_xref:
                 entry["songs_xref"] = b_songs_xref
+        elif col in ("jazz", "aerials"):
+            choreos = move_choreos.get(key)
+            if choreos:
+                entry["choreographies"] = choreos
+                entry["choreography_count"] = len(choreos)
+                entry["filter_tokens"] = " ".join(["in_choreography", *(c["id"] for c in choreos)])
 
         output[key] = entry
 
@@ -1454,17 +1639,14 @@ def generate_backlinks(
                 if target_rec:
                     add_entity_bl(target_rec, source_rec)
 
-    routine_leaves = [
-        (r_rec, arc.routine_leaf_strings[r_rec.routine_data_key])
-        for r_rec in arc.by_col["routines"]
-        if r_rec.routine_data_key in arc.routine_leaf_strings
-    ]
-    for move_col in ("jazz", "aerials"):
-        for mv_rec in arc.by_col[move_col]:
-            stem_low = mv_rec.stem.lower()
-            title_low = mv_rec.title.lower()
-            for r_rec, leaves in routine_leaves:
-                if stem_low in leaves or (title_low and title_low in leaves):
+    move_choreos = _extract_routine_choreography_moves(arc)
+    routine_by_stem = {r.stem: r for r in arc.by_col["routines"]}
+    for mv_key, choreos in move_choreos.items():
+        mv_rec = arc.entities.get(mv_key)
+        if mv_rec:
+            for c in choreos:
+                r_rec = routine_by_stem.get(c["id"])
+                if r_rec:
                     add_entity_bl(mv_rec, r_rec)
 
     band_people_map: dict[str, list[dict[str, Any]]] = {}
@@ -1570,7 +1752,12 @@ def generate_backlinks(
                     b_seen[prec.target_id] = len(b_people)
                     b_people.append(p_item)
 
-    all_ekeys = set(entity_backlinks.keys()) | set(band_people_map.keys()) | set(person_bands_map.keys())
+    all_ekeys = (
+        set(entity_backlinks.keys())
+        | set(band_people_map.keys())
+        | set(person_bands_map.keys())
+        | set(move_choreos.keys())
+    )
     for ekey in sorted(all_ekeys):
         ent_out: dict[str, Any] = {}
         if entity_backlinks.get(ekey):
@@ -1579,6 +1766,8 @@ def generate_backlinks(
             ent_out["people"] = band_people_map[ekey]
         if person_bands_map.get(ekey):
             ent_out["bands"] = person_bands_map[ekey]
+        if move_choreos.get(ekey):
+            ent_out["choreographies"] = move_choreos[ekey]
         if ent_out:
             output[ekey] = ent_out
 
@@ -1713,10 +1902,13 @@ def generate_homepage_showcase(
                 item["thumb"] = thumb
             cc = ent.get("clip_count", 0)
             sc = ent.get("segment_count", 0)
+            chc = ent.get("choreography_count", 0)
             if cc > 0:
                 item["clips"] = cc
             if sc > 0:
                 item["segments"] = sc
+            if chc > 0:
+                item["choreographies"] = chc
             if excerpt:
                 item["excerpt"] = excerpt
             if gkey == "routines":
@@ -1772,6 +1964,9 @@ def generate_homepage_showcase(
                 t_item["clips"] = cc
             if sc > 0:
                 t_item["segments"] = sc
+            chc = ent.get("choreography_count", 0)
+            if chc > 0:
+                t_item["choreographies"] = chc
             if is_idx:
                 t_item["indexed"] = True
                 cat_indexed += 1
@@ -2248,6 +2443,8 @@ def generate_search_catalog(
         if ei.get("has_sync"):
             flags |= 2
             add_alias("Synchronized Practice Karaoke")
+        if int(ei.get("choreography_count") or 0) > 0:
+            add_alias("Choreography")
 
         if rec.collection == "people":
             if rec.is_historical_figure:
@@ -2306,10 +2503,13 @@ def generate_search_catalog(
 
         cc = int(ei.get("clip_count") or 0)
         sc = int(ei.get("segment_count") or 0)
+        chc = int(ei.get("choreography_count") or 0)
         if cc > 0:
             item["cc"] = cc
         if sc > 0:
             item["sc"] = sc
+        if chc > 0:
+            item["chc"] = chc
         if flags > 0:
             item["fl"] = flags
         if rec.collection == "people" and list(rec.categories) != ["dancer"]:
