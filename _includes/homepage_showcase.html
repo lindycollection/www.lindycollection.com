@@ -58,6 +58,7 @@
             {% endif %}
             {% assign init_clips = init_item.clips | default: 0 %}
             {% assign init_segs = init_item.segments | default: 0 %}
+            {% assign init_choreos = init_item.choreographies | default: 0 %}
             {% assign init_has_excerpt = false %}
             {% if init_item.excerpt and init_item.excerpt != "" %}
               {% assign init_has_excerpt = true %}
@@ -83,7 +84,7 @@
                 {% endif %}
                 <p class="spotlight-card__excerpt" data-spotlight-excerpt{% unless init_has_excerpt %} hidden{% endunless %}>{{ init_item.excerpt | escape }}</p>
                 <div class="spotlight-card__footer">
-                  <span class="spotlight-card__count" data-spotlight-count>{{ init_clips }} {% if init_clips == 1 %}Clip{% else %}Clips{% endif %}{% if init_segs > 0 %} &middot; {{ init_segs }} {% if init_segs == 1 %}Segment{% else %}Segments{% endif %}{% endif %}</span>
+                  <span class="spotlight-card__count" data-spotlight-count>{{ init_clips }} {% if init_clips == 1 %}Clip{% else %}Clips{% endif %}{% if init_segs > 0 %} &middot; {{ init_segs }} {% if init_segs == 1 %}Segment{% else %}Segments{% endif %}{% endif %}{% if init_choreos > 0 %} &middot; {{ init_choreos }} {% if init_choreos == 1 %}Choreography{% else %}Choreographies{% endif %}{% endif %}</span>
                   <span class="spotlight-card__cta">
                     <span>Explore</span>
                     <span class="spotlight-card__arrow" aria-hidden="true">&rarr;</span>
@@ -250,9 +251,13 @@
     if (countEl) {
       var cClips = chosen.clips || 0;
       var cSegs = chosen.segments || 0;
+      var cChoreos = chosen.choreographies || 0;
       var countText = cClips + (cClips === 1 ? " Clip" : " Clips");
       if (cSegs > 0) {
         countText += " \u00b7 " + cSegs + (cSegs === 1 ? " Segment" : " Segments");
+      }
+      if (cChoreos > 0) {
+        countText += " \u00b7 " + cChoreos + (cChoreos === 1 ? " Choreography" : " Choreographies");
       }
       countEl.textContent = countText;
     }
@@ -304,7 +309,7 @@
         <div class="showcase-tags-box">
           <div class="showcase-tags">
             {% for tp in cat.topics %}
-            <a class="showcase-tag" href="{{ tp.url | relative_url }}"{% if tp.indexed %} data-indexed="1"{% endif %}><span class="showcase-tag__label">{{ tp.title | escape }}</span>{% if tp.clips and tp.clips > 0 %}<span class="showcase-tag__count" title="{{ tp.clips }} {% if tp.clips == 1 %}clip{% else %}clips{% endif %}">{{ tp.clips }}</span>{% endif %}{% if tp.segments and tp.segments > 0 %}<span class="showcase-tag__seg-count" title="{{ tp.segments }} {% if tp.segments == 1 %}segment{% else %}segments{% endif %}">{{ tp.segments }} seg</span>{% endif %}</a>
+            <a class="showcase-tag" href="{{ tp.url | relative_url }}"{% if tp.indexed %} data-indexed="1"{% endif %}><span class="showcase-tag__label">{{ tp.title | escape }}</span>{% if tp.clips and tp.clips > 0 %}<span class="showcase-tag__count" title="{{ tp.clips }} {% if tp.clips == 1 %}clip{% else %}clips{% endif %}">{{ tp.clips }}</span>{% endif %}{% if tp.segments and tp.segments > 0 %}<span class="showcase-tag__seg-count" title="{{ tp.segments }} {% if tp.segments == 1 %}segment{% else %}segments{% endif %}">{{ tp.segments }} seg</span>{% endif %}{% if tp.choreographies and tp.choreographies > 0 %}<span class="showcase-tag__choreo-count" title="Included in {{ tp.choreographies }} {% if tp.choreographies == 1 %}choreography{% else %}choreographies{% endif %}">{{ tp.choreographies }} choreo</span>{% endif %}</a>
             {% endfor %}
           </div>
         </div>

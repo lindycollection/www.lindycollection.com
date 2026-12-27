@@ -12,7 +12,8 @@
   transition: box-shadow .25s ease;
 
   &:hover,
-  &:focus {
+  &:focus,
+  &:focus-within {
     border-bottom: 0;
     box-shadow: 0 2px 40px 0 hsla(232, 8%, 63%, .3);
   }
@@ -135,4 +136,17 @@
     margin: 0 0.35rem;
     opacity: 0.65;
   }
+}
+
+.post-card__stat--choreography {
+  color: #3730a3;
+  font-weight: 600;
+}
+
+.post-card__choreos {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 0.75rem;
 }

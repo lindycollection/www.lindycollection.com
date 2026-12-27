@@ -1487,5 +1487,289 @@ class TestBandsAndSongsCollections(unittest.TestCase):
                 self.assertIn("MUSIC_SEARCH_OK", proc.stdout)
 
 
+class TestMoveChoreographyBackReferences(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.real_arc = _get_real_archive()
+
+    def test_synthetic_choreography_back_references_resolution_and_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "_jazz").mkdir()
+            (root / "_aerials").mkdir()
+            (root / "_routines").mkdir()
+            (root / "_data" / "routines").mkdir(parents=True)
+            (root / "_clips").mkdir()
+
+            (root / "_jazz" / "suzie-q.md").write_text("---\ntitle: Suzie Q\n---\n", encoding="utf-8")
+            (root / "_jazz" / "boogie_back.md").write_text("---\ntitle: Boogie Back\n---\n", encoding="utf-8")
+            (root / "_jazz" / "half_break.md").write_text("---\ntitle: Half Break\n---\n", encoding="utf-8")
+            (root / "_jazz" / "note.md").write_text("---\ntitle: Note\n---\n", encoding="utf-8")
+            (root / "_jazz" / "ignored_move.md").write_text("---\ntitle: Ignored Move\n---\n", encoding="utf-8")
+            (root / "_jazz" / "url_move.md").write_text("---\ntitle: Url Move\n---\n", encoding="utf-8")
+            (root / "_aerials" / "pancake.md").write_text("---\ntitle: Pancake\n---\n", encoding="utf-8")
+
+            (root / "_routines" / "routine_a.md").write_text("---\ntitle: Routine A\n---\n", encoding="utf-8")
+            (root / "_routines" / "routine_b.md").write_text("---\ntitle: Routine B\n---\n", encoding="utf-8")
+
+            (root / "_data" / "routines" / "routine_a.yml").write_text(
+                "beats_per_bar: 8\n"
+                "sections:\n"
+                "  - id: s1\n"
+                "    title: Note\n"
+                "    bars:\n"
+                "      - Boogie Back\n"
+                "      - move: Custom Suzie\n"
+                "        jazz: suzie_q\n"
+                "        note: note this is ignored\n"
+                "      - beats: 8\n"
+                "        splits:\n"
+                "          - move: Half Break\n"
+                "            beats: 4\n"
+                "          - move: Pancake\n"
+                "            aerial: pancake\n"
+                "            beats: 4\n"
+                "      - move: Ignored Move\n"
+                "        link: false\n"
+                "      - move: Direct Link\n"
+                "        url: /solo_jazz/url_move/?ref=1#top\n",
+                encoding="utf-8",
+            )
+            (root / "_data" / "routines" / "routine_b.yml").write_text(
+                "beats_per_bar: 8\n"
+                "bars:\n"
+                "  - Boogie Back\n"
+                "  - move: Boogie Back\n"
+                "    jazz: boogie_back\n"
+                "  - move: Half Break\n"
+                "    jazz: half_break\n",
+                encoding="utf-8",
+            )
+
+            out_dir = root / "_out"
+            precompute_data.main(["--project-dir", str(root), "--out-dir", str(out_dir), "--skip-css"])
+
+            ent_idx = json.loads((out_dir / "entity_index.json").read_text(encoding="utf-8"))
+            bl = json.loads((out_dir / "backlinks.json").read_text(encoding="utf-8"))
+            hs = json.loads((out_dir / "homepage_showcase.json").read_text(encoding="utf-8"))
+            t1 = json.loads((out_dir / "search" / "tier1.json").read_text(encoding="utf-8"))
+            t2 = json.loads((out_dir / "search" / "tier2.json").read_text(encoding="utf-8"))
+
+            boogie_ent = ent_idx["jazz/boogie_back"]
+            self.assertEqual(boogie_ent["choreography_count"], 2)
+            self.assertEqual(boogie_ent["filter_tokens"], "in_choreography routine_a routine_b")
+            self.assertEqual(
+                boogie_ent["choreographies"],
+                [
+                    {"id": "routine_a", "title": "Routine A", "url": "/routines/routine_a/", "occurrences": 1, "first_bar": 1},
+                    {"id": "routine_b", "title": "Routine B", "url": "/routines/routine_b/", "occurrences": 2, "first_bar": 1},
+                ],
+            )
+            self.assertEqual(ent_idx["jazz/suzie-q"]["choreography_count"], 1)
+            self.assertEqual(ent_idx["jazz/suzie-q"]["choreographies"][0]["first_bar"], 2)
+            self.assertEqual(ent_idx["jazz/half_break"]["choreography_count"], 2)
+            self.assertEqual(ent_idx["jazz/url_move"]["choreography_count"], 1)
+            self.assertEqual(ent_idx["aerials/pancake"]["choreography_count"], 1)
+            self.assertNotIn("choreographies", ent_idx["jazz/note"])
+            self.assertNotIn("choreographies", ent_idx["jazz/ignored_move"])
+
+            jazz_filter = ent_idx["_category_filters"]["jazz"]
+            self.assertEqual(jazz_filter["attr"], "data-move-choreographies")
+            self.assertEqual(jazz_filter["total"], 6)
+            self.assertEqual(
+                jazz_filter["pills"],
+                [
+                    {"slug": "in_choreography", "label": "In Choreography", "count": 4},
+                    {"slug": "routine_a", "label": "Routine A", "count": 4, "url": "/routines/routine_a/"},
+                    {"slug": "routine_b", "label": "Routine B", "count": 2, "url": "/routines/routine_b/"},
+                ],
+            )
+
+            self.assertNotIn("jazz/note", bl)
+            self.assertNotIn("jazz/ignored_move", bl)
+            self.assertEqual(bl["jazz/boogie_back"]["choreographies"], boogie_ent["choreographies"])
+            self.assertEqual(
+                {r["url"] for r in bl["jazz/boogie_back"]["refs"]},
+                {"/routines/routine_a/", "/routines/routine_b/"},
+            )
+
+            hs_jazz_spot = {x["url"]: x for x in hs["spotlights"]["jazz"]}
+            self.assertEqual(hs_jazz_spot["/jazz/boogie_back/"]["choreographies"], 2)
+            self.assertEqual(hs_jazz_spot["/jazz/suzie-q/"]["choreographies"], 1)
+            self.assertNotIn("choreographies", hs_jazz_spot["/jazz/note/"])
+
+            hs_jazz_cat = next(c for c in hs["categories"] if c["key"] == "jazz")
+            hs_jazz_topics = {x["url"]: x for x in hs_jazz_cat["topics"]}
+            self.assertEqual(hs_jazz_topics["/jazz/boogie_back/"]["choreographies"], 2)
+            self.assertNotIn("choreographies", hs_jazz_topics["/jazz/note/"])
+
+            boogie_t1 = next(e for e in t1["entities"] if e["u"] == "/jazz/boogie_back/")
+            self.assertEqual(boogie_t1["chc"], 2)
+            self.assertIn("choreography", boogie_t1["a"].lower())
+            suzie_t1 = next(e for e in t1["entities"] if e["u"] == "/jazz/suzie-q/")
+            self.assertEqual(suzie_t1["chc"], 1)
+            self.assertIn("choreography", suzie_t1["a"].lower())
+
+            node_bin = shutil.which("node") or shutil.which("nodejs")
+            gjs_bin = shutil.which("gjs")
+            if node_bin or gjs_bin:
+                ms_code = (REPO_ROOT / "assets" / "js" / "vendor" / "minisearch.min.js").read_text(encoding="utf-8")
+                search_code = (REPO_ROOT / "assets" / "js" / "search.js").read_text(encoding="utf-8")
+                harness_code = f"""
+                var globalObj = typeof globalThis !== "undefined" ? globalThis : this;
+                globalObj.window = globalObj;
+                globalObj.setTimeout = function(fn, ms) {{
+                  if (!ms) {{ globalObj.__deferredTier2 = fn; return 1; }}
+                  return 1;
+                }};
+                var TIER1_DATA = {json.dumps(t1)};
+                var TIER2_DATA = {json.dumps(t2)};
+                var mockInput = {{ value: "", addEventListener: function() {{}}, setAttribute: function() {{}}, removeAttribute: function() {{}}, focus: function() {{}}, blur: function() {{}} }};
+                var mockFilters = {{ innerHTML: "" }};
+                var mockSubFilters = {{ innerHTML: "", hidden: true }};
+                var mockMeta = {{ textContent: "" }};
+                var mockResults = {{ innerHTML: "", querySelectorAll: function() {{ return []; }} }};
+                var mockWidget = {{
+                  dataset: {{}},
+                  getAttribute: function(n) {{ return n === "data-lc-search-widget" ? "modal" : ""; }},
+                  querySelector: function(sel) {{
+                    if (sel === "[data-lc-search-input]") return mockInput;
+                    if (sel === "[data-lc-search-filters]") return mockFilters;
+                    if (sel === "[data-lc-search-subfilters]") return mockSubFilters;
+                    if (sel === "[data-lc-search-meta]") return mockMeta;
+                    if (sel === "[data-lc-search-results]") return mockResults;
+                    return null;
+                  }},
+                  addEventListener: function() {{}},
+                  contains: function() {{ return true; }}
+                }};
+                globalObj.document = {{
+                  activeElement: mockInput,
+                  querySelectorAll: function(sel) {{ return sel === "[data-lc-search-widget]" ? [mockWidget] : []; }},
+                  addEventListener: function() {{}}
+                }};
+                globalObj.fetch = function(url) {{
+                  if (url.indexOf("tier1.json") !== -1) return Promise.resolve({{ ok: true, json: function() {{ return Promise.resolve(TIER1_DATA); }} }});
+                  if (url.indexOf("tier2.json") !== -1) return Promise.resolve({{ ok: true, json: function() {{ return Promise.resolve(TIER2_DATA); }} }});
+                  throw new Error("Unexpected fetch: " + url);
+                }};
+                var cjsModule = {{ exports: {{}} }};
+                (new Function("module", "exports", "define", {json.dumps(ms_code)}))(cjsModule, cjsModule.exports, undefined);
+                globalObj.MiniSearch = cjsModule.exports.default || cjsModule.exports || globalObj.MiniSearch;
+                (new Function({json.dumps(search_code)}))();
+                async function runChoreoSearchChecks() {{
+                  await window.LindySearch.activate();
+                  var w = window.LindySearch.store.widgets[0];
+                  mockInput.value = "Boogie Back";
+                  w.state.cat = "jazz";
+                  w.render();
+                  if (mockResults.innerHTML.indexOf("2 Choreographies") === -1) {{
+                    throw new Error("Expected '2 Choreographies' stat on Boogie Back: " + mockResults.innerHTML);
+                  }}
+                  mockInput.value = "Suzie Q";
+                  w.state.cat = "jazz";
+                  w.render();
+                  if (mockResults.innerHTML.indexOf("1 Choreography") === -1) {{
+                    throw new Error("Expected '1 Choreography' stat on Suzie Q: " + mockResults.innerHTML);
+                  }}
+                  return "CHOREO_SEARCH_OK";
+                }}
+                """
+                harness_path = out_dir / "run_choreo_search_test.js"
+                if node_bin:
+                    harness_path.write_text(
+                        harness_code + "\nrunChoreoSearchChecks().then(r => { console.log(r); process.exit(0); }).catch(e => { console.error(e); process.exit(1); });\n",
+                        encoding="utf-8",
+                    )
+                    proc = subprocess.run([node_bin, str(harness_path)], capture_output=True, text=True, check=False)
+                else:
+                    harness_path.write_text(
+                        harness_code
+                        + "\nimports.mainloop;\nvar loopError = null;\nvar done = false;\n"
+                        + "runChoreoSearchChecks().then(function(r) { print(r); done = true; }).catch(function(e) { loopError = e; done = true; });\n"
+                        + "const GLib = imports.gi.GLib;\nconst ctx = GLib.MainContext.default();\n"
+                        + "while (!done) { ctx.iteration(true); }\n"
+                        + "if (loopError) { throw loopError; }\n",
+                        encoding="utf-8",
+                    )
+                    proc = subprocess.run([gjs_bin, str(harness_path)], capture_output=True, text=True, check=False)
+                self.assertEqual(proc.returncode, 0, f"Choreo JS search harness failed:\n{proc.stdout}\n{proc.stderr}")
+                self.assertIn("CHOREO_SEARCH_OK", proc.stdout)
+
+    def test_real_archive_choreography_back_references_and_templates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ent_idx = precompute_data.generate_entity_index(REPO_ROOT, archive=self.real_arc, out_dir=Path(tmp))
+
+        shim_moves = {
+            "boogie_back",
+            "boogie_forward",
+            "shim_sham_half_break",
+            "shim_sham_pushes",
+            "shim_sham_step",
+            "shorty_george",
+            "tackie_annie",
+            "toba_break",
+        }
+        jive_moves = {
+            "half_break",
+            "mess_around",
+            "suzie-q",
+        }
+        for stem in shim_moves:
+            ent = ent_idx[f"jazz/{stem}"]
+            self.assertIn("shim_sham", {c["id"] for c in ent["choreographies"]}, stem)
+        for stem in jive_moves:
+            ent = ent_idx[f"jazz/{stem}"]
+            self.assertIn("doin_the_jive", {c["id"] for c in ent["choreographies"]}, stem)
+
+        self.assertTrue({"mamas_stew", "shim_sham", "tranky_doo"} <= {c["id"] for c in ent_idx["jazz/boogie_back"]["choreographies"]})
+        self.assertGreaterEqual(ent_idx["jazz/boogie_back"]["choreography_count"], 3)
+        self.assertTrue({"doin_the_jive", "tranky_doo"} <= {c["id"] for c in ent_idx["jazz/suzie-q"]["choreographies"]})
+        self.assertGreaterEqual(ent_idx["jazz/suzie-q"]["choreography_count"], 2)
+        self.assertTrue({"mamas_stew", "tranky_doo"} <= {c["id"] for c in ent_idx["jazz/fall-off-the-log"]["choreographies"]})
+        self.assertGreaterEqual(ent_idx["jazz/fall-off-the-log"]["choreography_count"], 2)
+
+        jazz_filter = ent_idx["_category_filters"]["jazz"]
+        self.assertEqual(jazz_filter["attr"], "data-move-choreographies")
+        pill_counts = {p["slug"]: p["count"] for p in jazz_filter["pills"]}
+        self.assertEqual(pill_counts["shim_sham"], 8)
+        self.assertEqual(pill_counts["doin_the_jive"], 3)
+        self.assertEqual(pill_counts["mamas_stew"], 7)
+        self.assertEqual(pill_counts["tranky_doo"], 21)
+        self.assertGreaterEqual(pill_counts["in_choreography"], 25)
+
+        # Inline script compress.html safety checks
+        for rel in ("_layouts/category_home.html", "_includes/homepage_showcase.html"):
+            txt = (REPO_ROOT / rel).read_text(encoding="utf-8")
+            for idx, m in enumerate(re.finditer(r"<script(?![^>]*type=['\"]application/json['\"])[^>]*>(.*?)</script>", txt, re.DOTALL)):
+                for line in m.group(1).splitlines():
+                    stripped = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', '""', line)
+                    stripped = stripped.replace("\\/", "")
+                    self.assertNotIn("//", stripped, f"{rel} inline script #{idx} unsafe under compress.html: {line}")
+
+        card_txt = (REPO_ROOT / "_includes" / "card.html").read_text(encoding="utf-8")
+        self.assertIn('<article class="post-card', card_txt)
+        self.assertIn('class="post-card__title-link"', card_txt)
+        self.assertIn("post-card__sublink", card_txt)
+        self.assertIn("post-card__stat--choreography", card_txt)
+        self.assertIn("data-move-choreographies=", card_txt)
+        self.assertNotIn('<a class="post-card"', card_txt)
+
+        try:
+            import sass  # noqa: F401
+        except ImportError:
+            pass
+        else:
+            with tempfile.TemporaryDirectory() as tmp:
+                dest_css = Path(tmp) / "compiled_main.css"
+                precompute_data.compile_css(REPO_ROOT, dest_css=dest_css)
+                css_text = dest_css.read_text(encoding="utf-8")
+                self.assertIn(".post-card__title-link", css_text)
+                self.assertIn(".post-card__sublink", css_text)
+                self.assertIn(".post-card__stat--choreography", css_text)
+                self.assertIn(".post-card__choreos", css_text)
+                self.assertIn(".showcase-tag__choreo-count", css_text)
+
+
 if __name__ == "__main__":
     unittest.main()
