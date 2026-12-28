@@ -28,6 +28,7 @@ from clip_utils import (  # noqa: E402
     parse_meta_pairs,
     prompt_clip_type,
     prompt_event,
+    resolve_yt_cookies_path,
     write_clip_file,
 )
 
@@ -41,6 +42,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--create-event", action="store_true", help="Create _events/<event>.md if missing")
     parser.add_argument("-t", "--clip-type", choices=VALID_CLIP_TYPES, default=None)
     parser.add_argument("--id-prefix", default=None, help="Optional prefix for generated clip_id filenames")
+    parser.add_argument(
+        "--cookies",
+        type=Path,
+        default=None,
+        help="Path to Netscape-format cookies.txt file for yt-dlp (defaults to ~/yt-cookies.txt if present)",
+    )
+    parser.add_argument("--no-cookies", action="store_true", help="Do not load default YouTube cookies file")
     parser.add_argument("-m", "--meta", action="append", default=[], metavar="KEY=VALUE")
     parser.add_argument(
         "--youtube-api-key",
@@ -65,6 +73,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     interactive = not args.yes
+    cookies_file = resolve_yt_cookies_path(args.cookies, use_default=not args.no_cookies)
     try:
         extra_meta = parse_meta_pairs(args.meta)
         raw_playlists = list(args.playlists)
@@ -80,6 +89,7 @@ def main(argv: list[str] | None = None) -> int:
                 url,
                 youtube_api_key=args.youtube_api_key,
                 use_youtube_api=not args.no_youtube_api,
+                cookies_file=cookies_file,
             )
             for url in normalized_urls
         ]
@@ -148,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
                     }
                 else:
                     if video_ydl is None:
-                        video_ydl = stack.enter_context(create_video_ydl())
+                        video_ydl = stack.enter_context(create_video_ydl(cookies_file=cookies_file))
                     if ydl_calls_made > 0 and sleep_sec > 0:
                         time.sleep(sleep_sec)
                     details = fetch_clip_metadata(
@@ -156,6 +166,7 @@ def main(argv: list[str] | None = None) -> int:
                         ydl=video_ydl,
                         youtube_api_key=args.youtube_api_key,
                         use_youtube_api=not args.no_youtube_api,
+                        cookies_file=cookies_file,
                     )
                     ydl_calls_made += 1
 
