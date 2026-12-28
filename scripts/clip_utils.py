@@ -12,6 +12,7 @@ import re
 import shutil
 import sys
 import tempfile
+from typing import Any, Sequence
 from urllib.parse import parse_qs, unquote, urlparse
 
 import frontmatter
@@ -23,9 +24,18 @@ from yt_dlp.extractor.youtube import YoutubeIE
 from yt_dlp.utils import ExtractorError, parse_duration
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from scripts.tagging.clip_type_rules import (  # noqa: E402
+    CLIP_TYPE_CHOICES,
+    VALID_CLIP_TYPES,
+    infer_clip_type_from_title,
+    resolve_effective_clip_type,
+)
 from youtube_api import (  # noqa: E402
     YouTubeApiError,
     fetch_youtube_playlist_api,
@@ -33,8 +43,6 @@ from youtube_api import (  # noqa: E402
     is_youtube_rate_limit_error,
     resolve_youtube_api_key,
 )
-
-REPO_ROOT = Path(__file__).resolve().parents[1]
 
 COLLECTIONS_MAP: dict[str, str] = {
     "aerials": "_aerials",
@@ -48,19 +56,37 @@ COLLECTIONS_MAP: dict[str, str] = {
 }
 collections_map = COLLECTIONS_MAP
 
-VALID_CLIP_TYPES: tuple[str, ...] = (
-    "tutorial",
-    "interview",
-    "competition",
-    "performance",
-    "routine",
-    "social",
-    "recap",
-    "historical",
-)
-
 UNPLAYABLE_TITLES = frozenset({"[private video]", "[deleted video]", "[unavailable video]"})
-UPPERCASE_ACRONYMS = frozenset({"ilhc", "alhc", "ulhs", "wnh", "dcss", "nyc", "uk", "us", "sea", "jb"})
+UPPERCASE_ACRONYMS = frozenset(
+    {
+        "ilhc",
+        "alhc",
+        "ulhs",
+        "wnh",
+        "dcss",
+        "nyc",
+        "uk",
+        "us",
+        "sea",
+        "jb",
+        "esdc",
+        "csc",
+        "asdc",
+        "mwlf",
+        "sonh",
+        "rtsf",
+        "csi",
+        "abw",
+        "ebc",
+        "ebf",
+        "glbe",
+        "nh",
+        "njc",
+        "hrh",
+        "mlx",
+        "elef",
+    }
+)
 DEFAULT_YT_COOKIES_PATH = Path.home() / "yt-cookies.txt"
 _TEMP_COOKIE_CACHE: dict[Path, str] = {}
 
@@ -295,13 +321,14 @@ def fetch_clip_metadata(
     youtube_api_key: str | None = None,
     use_youtube_api: bool = True,
     cookies_file: Path | str | None = None,
-) -> dict[str, str]:
+) -> dict[str, Any]:
     """
-    Fetch platform IDs, title, and upload_date for a YouTube or Instagram clip.
+    Fetch platform IDs, title, upload_date, and optional YouTube description/duration/chapters
+    for a YouTube or Instagram clip.
     Prefers official YouTube Data API v3 (`YOUTUBE_API_KEY` or `--youtube-api-key`) when configured
     to avoid unauthenticated `yt-dlp` scraping, falling back transparently to `yt-dlp`.
     """
-    media = parse_media_source(raw_source)
+    media: dict[str, Any] = dict(parse_media_source(raw_source))
     if media["platform"] == "youtube" and use_youtube_api:
         eff_key = resolve_youtube_api_key(youtube_api_key)
         if eff_key:
@@ -320,6 +347,11 @@ def fetch_clip_metadata(
                     media["title"] = raw_title
                 if item.get("upload_date"):
                     media["upload_date"] = str(item["upload_date"])
+                media["description"] = str(item.get("description") or "").strip()
+                media["duration_sec"] = item.get("duration_sec")
+                media["channel"] = str(item.get("channel") or "").strip()
+                media["chapters"] = item.get("chapters") or []
+                media["has_yt_metadata"] = True
                 return media
             except YouTubeApiError as api_exc:
                 print(f"Note: YouTube Data API v3 unavailable ({api_exc}); falling back to yt-dlp.", file=sys.stderr)
@@ -358,6 +390,12 @@ def fetch_clip_metadata(
         upload_date = _format_upload_date(info)
         if upload_date:
             media["upload_date"] = upload_date
+        if media["platform"] == "youtube" and ("description" in info or info.get("duration") is not None):
+            media["description"] = str(info.get("description") or "").strip()
+            media["duration_sec"] = info.get("duration")
+            media["channel"] = str(info.get("channel") or info.get("uploader") or "").strip()
+            media["chapters"] = info.get("chapters") or []
+            media["has_yt_metadata"] = True
     except Exception as exc:
         err_msg = str(exc)
         if is_youtube_rate_limit_error(err_msg):
@@ -366,6 +404,30 @@ def fetch_clip_metadata(
             media["unavailable"] = err_msg
         print(f"Could not auto-fetch metadata from {media['platform']} ({exc}).")
     return media
+
+
+def cache_imported_yt_metadata(
+    entries: Sequence[dict[str, Any]],
+    root_dir: Path = REPO_ROOT,
+    db_path: Path | None = None,
+) -> int:
+    """
+    Persist fetched YouTube descriptions/channels/durations/chapters into `.tagging/workspace.sqlite3`
+    without creating `.tagging/` when no entries carry YouTube metadata.
+    """
+    valid_entries = [
+        e for e in entries if e.get("youtube_id") and e.get("has_yt_metadata")
+    ]
+    if not valid_entries:
+        return 0
+    from scripts.tagging.db import open_workspace_db, upsert_yt_metadata_batch
+
+    target_db = db_path or (root_dir / ".tagging" / "workspace.sqlite3")
+    conn = open_workspace_db(target_db)
+    try:
+        return upsert_yt_metadata_batch(conn, valid_entries)
+    finally:
+        conn.close()
 
 
 def normalize_playlist_url(raw_playlist: str) -> str:
@@ -422,7 +484,7 @@ def fetch_playlist_videos(
     youtube_api_key: str | None = None,
     use_youtube_api: bool = True,
     cookies_file: Path | str | None = None,
-) -> tuple[str, list[dict[str, str]]]:
+) -> tuple[str, list[dict[str, Any]]]:
     """
     Return (playlist_title, playable_videos) for a YouTube playlist URL or ID.
     Prefers official YouTube Data API v3 (`YOUTUBE_API_KEY` or `--youtube-api-key`) when configured,
@@ -541,7 +603,7 @@ def generate_unique_clip_id(
 def build_clip_frontmatter(
     clip_id: str | None = None,
     title: str = "",
-    media: dict[str, str] | None = None,
+    media: dict[str, Any] | None = None,
     *,
     clip_type: str | None = None,
     event: str | None = None,
@@ -554,6 +616,7 @@ def build_clip_frontmatter(
     """Assemble ordered YAML frontmatter fields for a clip markdown file (ID is encoded in the filename)."""
     del clip_id  # Clip ID is derived strictly from `_clips/<clip_id>.md` filename
     media = media or {}
+    effective_clip_type = infer_clip_type_from_title(title)[0] if clip_type == "auto" else clip_type
     info: dict[str, object] = {"layout": "post", "title": title}
     if media.get("platform") == "instagram":
         info["instagram_id"] = media["instagram_id"]
@@ -562,7 +625,7 @@ def build_clip_frontmatter(
         info["youtube_id"] = media["youtube_id"]
 
     optional: dict[str, object] = {
-        "clip_type": clip_type,
+        "clip_type": effective_clip_type,
         "event": event,
         "people": people if people else None,
         "start_time": start_time,

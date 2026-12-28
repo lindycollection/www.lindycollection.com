@@ -141,6 +141,22 @@ python3 scripts/precompute_data.py
 ghrocker . --build-only --mode non-interactive
 ```
 
+### Bulk Event Discovery & Worktree Proposal Handoff
+
+- **Discover channel playlists & uploads** (low-quota Data API v3; avoids 100-unit `search.list`):
+  ```bash
+  python3 scripts/discover_event_videos.py "@ChannelHandle" --query "ulhs" --year 2001-2013 --event-series ulhs --scan-uploads --format commands
+  ```
+- **Import untagged playlists with automatic `clip_type` inference & zero-extra-call description caching**:
+  ```bash
+  python3 scripts/add_playlist.py "<PLAYLIST_ID>" --event ulhs_2007 --create-event --id-prefix ulhs_2007 --clip-type auto --yes
+  ```
+- **Hand off staged proposals to your default checkout's Review Studio** (never overwrites existing reviewed/edited/applied proposals on the target; proposals for clips not yet checked out on the target stay in `staged_proposals` and auto-promote on the next `sync` / `review` after merging):
+  ```bash
+  python3 scripts/tag_clips.py handoff --dry-run
+  python3 scripts/tag_clips.py handoff
+  ```
+
 ---
 
 ## 3. Combined Song + Performers (`--topic music`) Clip-by-Clip Recognition & Review

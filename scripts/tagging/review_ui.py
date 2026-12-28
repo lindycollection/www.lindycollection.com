@@ -3463,6 +3463,7 @@ def _record_decision_and_learn(
     review_status: str,
     revised_payload: dict[str, Any] | None = None,
     reason_code: str | None = None,
+    refresh_siblings: bool = True,
 ) -> int:
     row = conn.execute(
         """
@@ -3571,7 +3572,7 @@ def _record_decision_and_learn(
         data_dir=repo_root / "scripts" / "tagging" / "data",
     )
 
-    if row["topic"] == "people" and effective_action in ("accepted", "revised"):
+    if refresh_siblings and row["topic"] == "people" and effective_action in ("accepted", "revised"):
         return _refresh_pending_people_siblings(conn, repo_root)
     return 0
 

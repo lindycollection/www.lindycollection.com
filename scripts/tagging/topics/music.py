@@ -45,7 +45,8 @@ _GENRE_DESCRIPTOR_RE = re.compile(
 
 
 def _clean_music_value(raw: str) -> str:
-    val = str(raw or "").strip().strip("\"'“”‘’")
+    val = re.sub(r"[\ufeff\u200b\u200c\u200d\u200e\u200f]", "", str(raw or ""))
+    val = val.strip().strip("\"'“”‘’").strip(" ,;:")
     val = re.sub(r"\s+", " ", val).strip()
     if not val or _NOISE_VALUE_RE.match(val):
         return ""
@@ -75,6 +76,9 @@ def _split_performer_credit(raw_credit: str) -> list[dict[str, str]]:
     'Count Basie & His Orchestra' intact while splitting duets/features like 'Ella Fitzgerald & Louis Armstrong'.
     """
     clean = _clean_music_value(raw_credit)
+    clean = re.sub(r"\s+from\s+the\s+(?:movie|film|album|show|musical)\b.*$", "", clean, flags=re.IGNORECASE)
+    clean = re.sub(r"\s*:?\s*https?://\S*.*$", "", clean, flags=re.IGNORECASE)
+    clean = _clean_music_value(clean)
     if not clean:
         return []
     m_feat = re.split(r"\s+(?:feat\.?|featuring|with|w/)\s+", clean, flags=re.IGNORECASE)
