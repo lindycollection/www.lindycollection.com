@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Precompute derived Jekyll `_data/*.json` indices and `_includes/main.css` before `jekyll build`."""
+"""Precompute derived Jekyll `_data/*.json` indices and `assets/css/main.css` before `jekyll build`."""
 
 from __future__ import annotations
 
@@ -2751,7 +2751,7 @@ def compile_css(project_dir: Path = PROJECT_DIR, *, dest_css: Optional[Path] = N
         output_style="compressed",
         include_paths=[str(project_dir / "_sass")],
     )
-    out_css = dest_css if dest_css is not None else (project_dir / "_includes" / "main.css")
+    out_css = dest_css if dest_css is not None else (project_dir / "assets" / "css" / "main.css")
     out_css.parent.mkdir(parents=True, exist_ok=True)
     out_css.write_text(compiled_css, encoding="utf-8")
     rel = out_css.relative_to(project_dir) if out_css.is_relative_to(project_dir) else out_css
@@ -2760,7 +2760,7 @@ def compile_css(project_dir: Path = PROJECT_DIR, *, dest_css: Optional[Path] = N
 
 def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--skip-css", action="store_true", help="Skip compiling _sass/main.scss -> _includes/main.css")
+    parser.add_argument("--skip-css", action="store_true", help="Skip compiling _sass/main.scss -> assets/css/main.css")
     parser.add_argument("--project-dir", type=Path, default=PROJECT_DIR, help="Repository root directory")
     parser.add_argument("--out-dir", type=Path, default=None, help="Override _data output directory")
     parser.add_argument("--search-out-dir", type=Path, default=None, help="Override assets/search output directory")
