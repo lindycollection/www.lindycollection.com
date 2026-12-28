@@ -101,13 +101,13 @@ def download_base_site(
     print(f"[INFO] Downloading '{chosen['name']}' (id={chosen['id']}, sha={resolved_sha[:8]})...")
 
     zip_resp = session.get(
-        f"https://api.github.com/repos/{repo}/actions/artifacts/{chosen['id']}/zip", timeout=60
+        f"https://api.github.com/repos/{repo}/actions/artifacts/{chosen['id']}/zip", timeout=180
     )
     zip_resp.raise_for_status()
 
     if dest_dir.exists():
         shutil.rmtree(dest_dir)
-    extract_zip_safely(zip_resp.content, dest_dir, max_files=20000, max_bytes=500 * 1024 * 1024)
+    extract_zip_safely(zip_resp.content, dest_dir, max_files=50000, max_bytes=2 * 1024 * 1024 * 1024)
     return resolved_sha
 
 
