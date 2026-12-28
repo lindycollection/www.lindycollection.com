@@ -12,6 +12,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import threading
 from typing import Any, Sequence
 
 from scripts.tagging import DEFAULT_SQLITE_PATH, REPO_ROOT, TOPICS
@@ -20,6 +21,7 @@ from scripts.youtube_api import (
     MEDIA_EXT_PRIORITY,
     YouTubeApiError,
     fetch_youtube_videos_batch,
+    get_cached_backup_files_by_id,
     index_backup_files_by_id,
     is_youtube_rate_limit_error,
     resolve_backup_dir,
@@ -197,16 +199,12 @@ def open_workspace_db(db_path: Path = DEFAULT_SQLITE_PATH) -> sqlite3.Connection
     return conn
 
 
-def scan_local_backups(
+def _format_local_backups_map(
+    by_id: dict[str, Path],
     backup_dir: Path,
     *,
     repo_root: Path | None = None,
 ) -> dict[str, str]:
-    """
-    Index optional `./backup/<youtube_id>.*` (or external/worktree `--backup-dir`) files
-    for local player streaming and Gemini Files API fallback.
-    """
-    by_id = index_backup_files_by_id(backup_dir)
     if not by_id:
         return {}
 
@@ -231,6 +229,43 @@ def scan_local_backups(
         else:
             out[media_id] = str(abs_p)
     return out
+
+
+def scan_local_backups(
+    backup_dir: Path,
+    *,
+    repo_root: Path | None = None,
+) -> dict[str, str]:
+    """
+    Index optional `./backup/<youtube_id>.*` (or external/worktree `--backup-dir`) files
+    for local player streaming and Gemini Files API fallback.
+    """
+    return _format_local_backups_map(index_backup_files_by_id(backup_dir), backup_dir, repo_root=repo_root)
+
+
+_FORMATTED_BACKUPS_LOCK = threading.Lock()
+_FORMATTED_BACKUPS_CACHE: dict[tuple[Path, Path | None], tuple[int, dict[str, str]]] = {}
+
+
+def get_cached_local_backups(
+    backup_dir: Path,
+    *,
+    repo_root: Path | None = None,
+) -> dict[str, str]:
+    """Cached variant of `scan_local_backups()` invalidated automatically when `backup_dir` mtime changes."""
+    by_id = get_cached_backup_files_by_id(backup_dir)
+    if not by_id:
+        return {}
+    key = (backup_dir.resolve(), repo_root.resolve() if repo_root is not None else None)
+    by_id_ident = id(by_id)
+    with _FORMATTED_BACKUPS_LOCK:
+        cached = _FORMATTED_BACKUPS_CACHE.get(key)
+        if cached is not None and cached[0] == by_id_ident:
+            return cached[1]
+    formatted = _format_local_backups_map(by_id, backup_dir, repo_root=repo_root)
+    with _FORMATTED_BACKUPS_LOCK:
+        _FORMATTED_BACKUPS_CACHE[key] = (by_id_ident, formatted)
+    return formatted
 
 
 def resolve_backup_media_path(

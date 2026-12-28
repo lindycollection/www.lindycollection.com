@@ -34,6 +34,7 @@ from scripts.tagging import (
 from scripts.tagging.applier import apply_approved_proposals
 from scripts.tagging.db import (
     fetch_yt_description,
+    get_cached_local_backups,
     get_status_dashboard,
     load_frontmatter,
     now_utc_iso,
@@ -45,14 +46,32 @@ from scripts.tagging.db import (
     upsert_proposal,
 )
 from scripts.tagging.gemini import GeminiValidator, resolve_gemini_api_key
-from scripts.tagging.knowledge import load_knowledge_store, normalize_ascii, persist_feedback_learning, slugify_id
+from scripts.tagging.knowledge import (
+    KnowledgeStore,
+    get_cached_knowledge_store,
+    get_cached_knowledge_store_with_version,
+    invalidate_knowledge_store_cache,
+    load_knowledge_store,
+    normalize_ascii,
+    persist_feedback_learning,
+    slugify_id,
+    update_cached_knowledge_store_from_feedback,
+)
 from scripts.tagging.topics import format_mmss, run_proposer_for_topic
 from scripts.tagging.topics.music import normalize_music_payload, normalize_music_signals
-from scripts.tagging.topics.people import bootstrap_archive_people, resolve_couple_tokens
+from scripts.tagging.topics.people import (
+    bootstrap_archive_people,
+    extract_full_names_from_description,
+    is_full_person_name_token,
+    parse_clip_title_structure,
+    resolve_couple_tokens,
+)
 from scripts.youtube_api import (
     YouTubeApiError,
     fetch_youtube_videos_batch,
+    get_cached_backup_files_by_id,
     index_backup_files_by_id,
+    invalidate_backup_index_cache,
     is_allowed_local_cors_origin,
     is_youtube_rate_limit_error,
     resolve_backup_dir,
@@ -3327,7 +3346,7 @@ def _refresh_pending_music_from_yt(conn: sqlite3.Connection, repo_root: Path) ->
     """Re-evaluate Rung-1 YouTube description music credits for queued `music` rows after `/api/fetch-yt`."""
     from scripts.tagging.topics.music import propose_music_for_clip
 
-    ks = load_knowledge_store(repo_root)
+    ks = get_cached_knowledge_store(repo_root)
     rows = conn.execute(
         """
         SELECT c.*, cts.review_status, cts.whole_clip_tags_json, cts.segment_tag_count,
@@ -3388,11 +3407,157 @@ def _whole_tags_to_global_block(topic: str, existing_tags: list[str]) -> dict[st
     return {topic: existing_tags}
 
 
-def _refresh_pending_people_siblings(conn: sqlite3.Connection, repo_root: Path) -> int:
+_PEOPLE_BOOTSTRAP_LOCK = threading.RLock()
+# Keyed by resolved repo_root -> (clips_sig, parsed_full_name_entries: list[tuple[list[str], str | None]])
+_PARSED_CLIP_TITLES_CACHE: dict[Path, tuple[tuple[int, str], list[tuple[list[str], str | None]]]] = {}
+# Keyed by resolved repo_root -> (base_ks_version, clips_sig, bootstrapped_ks)
+_BOOTSTRAPPED_PEOPLE_KS_CACHE: dict[Path, tuple[int, tuple[int, str], KnowledgeStore]] = {}
+
+
+def _clips_table_signature(conn: sqlite3.Connection) -> tuple[int, str]:
+    row = conn.execute("SELECT COUNT(*) AS cnt, COALESCE(MAX(synced_at), '') AS max_ts FROM clips").fetchone()
+    return (int(row["cnt"] or 0), str(row["max_ts"] or ""))
+
+
+def _bootstrap_from_cached_titles(
+    conn: sqlite3.Connection,
+    repo_root: Path,
+    clips_sig: tuple[int, str],
+    ks: KnowledgeStore,
+) -> None:
+    root_res = repo_root.resolve()
+    cached_titles = _PARSED_CLIP_TITLES_CACHE.get(root_res)
+    if cached_titles is None or cached_titles[0] != clips_sig:
+        parsed_entries: list[tuple[list[str], str | None]] = []
+        for r in conn.execute("SELECT title, event_id FROM clips").fetchall():
+            parsed = parse_clip_title_structure(r["title"] or "")
+            if parsed["bucket"] not in ("two_dancer", "solo_dancer", "multi_dancer_named"):
+                continue
+            full_names = [nm for nm in parsed["raw_names"] if is_full_person_name_token(nm)]
+            if full_names:
+                parsed_entries.append((full_names, r["event_id"]))
+        _PARSED_CLIP_TITLES_CACHE[root_res] = (clips_sig, parsed_entries)
+    else:
+        parsed_entries = cached_titles[1]
+
+    for full_names, ev_id in parsed_entries:
+        slugs: list[str] = []
+        for raw_nm in full_names:
+            slug = ks.aliases.get(normalize_ascii(raw_nm)) or slugify_id(raw_nm, "_")
+            ks.register_person(slug, raw_nm, source="bootstrap")
+            slugs.append(slug)
+        if len(slugs) == 2:
+            ks.add_partnership(slugs[0], slugs[1], weight=2, event_id=ev_id)
+
+
+def _get_cached_bootstrapped_people_ks(
+    conn: sqlite3.Connection,
+    repo_root: Path,
+    *,
+    writable: bool = False,
+) -> tuple[KnowledgeStore, int]:
+    """Return `(bootstrapped_ks, clip_count)` reusing both cached `KnowledgeStore` and pre-parsed clip titles."""
+    root_res = repo_root.resolve()
+    with _PEOPLE_BOOTSTRAP_LOCK:
+        base_ks, base_ver = get_cached_knowledge_store_with_version(repo_root, writable=False)
+        clips_sig = _clips_table_signature(conn)
+        cached = _BOOTSTRAPPED_PEOPLE_KS_CACHE.get(root_res)
+        if cached is None or cached[0] != base_ver or cached[1] != clips_sig:
+            b_ks = base_ks.clone()
+            _bootstrap_from_cached_titles(conn, repo_root, clips_sig, b_ks)
+            cached = (base_ver, clips_sig, b_ks)
+            _BOOTSTRAPPED_PEOPLE_KS_CACHE[root_res] = cached
+        out_ks = cached[2].clone() if writable else cached[2]
+        return out_ks, clips_sig[0]
+
+
+def _apply_feedback_delta_to_people_bootstrap_cache(
+    repo_root: Path,
+    delta: dict[str, Any] | None,
+    version_pair: tuple[int, int] | None,
+) -> None:
+    if not delta or not version_pair:
+        return
+    prev_ver, new_ver = version_pair
+    root_res = repo_root.resolve()
+    with _PEOPLE_BOOTSTRAP_LOCK:
+        cached = _BOOTSTRAPPED_PEOPLE_KS_CACHE.get(root_res)
+        if cached is None:
+            return
+        if delta.get("has_remapping_people_alias") or cached[0] != prev_ver:
+            # A typo/remapping alias can alter bootstrap slug resolution; rebuild in ~12ms from _PARSED_CLIP_TITLES_CACHE
+            _BOOTSTRAPPED_PEOPLE_KS_CACHE.pop(root_res, None)
+            return
+        updated_b_ks = cached[2].clone()
+        updated_b_ks.apply_learning_delta(delta)
+        _BOOTSTRAPPED_PEOPLE_KS_CACHE[root_res] = (new_ver, cached[1], updated_b_ks)
+
+
+def _row_could_match_touched_people(
+    *,
+    raw_tokens: list[str],
+    old_people: list[str],
+    yt_description: str,
+    ks: KnowledgeStore,
+    touched_slugs: set[str],
+    relevant_alias_norms: set[str],
+) -> bool:
+    """
+    Exact pre-filter for `_refresh_pending_people_siblings`: returns False only when none of
+    `touched_slugs` / `relevant_alias_norms` can possibly participate in `resolve_couple_tokens()`.
+    """
+    if any(s in touched_slugs for s in old_people):
+        return True
+
+    candidate_names = list(raw_tokens)
+    if yt_description:
+        partial_tokens = [nm for nm in raw_tokens if not is_full_person_name_token(nm)]
+        if partial_tokens:
+            desc_map = extract_full_names_from_description(yt_description, partial_tokens)
+            candidate_names.extend(desc_map.values())
+
+    if len(raw_tokens) == 2 and not is_full_person_name_token(raw_tokens[0]):
+        right_words = raw_tokens[1].split()
+        if len(right_words) == 2:
+            candidate_names.append(f"{raw_tokens[0]} {right_words[1]}")
+
+    for nm in candidate_names:
+        norm = normalize_ascii(nm)
+        if not norm:
+            continue
+        if norm in relevant_alias_norms:
+            return True
+        if is_full_person_name_token(nm):
+            resolved = ks.aliases.get(norm) or slugify_id(nm, "_")
+            if resolved in touched_slugs:
+                return True
+        for t_slug in touched_slugs:
+            if ks.person_entry_matches_query(t_slug, norm):
+                return True
+    return False
+
+
+def _refresh_pending_people_siblings(
+    conn: sqlite3.Connection,
+    repo_root: Path,
+    *,
+    learning_delta: dict[str, Any] | None = None,
+) -> int:
     """Re-resolve pending `people` rows in `needs_escalation` after human feedback adds a new alias or partnership."""
-    ks = load_knowledge_store(repo_root)
-    all_clips = [dict(r) for r in conn.execute("SELECT clip_id, title, event_id FROM clips").fetchall()]
-    bootstrap_archive_people(all_clips, ks)
+    if learning_delta is not None and not learning_delta.get("people_changed"):
+        return 0
+
+    ks, _ = _get_cached_bootstrapped_people_ks(conn, repo_root, writable=True)
+
+    touched_slugs: set[str] | None = None
+    relevant_alias_norms: set[str] = set()
+    if learning_delta is not None:
+        touched_slugs = {str(s) for s in (learning_delta.get("touched_people_slugs") or ()) if str(s)}
+        if not touched_slugs:
+            return 0
+        relevant_alias_norms = {
+            str(a) for a in (learning_delta.get("touched_people_alias_norms") or ()) if str(a)
+        } | {a_norm for a_norm, t_slug in ks.aliases.items() if t_slug in touched_slugs}
 
     pending_rows = conn.execute(
         """
@@ -3411,46 +3576,56 @@ def _refresh_pending_people_siblings(conn: sqlite3.Connection, repo_root: Path) 
     with conn:
         for r in pending_rows:
             sig = json.loads(r["signals_json"])
+            raw_tokens = sig.get("raw_name_tokens") or []
+            if sig.get("bucket") != "two_dancer" or len(raw_tokens) != 2:
+                continue
             old_payload = json.loads(r["proposed_payload_json"])
             old_people = (old_payload.get("global") or {}).get("people") or []
-            raw_tokens = sig.get("raw_name_tokens") or []
-            if sig.get("bucket") == "two_dancer" and len(raw_tokens) == 2:
-                res = resolve_couple_tokens(raw_tokens, r["yt_description"], r["event_id"], False, ks)
-                is_tier_upgrade = res["tier"] in ("high_confidence", "partnership_inferred") and len(res["chosen_people"]) == 2
-                gained_partial_match = bool(res["chosen_people"]) and (res["chosen_people"] != old_people)
-                if is_tier_upgrade or gained_partial_match:
-                    payload: dict[str, Any] = {}
-                    if res["chosen_people"]:
-                        payload["global"] = {"people": res["chosen_people"]}
-                    if res["new_stubs"]:
-                        payload["new_stubs"] = res["new_stubs"]
-                    if res["proposed_review_status"] != "unreviewed":
-                        payload["review_status"] = {"people": res["proposed_review_status"]}
-                    sig["resolution_method"] = f"live_feedback_{res['method']}"
-                    sig["slot_candidates"] = res["slot_candidates"]
-                    if res.get("unmatched_tokens"):
-                        sig["unmatched_tokens"] = res["unmatched_tokens"]
-                    else:
-                        sig.pop("unmatched_tokens", None)
-                    conn.execute(
-                        """
-                        UPDATE proposals
-                        SET tier = ?, confidence = ?, proposed_payload_json = ?, signals_json = ?,
-                            proposed_review_status = ?, updated_at = ?
-                        WHERE proposal_key = ?
-                        """,
-                        (
-                            res["tier"],
-                            res["confidence"],
-                            json.dumps(payload, ensure_ascii=False),
-                            json.dumps(sig, ensure_ascii=False),
-                            res["proposed_review_status"],
-                            now_iso,
-                            r["proposal_key"],
-                        ),
-                    )
-                    if is_tier_upgrade:
-                        upgraded += 1
+            if touched_slugs is not None and not _row_could_match_touched_people(
+                raw_tokens=raw_tokens,
+                old_people=old_people,
+                yt_description=r["yt_description"],
+                ks=ks,
+                touched_slugs=touched_slugs,
+                relevant_alias_norms=relevant_alias_norms,
+            ):
+                continue
+            res = resolve_couple_tokens(raw_tokens, r["yt_description"], r["event_id"], False, ks)
+            is_tier_upgrade = res["tier"] in ("high_confidence", "partnership_inferred") and len(res["chosen_people"]) == 2
+            gained_partial_match = bool(res["chosen_people"]) and (res["chosen_people"] != old_people)
+            if is_tier_upgrade or gained_partial_match:
+                payload: dict[str, Any] = {}
+                if res["chosen_people"]:
+                    payload["global"] = {"people": res["chosen_people"]}
+                if res["new_stubs"]:
+                    payload["new_stubs"] = res["new_stubs"]
+                if res["proposed_review_status"] != "unreviewed":
+                    payload["review_status"] = {"people": res["proposed_review_status"]}
+                sig["resolution_method"] = f"live_feedback_{res['method']}"
+                sig["slot_candidates"] = res["slot_candidates"]
+                if res.get("unmatched_tokens"):
+                    sig["unmatched_tokens"] = res["unmatched_tokens"]
+                else:
+                    sig.pop("unmatched_tokens", None)
+                conn.execute(
+                    """
+                    UPDATE proposals
+                    SET tier = ?, confidence = ?, proposed_payload_json = ?, signals_json = ?,
+                        proposed_review_status = ?, updated_at = ?
+                    WHERE proposal_key = ?
+                    """,
+                    (
+                        res["tier"],
+                        res["confidence"],
+                        json.dumps(payload, ensure_ascii=False),
+                        json.dumps(sig, ensure_ascii=False),
+                        res["proposed_review_status"],
+                        now_iso,
+                        r["proposal_key"],
+                    ),
+                )
+                if is_tier_upgrade:
+                    upgraded += 1
     return upgraded
 
 
@@ -3561,7 +3736,8 @@ def _record_decision_and_learn(
             ),
         )
 
-    persist_feedback_learning(
+    d_dir = repo_root / "scripts" / "tagging" / "data"
+    learning_res = persist_feedback_learning(
         topic=row["topic"],
         action=effective_action,
         proposed_payload=prop_payload,
@@ -3569,11 +3745,14 @@ def _record_decision_and_learn(
         raw_name_tokens=sig.get("raw_name_tokens"),
         event_id=row["event_id"],
         reason_code=reason_code,
-        data_dir=repo_root / "scripts" / "tagging" / "data",
+        data_dir=d_dir,
     )
+    delta = learning_res.get("delta") if isinstance(learning_res, dict) else None
+    ver_pair = update_cached_knowledge_store_from_feedback(repo_root, delta, data_dir=d_dir)
+    _apply_feedback_delta_to_people_bootstrap_cache(repo_root, delta, ver_pair)
 
     if refresh_siblings and row["topic"] == "people" and effective_action in ("accepted", "revised"):
-        return _refresh_pending_people_siblings(conn, repo_root)
+        return _refresh_pending_people_siblings(conn, repo_root, learning_delta=delta)
     return 0
 
 
@@ -3685,7 +3864,6 @@ def _execute_clip_escalation(
 ) -> dict[str, Any]:
     """Run a single clip escalation (`web`, `video`, or `decisions`) and persist non-clobbering proposals."""
     gem = GeminiValidator(conn, api_key)
-    ks = load_knowledge_store(repo_root)
 
     row = conn.execute(
         """
@@ -3707,17 +3885,18 @@ def _execute_clip_escalation(
     from scripts.tagging.topics.people import propose_people_for_clip
 
     if topic == "people":
-        all_c = [dict(r) for r in conn.execute("SELECT clip_id, title, event_id FROM clips").fetchall()]
-        bootstrap_archive_people(all_c, ks)
+        ks, _ = _get_cached_bootstrapped_people_ks(conn, repo_root, writable=True)
         drafts = propose_people_for_clip(dict(row), ks, repo_root=repo_root, escalate=esc_mode, gemini=gem)
-    elif topic == "aerials":
-        drafts = propose_aerials_for_clip(dict(row), ks, repo_root=repo_root, escalate="video", gemini=gem)
-    elif topic == "music":
-        drafts = propose_music_for_clip(dict(row), ks, repo_root=repo_root, escalate="video", gemini=gem)
     else:
-        drafts = propose_catalog_topic_for_clip(
-            dict(row), ks, topic=topic, repo_root=repo_root, escalate="video", gemini=gem
-        )
+        ks = get_cached_knowledge_store(repo_root)
+        if topic == "aerials":
+            drafts = propose_aerials_for_clip(dict(row), ks, repo_root=repo_root, escalate="video", gemini=gem)
+        elif topic == "music":
+            drafts = propose_music_for_clip(dict(row), ks, repo_root=repo_root, escalate="video", gemini=gem)
+        else:
+            drafts = propose_catalog_topic_for_clip(
+                dict(row), ks, topic=topic, repo_root=repo_root, escalate="video", gemini=gem
+            )
 
     written = 0
     note_parts: list[str] = []
@@ -3941,7 +4120,7 @@ class EscalationJobManager:
                 """
             ).fetchone()
             if unseeded is not None:
-                ks = load_knowledge_store(self.repo_root)
+                ks = get_cached_knowledge_store(self.repo_root, writable=True)
                 run_proposer_for_topic(
                     conn,
                     ks,
@@ -3967,7 +4146,7 @@ class EscalationJobManager:
                 """
             ).fetchone()
             if unseeded_music is not None:
-                ks = load_knowledge_store(self.repo_root)
+                ks = get_cached_knowledge_store(self.repo_root)
                 run_proposer_for_topic(
                     conn,
                     ks,
@@ -4397,7 +4576,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         rel_path = str(row["local_backup_relpath"] or "").strip()
         abs_file = resolve_backup_media_path(rel_path, repo_root=self.repo_root, backup_dir=eff_backup_dir)
         if abs_file is None:
-            live_backups = scan_local_backups(eff_backup_dir, repo_root=self.repo_root)
+            live_backups = get_cached_local_backups(eff_backup_dir, repo_root=self.repo_root)
             media_key = str(row["youtube_id"] or "").strip()
             if not media_key and row["clip_path"]:
                 md_file = (root_resolved / str(row["clip_path"])).resolve()
@@ -4423,7 +4602,7 @@ class StudioHandler(BaseHTTPRequestHandler):
     def _serve_backup_by_media_id(self, media_id: str, *, head_only: bool = False) -> None:
         """Stream a local backup file directly by YouTube/Instagram media ID (used by localhost:4000 preview)."""
         eff_backup_dir = self._effective_backup_dir()
-        by_id = index_backup_files_by_id(eff_backup_dir)
+        by_id = get_cached_backup_files_by_id(eff_backup_dir)
         target = by_id.get(media_id)
         cors = self._local_cors_origin()
         if target is None or not target.is_relative_to(eff_backup_dir) or not target.is_file():
@@ -4498,7 +4677,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": "Unauthorized"}, status=401)
                 return
             eff_backup_dir = self._effective_backup_dir()
-            by_id = index_backup_files_by_id(eff_backup_dir)
+            by_id = get_cached_backup_files_by_id(eff_backup_dir)
             cors = self._local_cors_origin()
             raw = json.dumps(
                 {
@@ -4560,9 +4739,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return
 
             if parsed.path == "/api/init":
-                ks = load_knowledge_store(self.repo_root)
-                all_clips = [dict(r) for r in conn.execute("SELECT clip_id, title, event_id FROM clips").fetchall()]
-                bootstrap_archive_people(all_clips, ks)
+                ks, total_clips = _get_cached_bootstrapped_people_ks(conn, self.repo_root, writable=False)
 
                 cat_by_topic: dict[str, list[dict[str, Any]]] = {}
                 for col in CATALOG_COLLECTIONS:
@@ -4595,8 +4772,8 @@ class StudioHandler(BaseHTTPRequestHandler):
                     {
                         "topics_meta": TOPIC_META,
                         "catalog_by_topic": cat_by_topic,
-                        "total_clips": len(all_clips),
-                        "local_backups_count": len(scan_local_backups(eff_backup_dir, repo_root=self.repo_root)),
+                        "total_clips": total_clips,
+                        "local_backups_count": len(get_cached_local_backups(eff_backup_dir, repo_root=self.repo_root)),
                         "backup_dir": str(eff_backup_dir),
                         "youtube_data_api_enabled": has_yt_api,
                         "youtube_data_api_disabled": not self.use_youtube_api,
@@ -4676,11 +4853,11 @@ class StudioHandler(BaseHTTPRequestHandler):
                 approved_total = conn.execute(
                     "SELECT COUNT(*) AS cnt FROM proposals WHERE decision IN ('accepted', 'revised') AND applied_at IS NULL"
                 ).fetchone()["cnt"]
-                ks = load_knowledge_store(self.repo_root)
+                ks = get_cached_knowledge_store(self.repo_root)
                 queued_stubs_by_col = _collect_queued_stubs_by_col(conn, ks)
                 queued_stubs = queued_stubs_by_col.get(topic, {})
                 eff_backup_dir = self._effective_backup_dir()
-                live_backups = scan_local_backups(eff_backup_dir, repo_root=self.repo_root)
+                live_backups = get_cached_local_backups(eff_backup_dir, repo_root=self.repo_root)
 
                 def _resolve_item_backup(raw_b_rel: str | None, yt_id: str | None) -> tuple[bool, str]:
                     b_rel_cand = str(raw_b_rel or "").strip()
@@ -5084,7 +5261,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     if not key:
                         raise ValueError("Provide GEMINI_API_KEY in the top bar or environment for Gemini escalation.")
                     gem = GeminiValidator(conn, key)
-                ks = load_knowledge_store(self.repo_root)
+                ks = get_cached_knowledge_store(self.repo_root, writable=True)
                 res = run_proposer_for_topic(
                     conn,
                     ks,
@@ -5191,7 +5368,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     self._send_json({"ok": True, "auto_upgraded": 0})
                     return
 
-                ks = load_knowledge_store(self.repo_root)
+                ks = get_cached_knowledge_store(self.repo_root)
                 sep = ks.sep_for_topic(topic)
 
                 def _resolve_edit_tags(raw_list: list[str], col: str) -> tuple[list[str], list[dict[str, Any]]]:
@@ -5585,15 +5762,21 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return
 
             if parsed.path == "/api/bulk-accept":
-                upgraded = 0
+                bulk_topic = str(body.get("topic") or "")
                 for pk in body.get("proposal_keys") or []:
-                    upgraded += _record_decision_and_learn(
+                    _record_decision_and_learn(
                         conn,
                         repo_root=self.repo_root,
                         proposal_key=str(pk),
                         action="accepted",
                         review_status="complete",
+                        refresh_siblings=False,
                     )
+                upgraded = (
+                    _refresh_pending_people_siblings(conn, self.repo_root)
+                    if (not bulk_topic or bulk_topic == "people")
+                    else 0
+                )
                 self._send_json({"ok": True, "auto_upgraded": upgraded})
                 return
 

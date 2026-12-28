@@ -3718,6 +3718,208 @@ class TestNoiseFiltersAndWorkspaceHandoff(unittest.TestCase):
             finally:
                 mconn.close()
 
+    def test_cached_knowledge_store_incremental_feedback_and_apply_invalidation(self) -> None:
+        from unittest import mock
+        import scripts.tagging.knowledge as kmod
+        from scripts.tagging.applier import apply_approved_proposals
+        from scripts.tagging.db import get_cached_local_backups, open_workspace_db, sync_workspace, upsert_proposal
+        from scripts.tagging.knowledge import (
+            get_cached_knowledge_store,
+            invalidate_knowledge_store_cache,
+            persist_feedback_learning,
+            update_cached_knowledge_store_from_feedback,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _seed_temp_repo(root)
+            data_dir = root / "scripts" / "tagging" / "data"
+            invalidate_knowledge_store_cache(root)
+
+            # 1. Cold load parses .md frontmatter once; subsequent calls hit in-memory cache with 0 file reads
+            ks1 = get_cached_knowledge_store(root)
+            self.assertTrue(ks1.is_in_catalog("people", "felix_berghall"))
+            with mock.patch.object(kmod, "load_frontmatter", wraps=kmod.load_frontmatter) as spy_fm:
+                ks2 = get_cached_knowledge_store(root)
+                self.assertEqual(spy_fm.call_count, 0)
+                self.assertIs(ks1, ks2)
+
+            # 2. Incremental feedback learning updates cached KnowledgeStore in-memory without re-reading .md or .yml
+            learn_res = persist_feedback_learning(
+                topic="people",
+                action="revised",
+                proposed_payload={"global": {"people": ["coline_morel"]}},
+                final_payload={
+                    "global": {"people": ["coline_morel", "tom_dupont"]},
+                    "new_stubs": [
+                        {"collection": "people", "id": "coline_morel", "title": "Coline Morel"},
+                        {"collection": "people", "id": "tom_dupont", "title": "Tom Dupont"},
+                    ],
+                },
+                raw_name_tokens=["Coline M.", "Tom Dupont"],
+                event_id="ilhc_2022",
+                data_dir=data_dir,
+            )
+            ver_pair = update_cached_knowledge_store_from_feedback(root, learn_res["delta"], data_dir=data_dir)
+            self.assertIsNotNone(ver_pair)
+
+            with (
+                mock.patch.object(kmod, "load_frontmatter", wraps=kmod.load_frontmatter) as spy_fm,
+                mock.patch.object(kmod, "_read_yaml_file", wraps=kmod._read_yaml_file) as spy_yml,
+            ):
+                ks3 = get_cached_knowledge_store(root)
+                self.assertEqual(spy_fm.call_count, 0)
+                self.assertEqual(spy_yml.call_count, 0)
+                self.assertEqual(ks3.aliases.get("coline m"), "coline_morel")
+                self.assertGreaterEqual(ks3.partnership_score("coline_morel", "tom_dupont"), 1)
+                self.assertIn("coline_morel", ks3.event_rosters["ilhc_2022"])
+
+            # 3. External YAML edit reloads only YAML overlay while reusing cached Markdown corpus (0 load_frontmatter calls)
+            (data_dir / "music_aliases.yml").write_text(
+                "schema_version: 1\nsong_aliases:\n  splanky live: splanky\nperformer_aliases: {}\nperformer_kinds: {}\ndisplay_names:\n  splanky: Splanky\n",
+                encoding="utf-8",
+            )
+            with mock.patch.object(kmod, "load_frontmatter", wraps=kmod.load_frontmatter) as spy_fm:
+                ks4 = get_cached_knowledge_store(root)
+                self.assertEqual(spy_fm.call_count, 0)
+                self.assertEqual(ks4.resolve_music_alias("songs", "Splanky Live"), "splanky")
+
+            # 4. apply_approved_proposals invalidates KnowledgeStore cache so new on-disk stubs enter catalog
+            conn = open_workspace_db(root / ".tagging" / "workspace.sqlite3")
+            try:
+                sync_workspace(conn, root)
+                with conn:
+                    upsert_proposal(
+                        conn,
+                        proposal_key="full_name_couple:people:whole",
+                        clip_id="full_name_couple",
+                        topic="people",
+                        scope_kind="whole_clip",
+                        tier="high_confidence",
+                        rung_used=1,
+                        confidence=0.96,
+                        proposed_payload={
+                            "global": {"people": ["brand_new_dancer"]},
+                            "new_stubs": [{"collection": "people", "id": "brand_new_dancer", "title": "Brand New Dancer"}],
+                            "review_status": {"people": "complete"},
+                        },
+                        signals={"resolution_method": "manual"},
+                    )
+                    conn.execute(
+                        "UPDATE proposals SET decision = 'accepted' WHERE proposal_key = 'full_name_couple:people:whole'"
+                    )
+                self.assertFalse(get_cached_knowledge_store(root).is_in_catalog("people", "brand_new_dancer"))
+                apply_approved_proposals(conn, repo_root=root, dry_run=False)
+                self.assertTrue(get_cached_knowledge_store(root).is_in_catalog("people", "brand_new_dancer"))
+            finally:
+                conn.close()
+
+            # 5. Cached ./backup/ index reuses results and invalidates when new files land
+            bdir = root / "backup"
+            bdir.mkdir(parents=True, exist_ok=True)
+            (bdir / "aaaaaaaaaaa.mp4").write_bytes(b"mp4data")
+            b1 = get_cached_local_backups(bdir, repo_root=root)
+            self.assertIn("aaaaaaaaaaa", b1)
+            (bdir / "bbbbbbbbbbb.webm").write_bytes(b"webmdata")
+            b2 = get_cached_local_backups(bdir, repo_root=root)
+            self.assertIn("bbbbbbbbbbb", b2)
+
+    def test_targeted_people_sibling_refresh_skips_unrelated_and_noop_decisions(self) -> None:
+        from unittest import mock
+        import scripts.tagging.review_ui as rui
+        from scripts.tagging.db import open_workspace_db, sync_workspace, upsert_proposal
+        from scripts.tagging.knowledge import invalidate_knowledge_store_cache, load_knowledge_store
+        from scripts.tagging.review_ui import _record_decision_and_learn
+        from scripts.tagging.topics import run_proposer_for_topic
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _seed_temp_repo(root)
+            # Add two unrelated ambiguous first-name couple clips and one matching Coline & Tom clip
+            (root / "_clips" / "unrelated_zara_quinn.md").write_text(
+                "---\nlayout: post\ntitle: ILHC 2022 - Zara & Quinn\nyoutube_id: zzzzzzzzz01\nevent: ilhc_2022\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "unrelated_hanna_mattias.md").write_text(
+                "---\nlayout: post\ntitle: ILHC 2022 - Hanna & Mattias\nyoutube_id: zzzzzzzzz02\nevent: ilhc_2022\n---\n",
+                encoding="utf-8",
+            )
+            (root / "_clips" / "solo_nils.md").write_text(
+                "---\nlayout: post\ntitle: ILHC 2022 Solo Jazz - Nils Andren\nyoutube_id: zzzzzzzzz03\nevent: ilhc_2022\n---\n",
+                encoding="utf-8",
+            )
+            invalidate_knowledge_store_cache(root)
+
+            conn = open_workspace_db(root / ".tagging" / "workspace.sqlite3")
+            try:
+                sync_workspace(conn, root)
+                ks = load_knowledge_store(root)
+                run_proposer_for_topic(conn, ks, topic="people", repo_root=root, escalate="none")
+
+                # Pre-populate solo_nils in event_rosters so accepting solo_nils again is a true learning no-op
+                upsert_proposal(
+                    conn,
+                    proposal_key="empty_people_check:people:manual",
+                    clip_id="solo_tranky_clip",
+                    topic="people",
+                    scope_kind="verify_empty",
+                    tier="high_confidence",
+                    rung_used=1,
+                    confidence=1.0,
+                    proposed_payload={"review_status": {"people": "complete"}},
+                    signals={"resolution_method": "manual_review"},
+                    overwrite_reviewed=True,
+                )
+
+                # 1. Accepting a 0-person verify_empty row learns nothing -> 0 resolve_couple_tokens calls
+                with mock.patch.object(rui, "resolve_couple_tokens", wraps=rui.resolve_couple_tokens) as spy_res:
+                    up0 = _record_decision_and_learn(
+                        conn,
+                        repo_root=root,
+                        proposal_key="empty_people_check:people:manual",
+                        action="accepted",
+                        review_status="complete",
+                    )
+                    self.assertEqual(up0, 0)
+                    self.assertEqual(spy_res.call_count, 0)
+
+                # 2. Rejecting a people proposal -> 0 resolve_couple_tokens calls
+                with mock.patch.object(rui, "resolve_couple_tokens", wraps=rui.resolve_couple_tokens) as spy_res:
+                    up_rej = _record_decision_and_learn(
+                        conn,
+                        repo_root=root,
+                        proposal_key="solo_nils:people:whole",
+                        action="rejected",
+                        review_status="unreviewed",
+                        reason_code="manual_reject",
+                    )
+                    self.assertEqual(up_rej, 0)
+                    self.assertEqual(spy_res.call_count, 0)
+
+                # 3. Teaching a new couple ("Coline Morel & Tom Dupont") on ambig_coline_tom re-resolves ONLY
+                #    matching Coline/Tom rows (ambig_coline_tom_2), skipping unrelated Zara & Quinn and Hanna & Mattias!
+                with mock.patch.object(rui, "resolve_couple_tokens", wraps=rui.resolve_couple_tokens) as spy_res:
+                    up_couple = _record_decision_and_learn(
+                        conn,
+                        repo_root=root,
+                        proposal_key="ambig_coline_tom:people:whole",
+                        action="revised",
+                        review_status="complete",
+                        revised_payload={
+                            "global": {"people": ["coline_morel", "tom_dupont"]},
+                            "new_stubs": [
+                                {"collection": "people", "id": "coline_morel", "title": "Coline Morel"},
+                                {"collection": "people", "id": "tom_dupont", "title": "Tom Dupont"},
+                            ],
+                            "review_status": {"people": "complete"},
+                        },
+                    )
+                    self.assertEqual(up_couple, 1)
+                    called_token_pairs = [tuple(c.args[0]) for c in spy_res.call_args_list]
+                    self.assertEqual(called_token_pairs, [("Coline", "Tom")])
+            finally:
+                conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()
