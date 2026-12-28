@@ -1,0 +1,8 @@
+---
+layout: post
+title: KLHC 2023 - Saturday Solo Jazz - Final
+youtube_id: 58q29MI2E94
+clip_type: competition
+event: korean_lindy_hop_championships_2023
+upload_date: '2023-03-04T14:31:42Z'
+---
