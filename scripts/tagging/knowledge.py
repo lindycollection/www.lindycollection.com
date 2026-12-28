@@ -4,15 +4,20 @@
 from __future__ import annotations
 
 from collections import defaultdict
+import copy
 from dataclasses import dataclass, field
+import os
 from pathlib import Path
 import re
+import threading
 from typing import Any
 import unicodedata
 
 import yaml
 
 from scripts.tagging import CATALOG_COLLECTIONS, REPO_ROOT, SCHEMA_VERSION, TOPIC_META, TOPICS, TRACKED_DATA_DIR
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
 def normalize_ascii(text: str) -> str:
@@ -108,14 +113,14 @@ def is_valid_markdown_entry(md_path: Path) -> bool:
 
 
 def load_frontmatter(md_path: Path) -> tuple[dict[str, Any], str]:
-    """Read YAML frontmatter and Markdown body using stdlib + PyYAML."""
+    """Read YAML frontmatter and Markdown body using stdlib + PyYAML (CSafeLoader when available)."""
     text = md_path.read_text(encoding="utf-8")
     if not text.startswith("---"):
         return {}, text
     parts = text.split("---", 2)
     if len(parts) < 3:
         return {}, text
-    meta = yaml.safe_load(parts[1]) or {}
+    meta = yaml.load(parts[1], Loader=_YAML_SAFE_LOADER) or {}
     body = parts[2].lstrip("\r\n")
     return (meta if isinstance(meta, dict) else {}), body
 
@@ -258,6 +263,110 @@ class KnowledgeStore:
             return self.people[slug].title
         return fallback or slug
 
+    def clone(self) -> KnowledgeStore:
+        """Return a fast structural copy safe for thread-isolated mutations (e.g. archive people bootstrap)."""
+        cloned = KnowledgeStore(repo_root=self.repo_root, data_dir=self.data_dir)
+        cloned.catalog = {col: dict(entries) for col, entries in self.catalog.items()}
+        cloned.people = {slug: copy.copy(entry) for slug, entry in self.people.items()}
+        cloned.by_first_name = defaultdict(list, {k: list(v) for k, v in self.by_first_name.items()})
+        cloned.aliases = dict(self.aliases)
+        cloned.partnerships = defaultdict(int, self.partnerships)
+        cloned.event_rosters = defaultdict(set, {k: set(v) for k, v in self.event_rosters.items()})
+        cloned.event_series_rosters = defaultdict(set, {k: set(v) for k, v in self.event_series_rosters.items()})
+        cloned.clip_counts = defaultdict(int, self.clip_counts)
+        cloned.topic_rules = {
+            t: {
+                "confusion_pairs": list(rules.get("confusion_pairs") or []),
+                "false_positive_exclusions": list(rules.get("false_positive_exclusions") or []),
+            }
+            for t, rules in self.topic_rules.items()
+        }
+        cloned.song_aliases = dict(self.song_aliases)
+        cloned.performer_aliases = dict(self.performer_aliases)
+        cloned.performer_kinds = dict(self.performer_kinds)
+        cloned.music_display_names = dict(self.music_display_names)
+        return cloned
+
+    def apply_learning_delta(self, delta: dict[str, Any] | None) -> None:
+        """Apply an incremental `persist_feedback_learning()` delta directly to this in-memory store."""
+        if not delta:
+            return
+        for slug, disp in (delta.get("people_display_names") or {}).items():
+            self.register_person(str(slug), str(disp), source="feedback", overwrite_non_catalog=True)
+        for norm_a, clean_s in (delta.get("people_aliases") or {}).items():
+            if norm_a and clean_s:
+                self.aliases[str(norm_a)] = str(clean_s)
+        for pair_tuple, weight_inc in (delta.get("partnership_increments") or {}).items():
+            if isinstance(pair_tuple, tuple) and len(pair_tuple) == 2 and int(weight_inc) != 0:
+                self.add_partnership(str(pair_tuple[0]), str(pair_tuple[1]), weight=int(weight_inc))
+        for ev_str, members in (delta.get("event_roster_additions") or {}).items():
+            ser = extract_event_series(str(ev_str))
+            for m in members or ():
+                self.event_rosters[str(ev_str)].add(str(m))
+                if ser:
+                    self.event_series_rosters[ser].add(str(m))
+        for norm_a, clean_s in (delta.get("song_aliases") or {}).items():
+            if norm_a and clean_s:
+                self.song_aliases[str(norm_a)] = str(clean_s)
+        for norm_a, clean_s in (delta.get("performer_aliases") or {}).items():
+            if norm_a and clean_s:
+                self.performer_aliases[str(norm_a)] = str(clean_s)
+        for clean_s, kind_s in (delta.get("performer_kinds") or {}).items():
+            if clean_s and kind_s in ("people", "bands"):
+                self.performer_kinds[str(clean_s)] = str(kind_s)
+        for clean_s, disp_s in (delta.get("music_display_names") or {}).items():
+            if clean_s and disp_s:
+                self.music_display_names[str(clean_s)] = str(disp_s)
+        for t_name, t_rules in (delta.get("topic_rules") or {}).items():
+            if t_name in TOPICS and isinstance(t_rules, dict):
+                self.topic_rules[t_name] = {
+                    "confusion_pairs": list(t_rules.get("confusion_pairs") or []),
+                    "false_positive_exclusions": list(t_rules.get("false_positive_exclusions") or []),
+                }
+
+    def person_entry_matches_query(self, slug: str, raw_or_norm_token: str) -> bool:
+        """
+        Return True if `slug` in `self.people` can match `raw_or_norm_token` under
+        `find_partial_person_matches` or direct alias/full-name lookup.
+        """
+        from difflib import SequenceMatcher
+
+        entry = self.people.get(slug)
+        if entry is None:
+            return False
+        q_norm = normalize_ascii(raw_or_norm_token)
+        q_words = [w for w in q_norm.split() if w]
+        if not q_words:
+            return False
+        if len(q_words) >= 2 and self.aliases.get(q_norm) == slug:
+            return True
+        e_words = entry.full_name_norm.split()
+        if not e_words:
+            return False
+        if len(q_words) >= 2:
+            if entry.full_name_norm == q_norm:
+                return True
+            if len(e_words) > len(q_words) and e_words[: len(q_words)] == q_words:
+                return True
+            if all(w in e_words for w in q_words):
+                return True
+            return False
+        q = q_words[0]
+        if e_words[0] == q:
+            return True
+        if len(e_words) >= 3 and q in e_words[1:-1]:
+            return True
+        if e_words[0] in NICKNAME_EQUIV.get(q, set()):
+            return True
+        if len(q) >= 5 and len(e_words[0]) >= 5 and (
+            (abs(len(e_words[0]) - len(q)) >= 2 and (e_words[0].startswith(q) or q.startswith(e_words[0])))
+            or SequenceMatcher(None, q, e_words[0]).ratio() >= 0.88
+        ):
+            return True
+        if len(e_words) >= 2 and e_words[-1] == q and len(q) >= 5:
+            return True
+        return False
+
     def register_person(
         self,
         slug: str,
@@ -271,9 +380,16 @@ class KnowledgeStore:
             return ""
         existing = self.people.get(clean_slug)
         if existing:
-            if overwrite_non_catalog and existing.source != "catalog" and title.strip():
-                existing.title = title.strip()
-                existing.__post_init__()
+            if overwrite_non_catalog and existing.source != "catalog":
+                if source == "feedback" and existing.source == "bootstrap":
+                    existing.source = "feedback"
+                if title.strip():
+                    existing.title = title.strip()
+                    existing.__post_init__()
+                    if existing.first_name_norm and clean_slug not in self.by_first_name[existing.first_name_norm]:
+                        self.by_first_name[existing.first_name_norm].append(clean_slug)
+                    if existing.full_name_norm:
+                        self.aliases.setdefault(existing.full_name_norm, clean_slug)
             return clean_slug
         entry = PersonEntry(
             slug=clean_slug,
@@ -412,7 +528,7 @@ class KnowledgeStore:
 def _read_yaml_file(path: Path) -> dict[str, Any]:
     if not path.is_file():
         return {}
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data = yaml.load(path.read_text(encoding="utf-8"), Loader=_YAML_SAFE_LOADER)
     return data if isinstance(data, dict) else {}
 
 
@@ -422,28 +538,107 @@ def _write_yaml_file(path: Path, data: dict[str, Any]) -> None:
     path.write_text(dumped, encoding="utf-8")
 
 
-def load_knowledge_store(repo_root: Path = REPO_ROOT, data_dir: Path | None = None) -> KnowledgeStore:
-    """Load site collections, persisted YAML learning tables, and existing verified clip tags."""
+def _resolve_data_dir(repo_root: Path, data_dir: Path | None = None) -> Path:
     d_dir = data_dir or (repo_root / "scripts" / "tagging" / "data")
     if not d_dir.is_dir() and TRACKED_DATA_DIR.is_dir() and data_dir is None:
         d_dir = TRACKED_DATA_DIR
+    return d_dir
 
-    ks = KnowledgeStore(repo_root=repo_root, data_dir=d_dir)
 
-    # 1. Load canonical site collections
+@dataclass
+class _MarkdownCorpusEntry:
+    sig: tuple[Any, ...]
+    file_count: int
+    base_ks: KnowledgeStore
+
+
+@dataclass
+class _CachedKnowledgeEntry:
+    md_sig: tuple[Any, ...]
+    yaml_sig: tuple[Any, ...]
+    version: int
+    ks: KnowledgeStore
+
+
+_KS_CACHE_LOCK = threading.RLock()
+_KS_CACHE_GENERATION = 0
+_KS_VERSION_SEQ = 0
+_MD_CORPUS_CACHE: dict[Path, _MarkdownCorpusEntry] = {}
+_KS_CACHE: dict[tuple[Path, Path], _CachedKnowledgeEntry] = {}
+
+
+def _compute_md_dirs_signature(repo_root: Path, *, include_files: bool = False) -> tuple[Any, ...]:
+    parts: list[Any] = [_KS_CACHE_GENERATION]
+    dirs = [repo_root / f"_{col}" for col in CATALOG_COLLECTIONS]
+    dirs.append(repo_root / "_clips")
+    for d in dirs:
+        try:
+            st = d.stat()
+        except OSError:
+            parts.append((d.name, None))
+            continue
+        parts.append((d.name, st.st_mtime_ns, st.st_ctime_ns))
+        # Fast path for large workspaces: only `_people` uses nested subdirectories (`historical_figures`),
+        # avoiding `os.scandir(_clips)` across ~10,000 clip files on every warm cache lookup.
+        if not include_files:
+            if d.name == "_people":
+                hist_dir = d / "historical_figures"
+                try:
+                    hst = hist_dir.stat()
+                    parts.append(("_people/historical_figures", hst.st_mtime_ns, hst.st_ctime_ns))
+                except OSError:
+                    pass
+            continue
+        try:
+            with os.scandir(d) as scan_it:
+                for entry in sorted(scan_it, key=lambda e: e.name):
+                    if entry.is_dir(follow_symlinks=False) and not entry.name.startswith("."):
+                        sub_st = entry.stat(follow_symlinks=False)
+                        parts.append((f"{d.name}/{entry.name}", sub_st.st_mtime_ns))
+                        with os.scandir(entry.path) as sub_it:
+                            for sf in sorted(sub_it, key=lambda e: e.name):
+                                if sf.name.endswith(".md") and not sf.name.startswith((".", "#")):
+                                    sf_st = sf.stat(follow_symlinks=False)
+                                    parts.append((sf.name, sf_st.st_mtime_ns, sf_st.st_size))
+                    elif entry.name.endswith(".md") and not entry.name.startswith((".", "#")):
+                        f_st = entry.stat(follow_symlinks=False)
+                        parts.append((entry.name, f_st.st_mtime_ns, f_st.st_size))
+        except OSError:
+            pass
+    return tuple(parts)
+
+
+def _compute_yaml_signature(data_dir: Path) -> tuple[Any, ...]:
+    sig: list[Any] = []
+    for fname in ("people_aliases.yml", "music_aliases.yml", "partnerships.yml", "topic_rules.yml"):
+        fpath = data_dir / fname
+        try:
+            st = fpath.stat()
+            sig.append((fname, st.st_mtime_ns, st.st_size))
+        except OSError:
+            sig.append((fname, None, 0))
+    return tuple(sig)
+
+
+def _load_markdown_base_store(repo_root: Path) -> tuple[KnowledgeStore, int]:
+    """Load only on-disk collection `_*/*.md` entries and `_clips/*.md` verified tags."""
+    base = KnowledgeStore(repo_root=repo_root)
+    md_count = 0
+
     for col in CATALOG_COLLECTIONS:
-        ks.catalog[col] = {}
+        base.catalog[col] = {}
         col_dir = repo_root / f"_{col}"
         if not col_dir.is_dir():
             continue
         for md_file in sorted(col_dir.rglob("*.md")):
             if not is_valid_markdown_entry(md_file):
                 continue
+            md_count += 1
             fm, body = load_frontmatter(md_file)
             stem = md_file.stem
             title = str(fm.get("title") or stem).strip()
             is_hist = "historical_figures" in md_file.parts or bool(fm.get("historical_figure"))
-            ks.catalog[col][stem] = {
+            base.catalog[col][stem] = {
                 "id": stem,
                 "title": title,
                 "path": str(md_file.relative_to(repo_root)),
@@ -456,9 +651,62 @@ def load_knowledge_store(repo_root: Path = REPO_ROOT, data_dir: Path | None = No
                 "body_excerpt": " ".join(body.strip().split())[:240],
             }
             if col == "people":
-                ks.register_person(stem, title, source="catalog", historical_figure=is_hist)
+                base.register_person(stem, title, source="catalog", historical_figure=is_hist)
 
-    # 2. Load people_aliases.yml
+    clips_dir = repo_root / "_clips"
+    if clips_dir.is_dir():
+        for clip_md in sorted(clips_dir.glob("*.md")):
+            if not is_valid_markdown_entry(clip_md):
+                continue
+            md_count += 1
+            fm, _ = load_frontmatter(clip_md)
+            ev_id = str(fm.get("event") or "").strip() or None
+            ser = extract_event_series(ev_id)
+            top_ppl = [str(p).strip() for p in (fm.get("people") or []) if str(p).strip()]
+            for p_slug in top_ppl:
+                base.clip_counts[p_slug] += 1
+            if ev_id and top_ppl:
+                base.event_rosters[ev_id].update(top_ppl)
+                if ser:
+                    base.event_series_rosters[ser].update(top_ppl)
+            if len(top_ppl) == 2:
+                base.add_partnership(top_ppl[0], top_ppl[1], weight=3, event_id=ev_id)
+            s_val = str(fm.get("song") or "").strip()
+            if s_val:
+                base.clip_counts[s_val] += 1
+            for pf in fm.get("performers") or []:
+                ps = str(pf).strip()
+                if ps:
+                    base.clip_counts[ps] += 1
+            for seg in fm.get("segments") or []:
+                if not isinstance(seg, dict):
+                    continue
+                seg_ppl = [str(p).strip() for p in (seg.get("people") or []) if str(p).strip()]
+                for p_slug in seg_ppl:
+                    base.clip_counts[p_slug] += 1
+                if ev_id and seg_ppl:
+                    base.event_rosters[ev_id].update(seg_ppl)
+                    if ser:
+                        base.event_series_rosters[ser].update(seg_ppl)
+                if len(seg_ppl) == 2:
+                    base.add_partnership(seg_ppl[0], seg_ppl[1], weight=3, event_id=ev_id)
+                seg_s = str(seg.get("song") or "").strip()
+                if seg_s:
+                    base.clip_counts[seg_s] += 1
+                for pf in seg.get("performers") or []:
+                    ps = str(pf).strip()
+                    if ps:
+                        base.clip_counts[ps] += 1
+
+    return base, md_count
+
+
+def _overlay_yaml_learning_tables(base_ks: KnowledgeStore, d_dir: Path) -> KnowledgeStore:
+    """Clone `base_ks` and overlay Git-tracked YAML learning tables (`people_aliases`, `music_aliases`, `partnerships`, `topic_rules`)."""
+    ks = base_ks.clone()
+    ks.data_dir = d_dir
+
+    # 1. Load people_aliases.yml
     aliases_doc = _read_yaml_file(d_dir / "people_aliases.yml")
     for slug, disp in (aliases_doc.get("display_names") or {}).items():
         ks.register_person(str(slug), str(disp), source="feedback", overwrite_non_catalog=True)
@@ -468,7 +716,7 @@ def load_knowledge_store(repo_root: Path = REPO_ROOT, data_dir: Path | None = No
         if norm_a and clean_s:
             ks.aliases[norm_a] = clean_s
 
-    # 2b. Load music_aliases.yml (optional in test repos; accepts performer_aliases + legacy band_aliases)
+    # 2. Load music_aliases.yml
     music_aliases_doc = _read_yaml_file(d_dir / "music_aliases.yml")
     for raw_alias, target_slug in (music_aliases_doc.get("song_aliases") or {}).items():
         norm_a = normalize_ascii(str(raw_alias))
@@ -506,52 +754,7 @@ def load_knowledge_store(repo_root: Path = REPO_ROOT, data_dir: Path | None = No
             if ser:
                 ks.event_series_rosters[ser].add(str(m))
 
-    # 4. Harvest already-tagged clips in _clips/*.md
-    clips_dir = repo_root / "_clips"
-    if clips_dir.is_dir():
-        for clip_md in sorted(clips_dir.glob("*.md")):
-            if not is_valid_markdown_entry(clip_md):
-                continue
-            fm, _ = load_frontmatter(clip_md)
-            ev_id = str(fm.get("event") or "").strip() or None
-            ser = extract_event_series(ev_id)
-            top_ppl = [str(p).strip() for p in (fm.get("people") or []) if str(p).strip()]
-            for p_slug in top_ppl:
-                ks.clip_counts[p_slug] += 1
-            if ev_id and top_ppl:
-                ks.event_rosters[ev_id].update(top_ppl)
-                if ser:
-                    ks.event_series_rosters[ser].update(top_ppl)
-            if len(top_ppl) == 2:
-                ks.add_partnership(top_ppl[0], top_ppl[1], weight=3, event_id=ev_id)
-            s_val = str(fm.get("song") or "").strip()
-            if s_val:
-                ks.clip_counts[s_val] += 1
-            for pf in fm.get("performers") or []:
-                ps = str(pf).strip()
-                if ps:
-                    ks.clip_counts[ps] += 1
-            for seg in fm.get("segments") or []:
-                if not isinstance(seg, dict):
-                    continue
-                seg_ppl = [str(p).strip() for p in (seg.get("people") or []) if str(p).strip()]
-                for p_slug in seg_ppl:
-                    ks.clip_counts[p_slug] += 1
-                if ev_id and seg_ppl:
-                    ks.event_rosters[ev_id].update(seg_ppl)
-                    if ser:
-                        ks.event_series_rosters[ser].update(seg_ppl)
-                if len(seg_ppl) == 2:
-                    ks.add_partnership(seg_ppl[0], seg_ppl[1], weight=3, event_id=ev_id)
-                seg_s = str(seg.get("song") or "").strip()
-                if seg_s:
-                    ks.clip_counts[seg_s] += 1
-                for pf in seg.get("performers") or []:
-                    ps = str(pf).strip()
-                    if ps:
-                        ks.clip_counts[ps] += 1
-
-    # 5. Load topic_rules.yml
+    # 4. Load topic_rules.yml
     rules_doc = _read_yaml_file(d_dir / "topic_rules.yml")
     raw_topics = rules_doc.get("topics") or {}
     for topic in TOPICS:
@@ -562,6 +765,123 @@ def load_knowledge_store(repo_root: Path = REPO_ROOT, data_dir: Path | None = No
         }
 
     return ks
+
+
+def invalidate_knowledge_store_cache(repo_root: Path | None = None) -> None:
+    """Explicitly invalidate cached `KnowledgeStore` snapshots (called after `apply_approved_proposals`)."""
+    global _KS_CACHE_GENERATION
+    with _KS_CACHE_LOCK:
+        _KS_CACHE_GENERATION += 1
+        if repo_root is None:
+            _MD_CORPUS_CACHE.clear()
+            _KS_CACHE.clear()
+        else:
+            root_res = repo_root.resolve()
+            _MD_CORPUS_CACHE.pop(root_res, None)
+            for key in [k for k in _KS_CACHE if k[0] == root_res]:
+                _KS_CACHE.pop(key, None)
+
+
+def get_cached_knowledge_store_with_version(
+    repo_root: Path = REPO_ROOT,
+    data_dir: Path | None = None,
+    *,
+    writable: bool = False,
+) -> tuple[KnowledgeStore, int]:
+    """
+    Return `(KnowledgeStore, cache_version)` using an in-memory two-tier cache:
+      - Tier 1 (`_*/*.md` + `_clips/*.md`) reloads only on `invalidate_knowledge_store_cache()` (Apply)
+        or collection/`_clips` directory modification.
+      - Tier 2 (`scripts/tagging/data/*.yml`) updates incrementally in-memory on `persist_feedback_learning()`
+        or reloads in ~4ms from the cached Tier-1 base if a `.yml` file is edited externally.
+    """
+    global _KS_VERSION_SEQ
+    root_res = repo_root.resolve()
+    d_dir = _resolve_data_dir(repo_root, data_dir)
+    d_res = d_dir.resolve()
+    cache_key = (root_res, d_res)
+
+    with _KS_CACHE_LOCK:
+        prev_corpus = _MD_CORPUS_CACHE.get(root_res)
+        include_files = prev_corpus is not None and prev_corpus.file_count <= 300
+        md_sig = _compute_md_dirs_signature(repo_root, include_files=include_files)
+
+        if prev_corpus is None or prev_corpus.sig != md_sig:
+            base_ks, md_count = _load_markdown_base_store(repo_root)
+            md_sig = _compute_md_dirs_signature(repo_root, include_files=(md_count <= 300))
+            prev_corpus = _MarkdownCorpusEntry(sig=md_sig, file_count=md_count, base_ks=base_ks)
+            _MD_CORPUS_CACHE[root_res] = prev_corpus
+            for k in [k for k in _KS_CACHE if k[0] == root_res]:
+                _KS_CACHE.pop(k, None)
+
+        yaml_sig = _compute_yaml_signature(d_dir)
+        cached_entry = _KS_CACHE.get(cache_key)
+        if cached_entry is None or cached_entry.md_sig != prev_corpus.sig or cached_entry.yaml_sig != yaml_sig:
+            _KS_VERSION_SEQ += 1
+            built_ks = _overlay_yaml_learning_tables(prev_corpus.base_ks, d_dir)
+            cached_entry = _CachedKnowledgeEntry(
+                md_sig=prev_corpus.sig,
+                yaml_sig=yaml_sig,
+                version=_KS_VERSION_SEQ,
+                ks=built_ks,
+            )
+            _KS_CACHE[cache_key] = cached_entry
+
+        out_ks = cached_entry.ks.clone() if writable else cached_entry.ks
+        return out_ks, cached_entry.version
+
+
+def get_cached_knowledge_store(
+    repo_root: Path = REPO_ROOT,
+    data_dir: Path | None = None,
+    *,
+    writable: bool = False,
+) -> KnowledgeStore:
+    ks, _ = get_cached_knowledge_store_with_version(repo_root, data_dir, writable=writable)
+    return ks
+
+
+def update_cached_knowledge_store_from_feedback(
+    repo_root: Path,
+    delta: dict[str, Any] | None,
+    data_dir: Path | None = None,
+) -> tuple[int, int] | None:
+    """
+    Incrementally apply a `persist_feedback_learning()` delta to an already-cached `KnowledgeStore`
+    (copy-on-write) and sync its recorded `yaml_sig` so subsequent requests avoid disk re-reads.
+    Returns `(previous_version, new_version)` when an active cache entry was updated.
+    """
+    global _KS_VERSION_SEQ
+    if not delta or not delta.get("any_changed"):
+        return None
+    root_res = repo_root.resolve()
+    d_dir = _resolve_data_dir(repo_root, data_dir)
+    d_res = d_dir.resolve()
+    cache_key = (root_res, d_res)
+
+    with _KS_CACHE_LOCK:
+        cached_entry = _KS_CACHE.get(cache_key)
+        if cached_entry is None:
+            return None
+        prev_ver = cached_entry.version
+        updated_ks = cached_entry.ks.clone()
+        updated_ks.apply_learning_delta(delta)
+        _KS_VERSION_SEQ += 1
+        new_entry = _CachedKnowledgeEntry(
+            md_sig=cached_entry.md_sig,
+            yaml_sig=_compute_yaml_signature(d_dir),
+            version=_KS_VERSION_SEQ,
+            ks=updated_ks,
+        )
+        _KS_CACHE[cache_key] = new_entry
+        return prev_ver, new_entry.version
+
+
+def load_knowledge_store(repo_root: Path = REPO_ROOT, data_dir: Path | None = None) -> KnowledgeStore:
+    """Load site collections, persisted YAML learning tables, and existing verified clip tags."""
+    d_dir = _resolve_data_dir(repo_root, data_dir)
+    base_ks, _ = _load_markdown_base_store(repo_root)
+    return _overlay_yaml_learning_tables(base_ks, d_dir)
 
 
 def persist_feedback_learning(
@@ -575,9 +895,25 @@ def persist_feedback_learning(
     reason_code: str | None = None,
     notes: str | None = None,
     data_dir: Path = TRACKED_DATA_DIR,
-) -> dict[str, list[str]]:
+) -> dict[str, Any]:
     """Update Git-tracked YAML knowledge files deterministically from a human review decision."""
-    summary: dict[str, list[str]] = {"aliases": [], "partnerships": [], "topic_rules": []}
+    delta: dict[str, Any] = {
+        "any_changed": False,
+        "people_changed": False,
+        "has_remapping_people_alias": False,
+        "touched_people_slugs": [],
+        "touched_people_alias_norms": [],
+        "people_aliases": {},
+        "people_display_names": {},
+        "partnership_increments": {},
+        "event_roster_additions": {},
+        "song_aliases": {},
+        "performer_aliases": {},
+        "performer_kinds": {},
+        "music_display_names": {},
+        "topic_rules": {},
+    }
+    summary: dict[str, Any] = {"aliases": [], "partnerships": [], "topic_rules": [], "delta": delta}
     effective = final_payload if final_payload is not None else (proposed_payload if action == "accepted" else None)
 
     if topic == "people" and action in ("accepted", "revised") and isinstance(effective, dict):
@@ -585,6 +921,7 @@ def persist_feedback_learning(
         a_doc = _read_yaml_file(aliases_path)
         aliases_map: dict[str, str] = {str(k): str(v) for k, v in (a_doc.get("aliases") or {}).items()}
         disp_map: dict[str, str] = {str(k): str(v) for k, v in (a_doc.get("display_names") or {}).items()}
+        aliases_dirty = not aliases_path.is_file()
 
         part_path = data_dir / "partnerships.yml"
         p_doc = _read_yaml_file(part_path)
@@ -592,17 +929,34 @@ def persist_feedback_learning(
         roster_map: dict[str, list[str]] = {
             str(k): [str(x) for x in (v or [])] for k, v in (p_doc.get("event_rosters") or {}).items()
         }
+        part_dirty = not part_path.is_file()
+
+        touched_slugs: set[str] = set()
+        touched_alias_norms: set[str] = set()
 
         for stub in effective.get("new_stubs") or []:
             if isinstance(stub, dict) and stub.get("collection") == "people":
                 sid = slugify_id(str(stub.get("id") or stub.get("title") or ""), "_")
                 disp = str(stub.get("title") or "").strip()
                 if sid and disp:
-                    disp_map[sid] = disp
+                    if disp_map.get(sid) != disp:
+                        disp_map[sid] = disp
+                        delta["people_display_names"][sid] = disp
+                        touched_slugs.add(sid)
+                        aliases_dirty = True
                     norm_disp = normalize_ascii(disp)
                     if norm_disp and aliases_map.get(norm_disp) != sid:
+                        prev_s = aliases_map.get(norm_disp)
+                        if prev_s:
+                            touched_slugs.add(prev_s)
                         aliases_map[norm_disp] = sid
                         summary["aliases"].append(f"{norm_disp} -> {sid}")
+                        delta["people_aliases"][norm_disp] = sid
+                        touched_slugs.add(sid)
+                        touched_alias_norms.add(norm_disp)
+                        if slugify_id(norm_disp, "_") != sid:
+                            delta["has_remapping_people_alias"] = True
+                        aliases_dirty = True
 
         final_people = [
             slugify_id(str(p), "_")
@@ -613,41 +967,77 @@ def persist_feedback_learning(
             for raw_tok, final_slug in zip(raw_name_tokens, final_people):
                 norm_tok = normalize_ascii(raw_tok)
                 if len(norm_tok.split()) >= 2 and final_slug and aliases_map.get(norm_tok) != final_slug:
+                    prev_s = aliases_map.get(norm_tok)
+                    if prev_s:
+                        touched_slugs.add(prev_s)
                     aliases_map[norm_tok] = final_slug
                     summary["aliases"].append(f"{norm_tok} -> {final_slug}")
+                    delta["people_aliases"][norm_tok] = final_slug
+                    touched_slugs.add(final_slug)
+                    touched_alias_norms.add(norm_tok)
+                    if slugify_id(norm_tok, "_") != final_slug:
+                        delta["has_remapping_people_alias"] = True
+                    aliases_dirty = True
 
         if len(final_people) == 2 and final_people[0] != final_people[1]:
             a, b = sorted(final_people)
             pk = f"{a}|{b}"
-            part_map[pk] = int(part_map.get(pk, 0)) + 1
+            prev_existed = pk in part_map
+            prev_w = int(part_map.get(pk, 0))
+            new_w = prev_w + 1
+            part_map[pk] = new_w
             summary["partnerships"].append(pk)
+            eff_inc = max(1, new_w) - (max(1, prev_w) if prev_existed else 0)
+            if eff_inc != 0:
+                delta["partnership_increments"][(a, b)] = eff_inc
+            touched_slugs.update((a, b))
+            part_dirty = True
 
         if event_id and final_people:
             cur_r = set(roster_map.get(event_id) or [])
-            cur_r.update(final_people)
-            roster_map[event_id] = sorted(cur_r)
+            added_members = sorted(set(final_people) - cur_r)
+            if added_members:
+                cur_r.update(added_members)
+                roster_map[event_id] = sorted(cur_r)
+                delta["event_roster_additions"][event_id] = added_members
+                touched_slugs.update(added_members)
+                part_dirty = True
 
-        _write_yaml_file(
-            aliases_path,
-            {
-                "schema_version": SCHEMA_VERSION,
-                "aliases": dict(sorted(aliases_map.items())),
-                "display_names": dict(sorted(disp_map.items())),
-            },
+        if aliases_dirty:
+            _write_yaml_file(
+                aliases_path,
+                {
+                    "schema_version": SCHEMA_VERSION,
+                    "aliases": dict(sorted(aliases_map.items())),
+                    "display_names": dict(sorted(disp_map.items())),
+                },
+            )
+        if part_dirty:
+            _write_yaml_file(
+                part_path,
+                {
+                    "schema_version": SCHEMA_VERSION,
+                    "partnerships": dict(sorted(part_map.items())),
+                    "event_rosters": dict(sorted(roster_map.items())),
+                },
+            )
+
+        people_mutated = bool(
+            delta["people_display_names"]
+            or delta["people_aliases"]
+            or delta["partnership_increments"]
+            or delta["event_roster_additions"]
         )
-        _write_yaml_file(
-            part_path,
-            {
-                "schema_version": SCHEMA_VERSION,
-                "partnerships": dict(sorted(part_map.items())),
-                "event_rosters": dict(sorted(roster_map.items())),
-            },
-        )
+        delta["people_changed"] = people_mutated
+        delta["any_changed"] = people_mutated
+        delta["touched_people_slugs"] = sorted(touched_slugs)
+        delta["touched_people_alias_norms"] = sorted(touched_alias_norms)
 
     elif topic == "music":
         if action in ("accepted", "revised") and isinstance(effective, dict):
             music_path = data_dir / "music_aliases.yml"
             m_doc = _read_yaml_file(music_path)
+            music_dirty = (not music_path.is_file()) or ("band_aliases" in m_doc)
             song_aliases_map: dict[str, str] = {str(k): str(v) for k, v in (m_doc.get("song_aliases") or {}).items()}
             perf_aliases_map: dict[str, str] = {
                 str(k): str(v)
@@ -670,15 +1060,23 @@ def persist_feedback_learning(
                 sid = slugify_id(str(stub.get("id") or stub.get("title") or ""), "_")
                 disp = str(stub.get("title") or "").strip()
                 if sid and disp:
-                    disp_map[sid] = disp
-                    if col in ("bands", "people"):
+                    if disp_map.get(sid) != disp:
+                        disp_map[sid] = disp
+                        delta["music_display_names"][sid] = disp
+                        music_dirty = True
+                    if col in ("bands", "people") and perf_kinds_map.get(sid) != col:
                         perf_kinds_map[sid] = col
+                        delta["performer_kinds"][sid] = col
+                        music_dirty = True
                     norm_disp = normalize_ascii(disp)
                     if norm_disp:
                         target_map = song_aliases_map if col == "songs" else perf_aliases_map
+                        target_delta = delta["song_aliases"] if col == "songs" else delta["performer_aliases"]
                         if target_map.get(norm_disp) != sid:
                             target_map[norm_disp] = sid
+                            target_delta[norm_disp] = sid
                             summary["aliases"].append(f"{col}:{norm_disp} -> {sid}")
+                            music_dirty = True
 
             eff_global = effective.get("global") or {}
             eff_segs = [s for s in (effective.get("segments") or []) if isinstance(s, dict)]
@@ -712,24 +1110,35 @@ def persist_feedback_learning(
                         slugify_id(raw_val, "_") != final_song or norm_val not in song_aliases_map
                     ) and song_aliases_map.get(norm_val) != final_song:
                         song_aliases_map[norm_val] = final_song
+                        delta["song_aliases"][norm_val] = final_song
                         summary["aliases"].append(f"songs:{norm_val} -> {final_song}")
+                        music_dirty = True
                 elif t_col == "performers" and len(final_perfs) == 1:
                     fp = final_perfs[0]
                     if (
                         slugify_id(raw_val, "_") != fp or norm_val not in perf_aliases_map
                     ) and perf_aliases_map.get(norm_val) != fp:
                         perf_aliases_map[norm_val] = fp
+                        delta["performer_aliases"][norm_val] = fp
                         summary["aliases"].append(f"performers:{norm_val} -> {fp}")
+                        music_dirty = True
 
-            _write_yaml_file(
-                music_path,
-                {
-                    "schema_version": SCHEMA_VERSION,
-                    "song_aliases": dict(sorted(song_aliases_map.items())),
-                    "performer_aliases": dict(sorted(perf_aliases_map.items())),
-                    "performer_kinds": dict(sorted(perf_kinds_map.items())),
-                    "display_names": dict(sorted(disp_map.items())),
-                },
+            if music_dirty:
+                _write_yaml_file(
+                    music_path,
+                    {
+                        "schema_version": SCHEMA_VERSION,
+                        "song_aliases": dict(sorted(song_aliases_map.items())),
+                        "performer_aliases": dict(sorted(perf_aliases_map.items())),
+                        "performer_kinds": dict(sorted(perf_kinds_map.items())),
+                        "display_names": dict(sorted(disp_map.items())),
+                    },
+                )
+            delta["any_changed"] = bool(
+                delta["song_aliases"]
+                or delta["performer_aliases"]
+                or delta["performer_kinds"]
+                or delta["music_display_names"]
             )
         elif action == "rejected" and reason_code:
             rules_path = data_dir / "topic_rules.yml"
@@ -744,6 +1153,8 @@ def persist_feedback_learning(
                 t_block["confusion_pairs"] = list(t_block.get("confusion_pairs") or [])
                 t_block["false_positive_exclusions"] = fp_list
                 topics_map["music"] = t_block
+                delta["topic_rules"]["music"] = t_block
+                delta["any_changed"] = True
                 _write_yaml_file(
                     rules_path,
                     {
@@ -791,6 +1202,8 @@ def persist_feedback_learning(
             t_block["confusion_pairs"] = conf_list
             t_block["false_positive_exclusions"] = fp_list
             topics_map[topic] = t_block
+            delta["topic_rules"][topic] = t_block
+            delta["any_changed"] = True
             _write_yaml_file(
                 rules_path,
                 {

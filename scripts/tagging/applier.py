@@ -14,6 +14,7 @@ from typing import Any
 
 from scripts.tagging import REPO_ROOT
 from scripts.tagging.db import now_utc_iso, sync_workspace
+from scripts.tagging.knowledge import invalidate_knowledge_store_cache
 
 
 def load_parse_submission_module(repo_root: Path = REPO_ROOT) -> Any:
@@ -299,6 +300,7 @@ def apply_approved_proposals(
                 errors.append({"clip_path": clip_rel, "error": str(exc)})
 
         sync_workspace(conn, repo_root)
+        invalidate_knowledge_store_cache(repo_root)
 
     return {
         "dry_run": dry_run,

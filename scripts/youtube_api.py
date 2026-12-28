@@ -16,6 +16,7 @@ import mimetypes
 import os
 from pathlib import Path
 import re
+import threading
 from typing import Any, Sequence
 import urllib.error
 from urllib.parse import parse_qs, unquote, urlencode, urlparse
@@ -271,6 +272,77 @@ def index_backup_files_by_id(backup_dir: Path) -> dict[str, Path]:
             found[stem] = (prio, Path(entry.path).resolve())
 
     return {media_id: pair[1] for media_id, pair in found.items()}
+
+
+_BACKUP_INDEX_CACHE_LOCK = threading.Lock()
+_BACKUP_INDEX_CACHE: dict[Path, tuple[tuple[Any, ...], dict[str, Path]]] = {}
+
+
+def invalidate_backup_index_cache(backup_dir: Path | None = None) -> None:
+    """Clear cached `./backup/` media indices."""
+    with _BACKUP_INDEX_CACHE_LOCK:
+        if backup_dir is None:
+            _BACKUP_INDEX_CACHE.clear()
+        else:
+            _BACKUP_INDEX_CACHE.pop(backup_dir.resolve(), None)
+
+
+def get_cached_backup_files_by_id(backup_dir: Path) -> dict[str, Path]:
+    """
+    Return `index_backup_files_by_id(backup_dir)` backed by a directory-mtime-validated
+    in-memory cache so Review Studio endpoints avoid `stat()`ing thousands of video files per request.
+    """
+    try:
+        resolved_dir = backup_dir.resolve()
+        dir_st = resolved_dir.stat()
+    except OSError:
+        return {}
+    if not os.path.isdir(resolved_dir):
+        return {}
+
+    fast_sig: tuple[Any, ...] = (dir_st.st_mtime_ns, dir_st.st_ctime_ns)
+    with _BACKUP_INDEX_CACHE_LOCK:
+        cached = _BACKUP_INDEX_CACHE.get(resolved_dir)
+        if cached is not None and cached[0] == fast_sig and len(cached[1]) > 64:
+            return cached[1]
+
+    # For small directories (<=64 files, e.g. unit tests mutating a 0-byte file in-place) or cache miss,
+    # compute or verify the full index.
+    if cached is not None and len(cached[1]) <= 64:
+        try:
+            small_sig_parts: list[Any] = [dir_st.st_mtime_ns, dir_st.st_ctime_ns]
+            with os.scandir(resolved_dir) as scan_it:
+                for entry in sorted(scan_it, key=lambda e: e.name):
+                    if not entry.name.startswith("."):
+                        est = entry.stat(follow_symlinks=False)
+                        small_sig_parts.append((entry.name, est.st_size, est.st_mtime_ns))
+            small_sig = tuple(small_sig_parts)
+            with _BACKUP_INDEX_CACHE_LOCK:
+                cached2 = _BACKUP_INDEX_CACHE.get(resolved_dir)
+                if cached2 is not None and cached2[0] == small_sig:
+                    return cached2[1]
+        except OSError:
+            small_sig = fast_sig
+    else:
+        small_sig = fast_sig
+
+    indexed = index_backup_files_by_id(resolved_dir)
+    store_sig = fast_sig
+    if len(indexed) <= 64:
+        try:
+            parts_after: list[Any] = [dir_st.st_mtime_ns, dir_st.st_ctime_ns]
+            with os.scandir(resolved_dir) as scan_it:
+                for entry in sorted(scan_it, key=lambda e: e.name):
+                    if not entry.name.startswith("."):
+                        est = entry.stat(follow_symlinks=False)
+                        parts_after.append((entry.name, est.st_size, est.st_mtime_ns))
+            store_sig = tuple(parts_after)
+        except OSError:
+            store_sig = small_sig
+
+    with _BACKUP_INDEX_CACHE_LOCK:
+        _BACKUP_INDEX_CACHE[resolved_dir] = (store_sig, indexed)
+    return indexed
 
 
 def resolve_youtube_api_key(explicit_key: str | None = None) -> str | None:
