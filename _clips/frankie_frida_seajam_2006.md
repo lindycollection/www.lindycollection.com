@@ -8,4 +8,5 @@ people:
 - frida_segerdahl
 review_status:
   people: complete
+event: sea_jam_2006
 ---

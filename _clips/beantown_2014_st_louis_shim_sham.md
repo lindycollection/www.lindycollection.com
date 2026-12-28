@@ -11,4 +11,5 @@ routines:
 review_status:
   music: complete
   routines: complete
+event: beantown_2014
 ---

@@ -8,4 +8,5 @@ people:
 - dawn_hampton
 review_status:
   people: complete
+event: houston_lindyfest_2008
 ---

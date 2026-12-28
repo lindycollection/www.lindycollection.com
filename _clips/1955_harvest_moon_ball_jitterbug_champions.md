@@ -12,6 +12,7 @@ people:
 review_status:
   people: complete
   music: complete
+event: harvest_moon_ball_1955
 ---
 
 Sugar Sullivan and George Sullivan performing together. It looks like a TV spot celebrating their win of the 1955 Harvest Moon Ball Jitterbug competition.
