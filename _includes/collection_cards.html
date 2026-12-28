@@ -1,0 +1,299 @@
+{% assign cc_posts = include.collection_posts | default: include.posts %}
+{% if cc_posts == nil and include.collection %}
+  {% assign cc_posts = site[include.collection] %}
+{% endif %}
+{% assign cc_rows = include.sorted_rows %}
+{% if cc_rows == nil and cc_posts %}
+  {% assign cc_col_name = include.collection %}
+  {% capture cc_sort_rows -%}
+    {%- for post in cc_posts -%}
+      {%- assign cc_post_col = cc_col_name | default: post.collection -%}
+      {%- assign cc_stem = post.path | split: "/" | last | replace: ".md", "" -%}
+      {%- assign cc_key = cc_post_col | append: "/" | append: cc_stem -%}
+      {%- assign cc_ent = nil -%}
+      {%- if site.data.entity_index and cc_post_col and cc_post_col != "" -%}
+        {%- assign cc_ent = site.data.entity_index[cc_key] -%}
+      {%- endif -%}
+      {%- if cc_ent and cc_ent.sort_rank -%}
+        {%- assign cc_sort_key = "0:" | append: cc_ent.sort_rank -%}
+      {%- else -%}
+        {%- assign cc_fb_clips = 0 -%}
+        {%- if post.clips -%}
+          {%- assign cc_fb_clips = post.clips | size -%}
+        {%- endif -%}
+        {%- assign cc_fb_inv = 999999 | minus: cc_fb_clips -%}
+        {%- assign cc_fb_title = post.title | default: cc_stem | strip_newlines | downcase | replace: "|", " " | replace: ";", " " | strip -%}
+        {%- assign cc_sort_key = "1:" | append: cc_fb_inv | append: ":" | append: cc_fb_title | append: ":" | append: cc_stem -%}
+      {%- endif -%}
+      {{- cc_sort_key -}}|{{- forloop.index0 -}};
+    {%- endfor -%}
+  {%- endcapture %}
+  {% assign cc_rows = cc_sort_rows | split: ";" | sort %}
+{% endif %}
+
+{% assign cc_card_count = 0 %}
+{% capture cc_cards_html %}
+  {% if cc_rows and cc_posts %}
+    {% for row in cc_rows %}
+      {% if row != "" %}
+        {% assign cc_idx = row | split: "|" | last | plus: 0 %}
+        {% assign post = cc_posts[cc_idx] %}
+        {% if post %}
+          {% assign cc_card_count = cc_card_count | plus: 1 %}
+          {% include card.html %}
+        {% endif %}
+      {% endif %}
+    {% endfor %}
+  {% endif %}
+{% endcapture %}
+
+{% assign cc_filter_meta = include.filter_meta %}
+{% assign cc_has_filters = false %}
+{% if cc_filter_meta and cc_filter_meta.pills and cc_filter_meta.pills.size > 0 %}
+  {% assign cc_has_filters = true %}
+{% endif %}
+{% assign cc_show_sort = false %}
+{% if cc_card_count > 1 and include.show_sort != false %}
+  {% assign cc_show_sort = true %}
+{% endif %}
+{% assign cc_has_toolbar = false %}
+{% if cc_has_filters or cc_show_sort %}
+  {% assign cc_has_toolbar = true %}
+{% endif %}
+
+<div class="collection-cards" data-collection-cards{% if cc_has_filters and cc_filter_meta.attr %} data-filter-attr="{{ cc_filter_meta.attr | escape }}"{% endif %}>
+  {% if cc_has_toolbar %}
+  <div class="collection-toolbar">
+    {% if cc_has_filters %}
+    <div class="people-subcat-bar" role="group" aria-label="Filter items">
+      <span class="people-subcat-bar__label">Filter:</span>
+      <button type="button" class="people-subcat-btn is-active" data-subcat-filter="all" aria-pressed="true">
+        <span>All</span>
+        <span class="people-subcat-btn__count">{{ cc_filter_meta.total }}</span>
+      </button>
+      {% for pill in cc_filter_meta.pills %}
+        {% if pill.url and pill.url != "" %}
+        <span class="people-subcat-pill" data-subcat-pill="{{ pill.slug | escape }}">
+          <button type="button" class="people-subcat-btn" data-subcat-filter="{{ pill.slug | escape }}" aria-pressed="false">
+            <span>{{ pill.label | escape }}</span>
+            <span class="people-subcat-btn__count">{{ pill.count }}</span>
+          </button>
+          <a class="people-subcat-link" href="{{ pill.url | relative_url }}" title="Visit {{ pill.label | escape }}" aria-label="Visit {{ pill.label | escape }}">↗</a>
+        </span>
+        {% else %}
+        <button type="button" class="people-subcat-btn" data-subcat-filter="{{ pill.slug | escape }}" aria-pressed="false">
+          <span>{{ pill.label | escape }}</span>
+          <span class="people-subcat-btn__count">{{ pill.count }}</span>
+        </button>
+        {% endif %}
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if cc_show_sort %}
+    <div class="collection-sort" data-card-sort role="group" aria-label="Sort items">
+      <span class="people-subcat-bar__label">Sort:</span>
+      <div class="collection-sort__toggle">
+        <button type="button" class="collection-sort__btn is-active" data-sort-mode="clips" aria-pressed="true">Most Clips</button>
+        <button type="button" class="collection-sort__btn" data-sort-mode="name" aria-pressed="false">Name (A–Z)</button>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <div class="post-list" data-card-list itemscope="" itemtype="https://schema.org/Blog">
+    {{ cc_cards_html }}
+  </div>
+</div>
+
+{% if cc_has_toolbar %}
+<script>
+(function() {
+  var win = typeof window !== "undefined" ? window : null;
+  var containers = document.querySelectorAll("[data-collection-cards]");
+  for (var ci = 0; ci < containers.length; ci++) {
+    (function(root) {
+      if (root.getAttribute("data-collection-cards-mounted") === "1") { return; }
+      root.setAttribute("data-collection-cards-mounted", "1");
+      var list = root.querySelector("[data-card-list]") || root.querySelector(".post-list");
+      if (!list) { return; }
+      var filterAttr = root.getAttribute("data-filter-attr") || "";
+      var filterBtns = root.querySelectorAll(".people-subcat-btn[data-subcat-filter]");
+      var filterPills = root.querySelectorAll(".people-subcat-pill[data-subcat-pill]");
+      var sortBtns = root.querySelectorAll("[data-sort-mode]");
+      var cardNodes = list.querySelectorAll(".post-card");
+      var items = [];
+      var activeFilter = "all";
+      var activeSort = "clips";
+
+      function foldText(str) {
+        var s = String(str || "");
+        if (s.normalize) {
+          s = s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+        }
+        return s.replace(/^\s+|\s+$/g, "").toLowerCase();
+      }
+
+      function parseIntAttr(el, name) {
+        var raw = el.getAttribute(name);
+        if (raw === null || raw === "") { return null; }
+        var n = parseInt(raw, 10);
+        return isNaN(n) ? null : n;
+      }
+
+      for (var i = 0; i < cardNodes.length; i++) {
+        var el = cardNodes[i];
+        var fallbackName = el.getAttribute("data-sort-name");
+        if (fallbackName === null || fallbackName === "") {
+          var titleNode = el.querySelector ? (el.querySelector(".post-card__title-link") || el.querySelector("h2")) : null;
+          fallbackName = titleNode ? titleNode.textContent : "";
+        }
+        var clipCountVal = parseIntAttr(el, "data-clip-count");
+        items.push({
+          el: el,
+          initIdx: i,
+          clipsRank: parseIntAttr(el, "data-clips-rank"),
+          clipCount: clipCountVal === null ? 0 : clipCountVal,
+          nameRank: parseIntAttr(el, "data-name-rank"),
+          foldedName: foldText(fallbackName)
+        });
+      }
+
+      var currentOrder = items.slice();
+
+      function refreshLazy() {
+        if (win && win.lazySizes && win.lazySizes.loader && win.lazySizes.loader.checkElems) {
+          win.lazySizes.loader.checkElems();
+        }
+      }
+
+      function updateSortQuery(search, mode) {
+        var parts = (search || "").replace(/^\?/, "").split("&");
+        var kept = [];
+        for (var k = 0; k < parts.length; k++) {
+          if (parts[k] && decodeURIComponent(parts[k].split("=")[0]) !== "sort") {
+            kept.push(parts[k]);
+          }
+        }
+        if (mode === "name") {
+          kept.push("sort=name");
+        }
+        return kept.length ? "?" + kept.join("&") : "";
+      }
+
+      function compareNames(a, b) {
+        if (a.foldedName < b.foldedName) { return -1; }
+        if (a.foldedName > b.foldedName) { return 1; }
+        return 0;
+      }
+
+      function compareItems(a, b, mode) {
+        if (mode === "name") {
+          if (a.nameRank !== null && b.nameRank !== null) {
+            if (a.nameRank !== b.nameRank) { return a.nameRank - b.nameRank; }
+          } else {
+            var nc = compareNames(a, b);
+            if (nc !== 0) { return nc; }
+            if (a.clipCount !== b.clipCount) { return b.clipCount - a.clipCount; }
+          }
+        } else {
+          if (a.clipsRank !== null && b.clipsRank !== null) {
+            if (a.clipsRank !== b.clipsRank) { return a.clipsRank - b.clipsRank; }
+          } else {
+            if (a.clipCount !== b.clipCount) { return b.clipCount - a.clipCount; }
+            var cc = compareNames(a, b);
+            if (cc !== 0) { return cc; }
+          }
+        }
+        return a.initIdx - b.initIdx;
+      }
+
+      function applySort(mode, syncUrl) {
+        activeSort = mode === "name" ? "name" : "clips";
+        for (var sb = 0; sb < sortBtns.length; sb++) {
+          var isOn = sortBtns[sb].getAttribute("data-sort-mode") === activeSort;
+          sortBtns[sb].classList.toggle("is-active", isOn);
+          sortBtns[sb].setAttribute("aria-pressed", isOn ? "true" : "false");
+        }
+        if (items.length > 1) {
+          var ordered = items.slice().sort(function(a, b) {
+            return compareItems(a, b, activeSort);
+          });
+          var changed = false;
+          for (var oi = 0; oi < ordered.length; oi++) {
+            if (ordered[oi] !== currentOrder[oi]) {
+              changed = true;
+              break;
+            }
+          }
+          if (changed) {
+            if (document.createDocumentFragment) {
+              var frag = document.createDocumentFragment();
+              for (var fi = 0; fi < ordered.length; fi++) {
+                frag.appendChild(ordered[fi].el);
+              }
+              list.appendChild(frag);
+            } else {
+              for (var ai = 0; ai < ordered.length; ai++) {
+                list.appendChild(ordered[ai].el);
+              }
+            }
+            currentOrder = ordered;
+            refreshLazy();
+          }
+        }
+        if (syncUrl && win && win.history && win.history.replaceState) {
+          var loc = win.location || {};
+          var qs = updateSortQuery(loc.search, activeSort);
+          win.history.replaceState(null, "", (loc.pathname || "") + qs + (loc.hash || ""));
+        }
+      }
+
+      function applyFilter(target) {
+        activeFilter = target || "all";
+        for (var fb = 0; fb < filterBtns.length; fb++) {
+          var active = filterBtns[fb].getAttribute("data-subcat-filter") === activeFilter;
+          filterBtns[fb].classList.toggle("is-active", active);
+          filterBtns[fb].setAttribute("aria-pressed", active ? "true" : "false");
+        }
+        for (var fp = 0; fp < filterPills.length; fp++) {
+          filterPills[fp].classList.toggle("is-active", filterPills[fp].getAttribute("data-subcat-pill") === activeFilter);
+        }
+        for (var c = 0; c < items.length; c++) {
+          if (activeFilter === "all") {
+            items[c].el.hidden = false;
+          } else {
+            var cats = " " + (items[c].el.getAttribute(filterAttr) || "") + " ";
+            items[c].el.hidden = cats.indexOf(" " + activeFilter + " ") === -1;
+          }
+        }
+        refreshLazy();
+      }
+
+      for (var sIdx = 0; sIdx < sortBtns.length; sIdx++) {
+        sortBtns[sIdx].addEventListener("click", function() {
+          applySort(this.getAttribute("data-sort-mode"), true);
+        });
+      }
+
+      if (filterAttr && filterBtns.length) {
+        for (var fIdx = 0; fIdx < filterBtns.length; fIdx++) {
+          filterBtns[fIdx].addEventListener("click", function() {
+            var target = this.getAttribute("data-subcat-filter") || "all";
+            applyFilter(target !== "all" && target === activeFilter ? "all" : target);
+          });
+        }
+      }
+
+      if (sortBtns.length) {
+        var initSearch = win && win.location && win.location.search ? win.location.search : "";
+        var match = initSearch.match(/(?:^\?|&)sort=([^&]*)/);
+        if (match && match[1] && decodeURIComponent(match[1]) === "name") {
+          applySort("name", false);
+        }
+      }
+    })(containers[ci]);
+  }
+})();
+</script>
+{% endif %}

@@ -986,6 +986,22 @@ def _entity_card_sort_key(rec: EntityRecord, entry: dict[str, Any]) -> tuple[int
     )
 
 
+def _entity_name_sort_key(rec: EntityRecord, entry: dict[str, Any]) -> tuple[str, str, str, int, int, int, str]:
+    clip_count = int(entry.get("clip_count") or 0)
+    segment_count = int(entry.get("segment_count") or 0)
+    segs_by_clip = entry.get("segments_by_clip") or {}
+    media_count = int(entry.get("media_count") or ((clip_count - len(segs_by_clip)) + segment_count))
+    return (
+        _fold_sort_title(rec.title),
+        rec.title.casefold(),
+        rec.title,
+        -media_count,
+        -clip_count,
+        -segment_count,
+        rec.stem,
+    )
+
+
 def generate_entity_index(
     project_dir: Path = PROJECT_DIR,
     *,
@@ -1398,6 +1414,9 @@ def generate_entity_index(
         ranked = sorted(col_recs, key=lambda r: _entity_card_sort_key(r, output[r.key]))
         for rank, r in enumerate(ranked):
             output[r.key]["sort_rank"] = f"{rank:06d}"
+        name_ranked = sorted(col_recs, key=lambda r: _entity_name_sort_key(r, output[r.key]))
+        for rank, r in enumerate(name_ranked):
+            output[r.key]["name_sort_rank"] = f"{rank:06d}"
 
     output["_category_filters"] = _build_category_filters(arc, output)
     _write_data_json(data_dir, "entity_index.json", output)
