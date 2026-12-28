@@ -9,4 +9,5 @@ people:
 - thomas_latter
 review_status:
   people: complete
+event: stompology_2013
 ---
