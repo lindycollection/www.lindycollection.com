@@ -13,8 +13,8 @@ from scripts.tagging.knowledge import KnowledgeStore, NICKNAME_EQUIV, normalize_
 from scripts.tagging.topics import ProposalDraft
 
 COMPOUND_NON_PERSON_PHRASES = (
-    r"mix\s*&\s*match",
-    r"jack\s*&\s*jill",
+    r"mix\s*(?:&|and|'n'?)\s*match",
+    r"jack\s*(?:&|and|'n'?)\s*jill",
     r"j\s*&\s*j",
     r"solo\s+jazz\s*(?:&|and)\s*charleston",
     r"jazz\s*(?:&|and)\s*charleston",
@@ -24,8 +24,18 @@ COMPOUND_NON_PERSON_PHRASES = (
     r"am(?:ateur)?(?:\s+contests)?\s*(?:&|and)\s*showcase(?:\s+divisions)?",
     r"teen\s*(?:&|and)\s*masters(?:\s+divisions)?",
     r"lead\s*(?:&|and)\s*follow",
+    r"leaders?\s*(?:&|and)\s*followers?",
+    r"everyone\s+leads\s*(?:&|and)?\s*everyone\s+follows",
     r"pro\s*(?:&|and)\s*am",
     r"rock\s*(?:&|and)\s*roll",
+    r"rock\s*(?:&|and|'n'?)\s*swing",
+    r"swing\s*(?:&|and)\s*blues",
+    r"jazz\s*(?:&|and)\s*blues",
+    r"balboa\s*(?:&|and)\s*shag",
+    r"lindy\s*(?:&|and)\s*balboa",
+    r"strictly\s*(?:&|and)\s*draw",
+    r"prelims?\s*(?:&|and)\s*finals?",
+    r"semi[- ]?finals?\s*(?:&|and)\s*finals?",
     r"rhythm\s*(?:&|and)\s*blues",
     r"round\s*\d+\s*(?:&|and)\s*\d+",
     r"\d+\s*(?:&|and)\s*(?:over|under)",
@@ -48,18 +58,43 @@ MULTI_COUPLE_KEYWORDS_RE = re.compile(
 
 EVENT_AND_DIVISION_NOISE_RE = re.compile(
     r"\b(ilhc|alhc|ulhs|njc|camp\s+hollywood(?:\s+xxv)?|national\s+jitterbug\s+championships?|"
-    r"winter\s+jump|beantown(?:\s+camp)?|spring\s+lindy\s+weekend|houston\s+lindyfest|virtual|"
-    r"invitational|all[- ]?star|advanced|open|amateur|am|novice|pro[- ]?am|pro|masters|juniors|youth|leaders?|followers?|"
-    r"switch|fluid\s+role|"
-    r"classic|showcase|strictly|draw|throwdown|lindy\s+hop|lindy|balboa|bal|shag(?:\s+jam)?|solo\s+jazz|charleston|"
-    r"world\s+finals?|finals?|final|division|contest|single\s+angle|no\s+edits|live(?:\s+stream)?)\b",
+    r"american\s+lindy\s+hop\s+championships?|american\s+showcase|"
+    r"winter\s+jump|beantown(?:\s+camp|\s+bounce)?|spring\s+lindy\s+weekend|houston\s+lindyfest|lindyfest|"
+    r"lone\s+star(?:\s+championships?)?|lindy\s+focus(?:\s+[ivxlcdm]+)?|(?:the\s+)?snowball|"
+    r"herr[aä]ng(?:\s+dance\s+camp)?|midwest\s+lindy\s*fest|mwlf|"
+    r"stormy\s+weather(?:\s+jazz\s+festival)?|swing\s+out\s+(?:nh|new\s+hampshire)|sonh|"
+    r"camp\s+swing\s*it|camp\s+jitterbug|savoy\s+cup|esdc|european\s+swing\s+dance\s+championships?|"
+    r"rock\s+that\s+swing(?:\s+festival|\s+ball)?|rtsf|canadian\s+swing\s+championships?|"
+    r"australian\s+swing\s+dance\s+championships?|lindy\s+bout|montreal\s+swing\s+riot|swing\s+riot|"
+    r"nevermore\s+jazz\s+ball|lindy\s+shock|dragon\s+swing|"
+    r"catalina\s+(?:swing(?:\s+dance)?(?:\s+festival)?|classic|island)|harvest\s+moon\s+ball|"
+    r"frankie\s*(?:85|90|95|100)|uptown\s+swingout|pittstop(?:\s+lindy\s+hop)?|"
+    r"hot\s+rhythm\s+holiday|stompology|harlem\s+vilnius|sea\s*jam|"
+    r"singapore\s+lindy\s+revolution|hullzapoppin|"
+    r"all\s+balboa\s+weekend|calbal|california\s+balboa\s+classic|eastern\s+balboa\s+championships?|"
+    r"european\s+balboa\s+festival|great\s+lakes\s+balboa\s+escape|glbe|tinkerbal|gotta\s+bal|balboa\s+experiment|"
+    r"virtual|invitational|all[- ]?star|advanced|open|amateur|am|novice|pro[- ]?am|pro|masters|juniors|youth|"
+    r"leaders?|followers?|switch|fluid\s+role|"
+    r"classic|showcase|strictly|draw|luck\s+of\s+the\s+draw|throwdown|champions?\s+cup|euro\s+bal'?\s+cup|"
+    r"american\s+classic\s+balboa|wax\s+museum|hellzapoppin'?|featherweight|bare[- ]?knuckle|cabaret|"
+    r"pure\s+bal|bal[- ]?swing|shuffles?|elef|fast\s+feet|fast\s+swing|slow\s+dance|triple\s+threat|"
+    r"lindy\s+hop|lindy|balboa|bal|shag(?:\s+jam)?|solo\s+jazz|charleston|"
+    r"world\s+finals?|finals?|final|division|contest|single\s+angle|no\s+edits|live(?:\s+stream)?|"
+    r"performances?|shows?|instructor\s+jam|"
+    r"jam\s+clip|clip|cs)\b",
     re.IGNORECASE,
 )
 
 _TRAILING_DIVISION_TAIL_RE = re.compile(
     r"(?:\s+(?:invitational|all[- ]?star|advanced|open|amateur|novice|pro[- ]?am|pro|masters|juniors|youth|"
-    r"classic|showcase|strictly|draw|lindy\s+hop|lindy|balboa|shag|solo\s+jazz|charleston|"
-    r"world|finals?|division|contest|championships?|lindyfest))+\s*$",
+    r"classic|showcase|strictly|draw|champions?\s+cup|euro\s+bal'?\s+cup|wax\s+museum|hellzapoppin'?|"
+    r"featherweight|bare[- ]?knuckle|cabaret|pure\s+bal|bal[- ]?swing|shuffles?|elef|"
+    r"fast\s+feet|fast\s+swing|slow\s+dance|triple\s+threat|beantown\s+bounce|lone\s+star|"
+    r"lindy\s+hop|lindy|balboa|shag|solo\s+jazz|charleston|"
+    r"world|finals?|division|contest|championships?|lindyfest|snowball|savoy\s+cup|esdc|rtsf|mwlf|sonh|"
+    r"performances?|shows?|instructor\s+jam|"
+    r"american|jam|clip|cs|"
+    r"calbal|glbe|tinkerbal|stompology|lindy\s+bout|lindy\s+shock|dragon\s+swing|swing\s+riot))+\s*$",
     re.IGNORECASE,
 )
 
@@ -80,7 +115,11 @@ NON_NAME_WORDS = {
     "virtual", "switch", "fluid", "role", "swing", "dance", "vernacular", "explanations",
     "band", "orchestra", "trio", "quartet", "quintet", "brothers", "sisters",
     "singer", "bandleader", "choreographer", "historian", "maestro", "movement",
-    "his", "her", "their", "the", "for", "from", "with", "performing", "dancing", "teaching", "set", "stream",
+    "his", "her", "their", "the", "a", "an", "for", "from", "with", "performing", "dancing", "teaching", "set", "stream",
+    "clip", "clips", "jam", "american",
+    "performance", "performances", "show", "shows", "shim", "sham", "tranky", "trickeration",
+    "rhythm", "blues", "tap", "shoes", "buckets", "broken", "hearted", "handsome", "devils",
+    "fundy", "choreo", "winner", "winners", "challenge", "highlights",
 }
 
 
@@ -111,16 +150,24 @@ def clean_candidate_person_name(raw_chunk: str) -> str:
     s = re.sub(r"^\s*(?:with|by|feat\.?|featuring)\s+", "", s, flags=re.IGNORECASE)
     s = re.split(
         r"\b(?:at|in\s+the|in\s+(?:19|20)\d{2}|to\s+the|feat\.?|featuring|with\s+music|"
-        r"performing|dancing|social\s+dancing|owning|demo|interview|lesson|class)\b",
+        r"perform(?:s|ed|ing)?|danc(?:e|es|ed|ing)|sing(?:s|ing)?|social\s+dancing|owning|demo|interview|lesson|class)\b",
         s,
         maxsplit=1,
         flags=re.IGNORECASE,
     )[0]
+    # Strip hashtags before person-name extraction (e.g. "#dancecompetition #lindyhop")
+    s = re.sub(r"#[A-Za-z0-9_]+", " ", s)
     # Strip 3+ uppercase acronyms ("SEAJam", "ALHC", "WNH") while keeping 2-letter initials ("AJ", "PJ")
     s = re.sub(r"\b[A-Z]{3,}[A-Za-z0-9]*\b", " ", s)
     s = re.sub(r"\b(19|20)\d{2}\b", " ", s)
     s = s.strip(" -–—:|/•\t")
     s = re.sub(r"\s+", " ", s).strip()
+    s = re.sub(
+        r"^(?:(?:show|shows|performance|performances|instructor\s+jam)\s+)+",
+        "",
+        s,
+        flags=re.IGNORECASE,
+    ).strip(" -–—:|/•\t")
     # Strip trailing division words when missing a dash separator (e.g. "Jeremy Invitational Classic")
     trimmed = _TRAILING_DIVISION_TAIL_RE.sub("", s).strip(" -–—:|/•\t")
     if trimmed:
@@ -206,6 +253,13 @@ def parse_clip_title_structure(title: str) -> dict[str, Any]:
     return {"bucket": "other", "raw_names": [], "shared_surname_candidate": False}
 
 
+_DESC_NAME_WORD = (
+    r"(?:St\.|(?:Mc|Mac|De|Di|La|Le|Van|Fitz|O')[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]+"
+    r"|[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]+(?:['-][A-ZÀ-ÖØ-Þ]?[a-zà-öø-ÿ]+)*)"
+)
+_DESC_FULL_NAME_RE = re.compile(rf"\b({_DESC_NAME_WORD}(?:\s+{_DESC_NAME_WORD}){{1,2}})(?=\b|\s|$|[.,;:!?)])")
+
+
 def extract_full_names_from_description(description: str, partial_names: list[str]) -> dict[str, str]:
     if not description or not partial_names:
         return {}
@@ -217,7 +271,7 @@ def extract_full_names_from_description(description: str, partial_names: list[st
         if not fn_words:
             continue
         for ln in lines:
-            for m in re.finditer(r"\b([A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ'.-]+(?:\s+[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ'.-]+){1,2})\b", ln):
+            for m in _DESC_FULL_NAME_RE.finditer(ln):
                 cand = clean_candidate_person_name(m.group(1).strip())
                 if not cand or not is_full_person_name_token(cand):
                     continue

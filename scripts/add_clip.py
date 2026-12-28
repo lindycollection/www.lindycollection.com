@@ -12,11 +12,13 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from clip_utils import (  # noqa: E402
+    CLIP_TYPE_CHOICES,
     COLLECTIONS_MAP,
     REPO_ROOT,
     VALID_CLIP_TYPES,
     associate_clip_with_pages,
     build_clip_frontmatter,
+    cache_imported_yt_metadata,
     collections_map,
     ensure_event_page,
     ensure_person_page,
@@ -30,6 +32,7 @@ from clip_utils import (  # noqa: E402
     parse_time_to_seconds,
     prompt_clip_type,
     prompt_event,
+    resolve_effective_clip_type,
     resolve_yt_cookies_path,
     write_clip_file,
 )
@@ -69,7 +72,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Create minimal _people/<id>.md stub pages for any --person IDs not yet in _people/",
     )
-    parser.add_argument("-t", "--clip-type", choices=VALID_CLIP_TYPES, default=None)
+    parser.add_argument("-t", "--clip-type", choices=CLIP_TYPE_CHOICES, default=None)
+    parser.add_argument(
+        "--no-cache-metadata",
+        action="store_true",
+        help="Do not persist fetched YouTube descriptions to .tagging/workspace.sqlite3",
+    )
     parser.add_argument("-m", "--meta", action="append", default=[], metavar="KEY=VALUE")
     parser.add_argument(
         "--youtube-api-key",
@@ -133,7 +141,8 @@ def main(argv: list[str] | None = None) -> int:
         else suggested_id
     )
 
-    clip_type = args.clip_type or (prompt_clip_type() if interactive else None)
+    raw_clip_type = args.clip_type or (prompt_clip_type() if interactive else None)
+    clip_type, _ = resolve_effective_clip_type(raw_clip_type, title)
     event_id = args.event or (prompt_event(args.root_dir, allow_create=not args.dry_run) if interactive else None)
     if args.event and not args.dry_run:
         ensure_event_page(args.event, args.root_dir, interactive=interactive, create_event=args.create_event)
@@ -169,6 +178,10 @@ def main(argv: list[str] | None = None) -> int:
 
     clip_file = write_clip_file(clip_info, root_dir=args.root_dir, clip_id=clip_id)
     print(f"Created file: {clip_file} (reference with '{clip_id}')")
+    if not args.no_cache_metadata and media.get("platform") == "youtube":
+        cached = cache_imported_yt_metadata([media], root_dir=args.root_dir)
+        if cached:
+            print(f"Cached YouTube metadata for {media['youtube_id']} in .tagging/workspace.sqlite3")
     if args.create_people and people_list:
         for pid in people_list:
             ensure_person_page(str(pid), args.root_dir, create_person=True)

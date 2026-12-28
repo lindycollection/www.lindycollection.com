@@ -499,16 +499,161 @@ def _extract_playlist_id(playlist_url_or_id: str) -> str:
     return val.split("&", 1)[0].split("?", 1)[0].strip()
 
 
+def _parse_channel_spec(channel_spec: str) -> tuple[str, str]:
+    """
+    Parse a YouTube channel URL, UC... ID, @handle, /user/, or /c/ identifier.
+    Returns `(lookup_kind, value)` where `lookup_kind` is one of `'id'`, `'handle'`, `'username'`, `'ambiguous'`.
+    """
+    val = str(channel_spec or "").strip()
+    if not val:
+        raise ValueError("Channel URL, handle, or ID cannot be empty.")
+
+    if re.fullmatch(r"UC[A-Za-z0-9_-]{22}", val):
+        return "id", val
+    if val.startswith("@") and "/" not in val:
+        return "handle", val
+
+    if "://" in val or "youtube." in val.lower():
+        cand = val if "://" in val else f"https://{val}"
+        parsed = urlparse(cand)
+        parts = [p for p in parsed.path.split("/") if p]
+        if parts:
+            if parts[0].startswith("@"):
+                return "handle", parts[0]
+            if len(parts) >= 2:
+                kind = parts[0].lower()
+                if kind == "channel" and re.fullmatch(r"UC[A-Za-z0-9_-]{22}", parts[1]):
+                    return "id", parts[1]
+                if kind == "user":
+                    return "username", parts[1]
+                if kind == "c":
+                    return "ambiguous", parts[1]
+            if len(parts) == 1:
+                return "ambiguous", parts[0]
+
+    return "ambiguous", val.lstrip("@")
+
+
+def resolve_youtube_channel_api(
+    channel_spec: str,
+    api_key: str,
+    *,
+    timeout: int = 30,
+) -> dict[str, str]:
+    """
+    Resolve a YouTube channel ID, @handle, /user/, /c/, or URL via `channels.list`
+    (1 quota unit) and return `{channel_id, title, description, uploads_playlist_id}`.
+    """
+    if not api_key or not api_key.strip():
+        raise ValueError("YouTube Data API v3 key is required.")
+
+    kind, value = _parse_channel_spec(channel_spec)
+    attempts: list[dict[str, str]] = []
+    if kind == "id":
+        attempts.append({"part": "snippet,contentDetails", "id": value})
+    elif kind == "handle":
+        handle = value if value.startswith("@") else f"@{value}"
+        attempts.append({"part": "snippet,contentDetails", "forHandle": handle})
+    elif kind == "username":
+        attempts.append({"part": "snippet,contentDetails", "forUsername": value})
+    else:
+        attempts.append({"part": "snippet,contentDetails", "forHandle": f"@{value}"})
+        attempts.append({"part": "snippet,contentDetails", "forUsername": value})
+
+    items: list[dict[str, Any]] = []
+    for params in attempts:
+        resp = _youtube_api_get("channels", params, api_key, timeout=timeout)
+        items = [x for x in (resp.get("items") or []) if isinstance(x, dict)]
+        if items:
+            break
+
+    if not items:
+        raise YouTubeApiError(
+            f"Channel {channel_spec!r} not found via YouTube Data API v3.",
+            status_code=404,
+            reason="channelNotFound",
+        )
+
+    item = items[0]
+    channel_id = str(item.get("id") or "").strip()
+    snippet = item.get("snippet") if isinstance(item.get("snippet"), dict) else {}
+    content_details = item.get("contentDetails") if isinstance(item.get("contentDetails"), dict) else {}
+    related = content_details.get("relatedPlaylists") if isinstance(content_details.get("relatedPlaylists"), dict) else {}
+    uploads_id = str(related.get("uploads") or "").strip()
+    if not uploads_id and channel_id.startswith("UC") and len(channel_id) > 2:
+        uploads_id = "UU" + channel_id[2:]
+
+    return {
+        "channel_id": channel_id,
+        "title": str(snippet.get("title") or channel_id).strip(),
+        "description": str(snippet.get("description") or "").strip(),
+        "uploads_playlist_id": uploads_id,
+    }
+
+
+def fetch_channel_playlists_api(
+    channel_id: str,
+    api_key: str,
+    *,
+    timeout: int = 30,
+) -> list[dict[str, Any]]:
+    """
+    List public playlists belonging to `channel_id` via paginated `playlists.list`
+    (1 quota unit per 50 playlists).
+    """
+    if not api_key or not api_key.strip():
+        raise ValueError("YouTube Data API v3 key is required.")
+    cid = str(channel_id or "").strip()
+    if not cid:
+        raise ValueError("channel_id is required.")
+
+    playlists: list[dict[str, Any]] = []
+    page_token: str | None = None
+    while True:
+        params: dict[str, str] = {
+            "part": "snippet,contentDetails",
+            "channelId": cid,
+            "maxResults": "50",
+        }
+        if page_token:
+            params["pageToken"] = page_token
+        page = _youtube_api_get("playlists", params, api_key, timeout=timeout)
+        for item in page.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            pid = str(item.get("id") or "").strip()
+            if not pid:
+                continue
+            snippet = item.get("snippet") if isinstance(item.get("snippet"), dict) else {}
+            content_details = item.get("contentDetails") if isinstance(item.get("contentDetails"), dict) else {}
+            playlists.append(
+                {
+                    "playlist_id": pid,
+                    "title": str(snippet.get("title") or pid).strip(),
+                    "description": str(snippet.get("description") or "").strip(),
+                    "published_at": str(snippet.get("publishedAt") or "").strip(),
+                    "item_count": int(content_details.get("itemCount") or 0),
+                }
+            )
+        next_tok = str(page.get("nextPageToken") or "").strip()
+        if not next_tok:
+            break
+        page_token = next_tok
+
+    return playlists
+
+
 def fetch_youtube_playlist_api(
     playlist_url_or_id: str,
     api_key: str,
     *,
     timeout: int = 30,
-) -> tuple[str, list[dict[str, str]]]:
+) -> tuple[str, list[dict[str, Any]]]:
     """
     Fetch `(playlist_title, playable_videos)` using official YouTube Data API v3
     `playlists.list` + paginated `playlistItems.list` (50 videos per request).
-    Each entry in `playable_videos` includes `youtube_id`, `title`, and (when present) `upload_date`.
+    Each entry includes `youtube_id`, `title`, and (when present) `upload_date`,
+    `description`, `channel`, `chapters`, and `has_yt_metadata`.
     """
     if not api_key or not api_key.strip():
         raise ValueError("YouTube Data API v3 key is required.")
@@ -533,7 +678,7 @@ def fetch_youtube_playlist_api(
     pl_snippet = pl_items[0].get("snippet") if isinstance(pl_items[0], dict) else {}
     playlist_title = str((pl_snippet or {}).get("title") or playlist_id).strip()
 
-    videos: list[dict[str, str]] = []
+    videos: list[dict[str, Any]] = []
     page_token: str | None = None
     while True:
         params: dict[str, str] = {
@@ -563,13 +708,21 @@ def fetch_youtube_playlist_api(
                     print(f"Skipping unavailable video {video_id}: {title or privacy}")
                     continue
 
-            entry: dict[str, str] = {
+            entry: dict[str, Any] = {
                 "youtube_id": video_id,
                 "title": title or video_id,
             }
             published_at = str(content_details.get("videoPublishedAt") or "").strip()
             if published_at:
                 entry["upload_date"] = published_at
+            channel = str(snippet.get("videoOwnerChannelTitle") or snippet.get("channelTitle") or "").strip()
+            if channel:
+                entry["channel"] = channel
+            if "description" in snippet:
+                desc = str(snippet.get("description") or "").strip()
+                entry["description"] = desc
+                entry["chapters"] = parse_chapters_from_description(desc, None)
+                entry["has_yt_metadata"] = True
             videos.append(entry)
 
         next_tok = str(page.get("nextPageToken") or "").strip()

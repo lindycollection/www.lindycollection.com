@@ -12,7 +12,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
-from typing import Any
+from typing import Any, Sequence
 
 from scripts.tagging import DEFAULT_SQLITE_PATH, REPO_ROOT, TOPICS
 from scripts.tagging.knowledge import is_valid_markdown_entry, load_frontmatter
@@ -112,7 +112,28 @@ CREATE TABLE IF NOT EXISTS proposals (
     applied_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS staged_proposals (
+    proposal_key TEXT PRIMARY KEY,
+    clip_id TEXT NOT NULL,
+    topic TEXT NOT NULL,
+    scope_kind TEXT NOT NULL,
+    tier TEXT NOT NULL,
+    rung_used INTEGER NOT NULL,
+    confidence REAL NOT NULL,
+    window_start_sec REAL,
+    window_end_sec REAL,
+    proposed_payload_json TEXT NOT NULL,
+    signals_json TEXT NOT NULL,
+    decision TEXT NOT NULL DEFAULT 'pending',
+    proposed_review_status TEXT NOT NULL DEFAULT 'complete',
+    revised_payload_json TEXT,
+    reason_code TEXT,
+    updated_at TEXT NOT NULL,
+    applied_at TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_proposals_topic_decision ON proposals(topic, decision);
+CREATE INDEX IF NOT EXISTS idx_staged_proposals_clip ON staged_proposals(clip_id);
 CREATE INDEX IF NOT EXISTS idx_clips_event ON clips(event_id);
 
 CREATE TABLE IF NOT EXISTS feedback_log (
@@ -144,7 +165,34 @@ def open_workspace_db(db_path: Path = DEFAULT_SQLITE_PATH) -> sqlite3.Connection
     if user_ver < 1:
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.executescript(SCHEMA_SQL)
-        conn.execute("PRAGMA user_version=1;")
+        conn.execute("PRAGMA user_version=2;")
+        conn.commit()
+    elif user_ver < 2:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS staged_proposals (
+                proposal_key TEXT PRIMARY KEY,
+                clip_id TEXT NOT NULL,
+                topic TEXT NOT NULL,
+                scope_kind TEXT NOT NULL,
+                tier TEXT NOT NULL,
+                rung_used INTEGER NOT NULL,
+                confidence REAL NOT NULL,
+                window_start_sec REAL,
+                window_end_sec REAL,
+                proposed_payload_json TEXT NOT NULL,
+                signals_json TEXT NOT NULL,
+                decision TEXT NOT NULL DEFAULT 'pending',
+                proposed_review_status TEXT NOT NULL DEFAULT 'complete',
+                revised_payload_json TEXT,
+                reason_code TEXT,
+                updated_at TEXT NOT NULL,
+                applied_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_staged_proposals_clip ON staged_proposals(clip_id);
+            """
+        )
+        conn.execute("PRAGMA user_version=2;")
         conn.commit()
     return conn
 
@@ -404,15 +452,125 @@ def sync_workspace(
                     )
                 updated += 1
 
-        # Remove rows for deleted/unpublished clips
+        # Park unapplied proposals before pruning clips absent from the current checkout
         stale_ids = set(existing_hashes.keys()) - seen_ids
         removed = len(stale_ids)
         for sid in stale_ids:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO staged_proposals (
+                    proposal_key, clip_id, topic, scope_kind, tier, rung_used, confidence,
+                    window_start_sec, window_end_sec, proposed_payload_json, signals_json,
+                    decision, proposed_review_status, revised_payload_json, reason_code,
+                    updated_at, applied_at
+                )
+                SELECT
+                    proposal_key, clip_id, topic, scope_kind, tier, rung_used, confidence,
+                    window_start_sec, window_end_sec, proposed_payload_json, signals_json,
+                    decision, proposed_review_status, revised_payload_json, reason_code,
+                    updated_at, applied_at
+                FROM proposals
+                WHERE clip_id = ? AND applied_at IS NULL AND decision != 'applied'
+                """,
+                (sid,),
+            )
             conn.execute("DELETE FROM clips WHERE clip_id = ?", (sid,))
+
+        # Promote any staged proposals whose clips are now checked out in this workspace
+        promoted = 0
+        staged_rows = conn.execute(
+            """
+            SELECT sp.*, cts.review_status AS cur_review_status
+            FROM staged_proposals sp
+            JOIN clips c ON c.clip_id = sp.clip_id
+            LEFT JOIN clip_topic_status cts ON cts.clip_id = sp.clip_id AND cts.topic = sp.topic
+            """
+        ).fetchall()
+        for sr in staged_rows:
+            if sr["topic"] not in TOPICS or sr["cur_review_status"] == "complete":
+                conn.execute("DELETE FROM staged_proposals WHERE proposal_key = ?", (sr["proposal_key"],))
+                continue
+            existing_p = conn.execute(
+                """
+                SELECT decision, revised_payload_json, applied_at, rung_used, confidence
+                FROM proposals
+                WHERE proposal_key = ?
+                """,
+                (sr["proposal_key"],),
+            ).fetchone()
+            if existing_p is None:
+                conn.execute(
+                    """
+                    INSERT INTO proposals (
+                        proposal_key, clip_id, topic, scope_kind, tier, rung_used, confidence,
+                        window_start_sec, window_end_sec, proposed_payload_json, signals_json,
+                        decision, proposed_review_status, revised_payload_json, reason_code,
+                        updated_at, applied_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        sr["proposal_key"],
+                        sr["clip_id"],
+                        sr["topic"],
+                        sr["scope_kind"],
+                        sr["tier"],
+                        sr["rung_used"],
+                        sr["confidence"],
+                        sr["window_start_sec"],
+                        sr["window_end_sec"],
+                        sr["proposed_payload_json"],
+                        sr["signals_json"],
+                        sr["decision"],
+                        sr["proposed_review_status"],
+                        sr["revised_payload_json"],
+                        sr["reason_code"],
+                        sr["updated_at"],
+                        sr["applied_at"],
+                    ),
+                )
+                promoted += 1
+            elif (
+                existing_p["decision"] == "pending"
+                and existing_p["revised_payload_json"] is None
+                and existing_p["applied_at"] is None
+                and (int(sr["rung_used"]), float(sr["confidence"]))
+                > (int(existing_p["rung_used"]), float(existing_p["confidence"]))
+            ):
+                conn.execute(
+                    """
+                    UPDATE proposals
+                    SET scope_kind = ?, tier = ?, rung_used = ?, confidence = ?,
+                        window_start_sec = ?, window_end_sec = ?,
+                        proposed_payload_json = ?, signals_json = ?,
+                        proposed_review_status = ?, updated_at = ?
+                    WHERE proposal_key = ?
+                    """,
+                    (
+                        sr["scope_kind"],
+                        sr["tier"],
+                        sr["rung_used"],
+                        sr["confidence"],
+                        sr["window_start_sec"],
+                        sr["window_end_sec"],
+                        sr["proposed_payload_json"],
+                        sr["signals_json"],
+                        sr["proposed_review_status"],
+                        sr["updated_at"],
+                        sr["proposal_key"],
+                    ),
+                )
+                promoted += 1
+            conn.execute("DELETE FROM staged_proposals WHERE proposal_key = ?", (sr["proposal_key"],))
 
     _migrate_legacy_music_proposals(conn, repo_root)
 
-    return {"total": len(seen_ids), "updated": updated, "unchanged": unchanged, "removed": removed}
+    return {
+        "total": len(seen_ids),
+        "updated": updated,
+        "unchanged": unchanged,
+        "removed": removed,
+        "promoted_staged": promoted,
+    }
 
 
 def _migrate_legacy_music_proposals(conn: sqlite3.Connection, repo_root: Path) -> int:
@@ -794,6 +952,56 @@ def _run_yt_description_once(
     )
 
 
+def upsert_yt_metadata_batch(
+    conn: sqlite3.Connection,
+    entries: Sequence[dict[str, Any]],
+) -> int:
+    """
+    Persist fetched YouTube descriptions/channels/durations/chapters into `yt_metadata`
+    without overwriting existing richer cached fields with empty defaults.
+    """
+    now_iso = now_utc_iso()
+    written = 0
+    with conn:
+        for entry in entries:
+            yt_id = str(entry.get("youtube_id") or "").strip()
+            if not yt_id:
+                continue
+            if not entry.get("has_yt_metadata") and "description" not in entry:
+                continue
+            desc = str(entry.get("description") or "").strip()
+            raw_dur = entry.get("duration_sec")
+            dur: float | None = float(raw_dur) if raw_dur is not None else None
+            channel = str(entry.get("channel") or "").strip()
+            chapters = entry.get("chapters")
+            chapters_json = json.dumps(chapters if isinstance(chapters, list) else [])
+            conn.execute(
+                """
+                INSERT INTO yt_metadata (
+                    youtube_id, description, duration_sec, channel, chapters_json, fetched_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(youtube_id) DO UPDATE SET
+                    description = CASE
+                        WHEN excluded.description != '' OR yt_metadata.description = '' THEN excluded.description
+                        ELSE yt_metadata.description
+                    END,
+                    duration_sec = COALESCE(excluded.duration_sec, yt_metadata.duration_sec),
+                    channel = CASE
+                        WHEN excluded.channel != '' THEN excluded.channel
+                        ELSE yt_metadata.channel
+                    END,
+                    chapters_json = CASE
+                        WHEN excluded.chapters_json != '[]' THEN excluded.chapters_json
+                        ELSE yt_metadata.chapters_json
+                    END,
+                    fetched_at = excluded.fetched_at
+                """,
+                (yt_id, desc, dur, channel, chapters_json, now_iso),
+            )
+            written += 1
+    return written
+
+
 def fetch_yt_description(
     youtube_id: str,
     *,
@@ -839,3 +1047,303 @@ def fetch_yt_description(
         # Retry unauthenticated only if cookies file was stale/malformed — NEVER double-hit on a bot/429 block!
         info, err = _run_yt_description_once(url, active_cookies=None, repo_root=repo_root)
     return info, err
+
+
+def merge_workspace_into_target(
+    source_db_path: Path,
+    target_db_path: Path,
+    *,
+    event_id: str | None = None,
+    topic: str | None = None,
+    dry_run: bool = False,
+) -> dict[str, int]:
+    """
+    Merge `yt_metadata`, `gemini_cache`, and unapplied `proposals`/`staged_proposals` from
+    `source_db_path` (e.g. a feature worktree) into `target_db_path` (e.g. the default checkout).
+
+    - Never overwrites reviewed/edited/applied decisions in `target_db_path`.
+    - Proposals whose `clip_id` already exists in `target_db_path.clips` go straight into `proposals`.
+    - Proposals whose `clip_id` is not yet checked out on the target land in `staged_proposals`
+      so they survive `sync_workspace()` and auto-promote once those `_clips/*.md` files arrive.
+    """
+    src_resolved = source_db_path.resolve()
+    dst_resolved = target_db_path.resolve()
+    if src_resolved == dst_resolved:
+        raise ValueError("Source and target workspace databases must be different files.")
+    if not src_resolved.is_file():
+        raise FileNotFoundError(f"Source workspace database not found: {src_resolved}")
+
+    src = open_workspace_db(src_resolved) if not dry_run else sqlite3.connect(f"file:{src_resolved}?mode=ro", uri=True)
+    src.row_factory = sqlite3.Row
+    dst_exists = dst_resolved.is_file()
+    if dry_run:
+        if dst_exists:
+            dst = sqlite3.connect(f"file:{dst_resolved}?mode=ro", uri=True)
+            dst.row_factory = sqlite3.Row
+        else:
+            dst = None
+    else:
+        dst = open_workspace_db(dst_resolved)
+
+    stats = {
+        "yt_metadata_merged": 0,
+        "gemini_cache_merged": 0,
+        "live_proposals_merged": 0,
+        "staged_proposals_queued": 0,
+        "preserved_existing_reviews": 0,
+        "skipped_already_complete": 0,
+    }
+
+    def _table_exists(conn: sqlite3.Connection | None, name: str) -> bool:
+        if conn is None:
+            return False
+        row = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            (name,),
+        ).fetchone()
+        return row is not None
+
+    try:
+        # 1. yt_metadata
+        src_yt_rows = src.execute("SELECT * FROM yt_metadata").fetchall() if _table_exists(src, "yt_metadata") else []
+        dst_yt: dict[str, tuple[str, float | None, str, str]] = {}
+        if _table_exists(dst, "yt_metadata"):
+            for r in dst.execute("SELECT youtube_id, description, duration_sec, channel, chapters_json FROM yt_metadata"):
+                dst_yt[r["youtube_id"]] = (
+                    str(r["description"] or ""),
+                    r["duration_sec"],
+                    str(r["channel"] or ""),
+                    str(r["chapters_json"] or "[]"),
+                )
+        yt_to_write: list[tuple[Any, ...]] = []
+        for r in src_yt_rows:
+            yt_id = str(r["youtube_id"] or "").strip()
+            if not yt_id:
+                continue
+            s_desc = str(r["description"] or "")
+            s_dur = r["duration_sec"]
+            s_ch = str(r["channel"] or "")
+            s_chap = str(r["chapters_json"] or "[]")
+            prev = dst_yt.get(yt_id)
+            if prev is None:
+                stats["yt_metadata_merged"] += 1
+                yt_to_write.append((yt_id, s_desc, s_dur, s_ch, s_chap, r["fetched_at"]))
+            else:
+                p_desc, p_dur, p_ch, p_chap = prev
+                n_desc = s_desc if len(s_desc) > len(p_desc) else p_desc
+                n_dur = p_dur if p_dur is not None else s_dur
+                n_ch = p_ch if p_ch else s_ch
+                n_chap = s_chap if (p_chap == "[]" and s_chap != "[]") else p_chap
+                if (n_desc, n_dur, n_ch, n_chap) != prev:
+                    stats["yt_metadata_merged"] += 1
+                    yt_to_write.append((yt_id, n_desc, n_dur, n_ch, n_chap, r["fetched_at"]))
+
+        # 2. gemini_cache
+        src_gem_rows = src.execute("SELECT * FROM gemini_cache").fetchall() if _table_exists(src, "gemini_cache") else []
+        dst_gem_keys: set[str] = set()
+        if _table_exists(dst, "gemini_cache"):
+            dst_gem_keys = {str(r["cache_key"]) for r in dst.execute("SELECT cache_key FROM gemini_cache")}
+        gem_to_write: list[tuple[Any, ...]] = []
+        for r in src_gem_rows:
+            ck = str(r["cache_key"])
+            if ck not in dst_gem_keys:
+                stats["gemini_cache_merged"] += 1
+                gem_to_write.append(
+                    (
+                        ck,
+                        r["clip_id"],
+                        r["topic"],
+                        r["rung"],
+                        r["model"],
+                        r["response_json"],
+                        r["tokens_used"],
+                        r["created_at"],
+                    )
+                )
+
+        # 3. Unapplied proposals + staged_proposals
+        def _collect_source_proposals(table_name: str, join_clips_for_event: bool) -> list[dict[str, Any]]:
+            if not _table_exists(src, table_name):
+                return []
+            clauses = ["p.applied_at IS NULL", "p.decision != 'applied'"]
+            params: list[Any] = []
+            if topic:
+                clauses.append("p.topic = ?")
+                params.append(topic)
+            if event_id:
+                if join_clips_for_event:
+                    clauses.append("c.event_id = ?")
+                    params.append(event_id)
+                else:
+                    clauses.append("p.clip_id LIKE ?")
+                    params.append(f"{event_id}_%")
+            join_sql = "LEFT JOIN clips c ON c.clip_id = p.clip_id" if join_clips_for_event else ""
+            sql = f"SELECT p.* FROM {table_name} p {join_sql} WHERE {' AND '.join(clauses)}"
+            return [dict(row) for row in src.execute(sql, params).fetchall()]
+
+        src_props_by_key: dict[str, dict[str, Any]] = {}
+        for item in _collect_source_proposals("staged_proposals", False):
+            src_props_by_key[item["proposal_key"]] = item
+        for item in _collect_source_proposals("proposals", True):
+            src_props_by_key[item["proposal_key"]] = item
+
+        dst_clips: set[str] = set()
+        if _table_exists(dst, "clips"):
+            dst_clips = {str(r["clip_id"]) for r in dst.execute("SELECT clip_id FROM clips")}
+        dst_complete: set[tuple[str, str]] = set()
+        if _table_exists(dst, "clip_topic_status"):
+            dst_complete = {
+                (str(r["clip_id"]), str(r["topic"]))
+                for r in dst.execute(
+                    "SELECT clip_id, topic FROM clip_topic_status WHERE review_status = 'complete'"
+                )
+            }
+        dst_live: dict[str, sqlite3.Row] = {}
+        if _table_exists(dst, "proposals"):
+            dst_live = {
+                str(r["proposal_key"]): r
+                for r in dst.execute(
+                    "SELECT proposal_key, decision, revised_payload_json, applied_at, rung_used, confidence FROM proposals"
+                )
+            }
+        dst_staged: dict[str, sqlite3.Row] = {}
+        if _table_exists(dst, "staged_proposals"):
+            dst_staged = {
+                str(r["proposal_key"]): r
+                for r in dst.execute(
+                    "SELECT proposal_key, decision, revised_payload_json, applied_at, rung_used, confidence FROM staged_proposals"
+                )
+            }
+
+        live_writes: list[dict[str, Any]] = []
+        staged_writes: list[dict[str, Any]] = []
+        for pk, sp in src_props_by_key.items():
+            cid = str(sp["clip_id"])
+            top = str(sp["topic"])
+            if (cid, top) in dst_complete:
+                stats["skipped_already_complete"] += 1
+                continue
+
+            if cid in dst_clips:
+                prev = dst_live.get(pk)
+                if prev is not None:
+                    if (
+                        prev["decision"] != "pending"
+                        or prev["revised_payload_json"] is not None
+                        or prev["applied_at"] is not None
+                    ):
+                        stats["preserved_existing_reviews"] += 1
+                        continue
+                    if (int(sp["rung_used"]), float(sp["confidence"])) < (
+                        int(prev["rung_used"]),
+                        float(prev["confidence"]),
+                    ):
+                        stats["preserved_existing_reviews"] += 1
+                        continue
+                live_writes.append(sp)
+                stats["live_proposals_merged"] += 1
+            else:
+                prev_st = dst_staged.get(pk)
+                if prev_st is not None:
+                    if (
+                        prev_st["decision"] != "pending"
+                        or prev_st["revised_payload_json"] is not None
+                        or prev_st["applied_at"] is not None
+                    ):
+                        stats["preserved_existing_reviews"] += 1
+                        continue
+                    if (int(sp["rung_used"]), float(sp["confidence"])) < (
+                        int(prev_st["rung_used"]),
+                        float(prev_st["confidence"]),
+                    ):
+                        stats["preserved_existing_reviews"] += 1
+                        continue
+                staged_writes.append(sp)
+                stats["staged_proposals_queued"] += 1
+
+        if not dry_run and dst is not None:
+            with dst:
+                if yt_to_write:
+                    dst.executemany(
+                        """
+                        INSERT OR REPLACE INTO yt_metadata (
+                            youtube_id, description, duration_sec, channel, chapters_json, fetched_at
+                        ) VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        yt_to_write,
+                    )
+                if gem_to_write:
+                    dst.executemany(
+                        """
+                        INSERT OR IGNORE INTO gemini_cache (
+                            cache_key, clip_id, topic, rung, model, response_json, tokens_used, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        gem_to_write,
+                    )
+                for sp in live_writes:
+                    dst.execute(
+                        """
+                        INSERT OR REPLACE INTO proposals (
+                            proposal_key, clip_id, topic, scope_kind, tier, rung_used, confidence,
+                            window_start_sec, window_end_sec, proposed_payload_json, signals_json,
+                            decision, proposed_review_status, revised_payload_json, reason_code,
+                            updated_at, applied_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            sp["proposal_key"],
+                            sp["clip_id"],
+                            sp["topic"],
+                            sp["scope_kind"],
+                            sp["tier"],
+                            sp["rung_used"],
+                            sp["confidence"],
+                            sp["window_start_sec"],
+                            sp["window_end_sec"],
+                            sp["proposed_payload_json"],
+                            sp["signals_json"],
+                            sp["decision"],
+                            sp["proposed_review_status"],
+                            sp["revised_payload_json"],
+                            sp["reason_code"],
+                            sp["updated_at"],
+                            None,
+                        ),
+                    )
+                for sp in staged_writes:
+                    dst.execute(
+                        """
+                        INSERT OR REPLACE INTO staged_proposals (
+                            proposal_key, clip_id, topic, scope_kind, tier, rung_used, confidence,
+                            window_start_sec, window_end_sec, proposed_payload_json, signals_json,
+                            decision, proposed_review_status, revised_payload_json, reason_code,
+                            updated_at, applied_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            sp["proposal_key"],
+                            sp["clip_id"],
+                            sp["topic"],
+                            sp["scope_kind"],
+                            sp["tier"],
+                            sp["rung_used"],
+                            sp["confidence"],
+                            sp["window_start_sec"],
+                            sp["window_end_sec"],
+                            sp["proposed_payload_json"],
+                            sp["signals_json"],
+                            sp["decision"],
+                            sp["proposed_review_status"],
+                            sp["revised_payload_json"],
+                            sp["reason_code"],
+                            sp["updated_at"],
+                            None,
+                        ),
+                    )
+    finally:
+        src.close()
+        if dst is not None:
+            dst.close()
+
+    return stats

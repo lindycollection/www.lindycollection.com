@@ -13,10 +13,12 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from clip_utils import (  # noqa: E402
+    CLIP_TYPE_CHOICES,
     REPO_ROOT,
     VALID_CLIP_TYPES,
     associate_clips_with_pages,
     build_clip_frontmatter,
+    cache_imported_yt_metadata,
     create_video_ydl,
     ensure_event_page,
     fetch_clip_metadata,
@@ -28,6 +30,7 @@ from clip_utils import (  # noqa: E402
     parse_meta_pairs,
     prompt_clip_type,
     prompt_event,
+    resolve_effective_clip_type,
     resolve_yt_cookies_path,
     write_clip_file,
 )
@@ -40,7 +43,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("playlists", nargs="*", help="One or more YouTube playlist URLs or IDs")
     parser.add_argument("-e", "--event", default=None, help="Tag all imported clips with an Event ID")
     parser.add_argument("--create-event", action="store_true", help="Create _events/<event>.md if missing")
-    parser.add_argument("-t", "--clip-type", choices=VALID_CLIP_TYPES, default=None)
+    parser.add_argument("-t", "--clip-type", choices=CLIP_TYPE_CHOICES, default=None)
+    parser.add_argument(
+        "--no-cache-metadata",
+        action="store_true",
+        help="Do not persist fetched YouTube descriptions to .tagging/workspace.sqlite3",
+    )
     parser.add_argument("--id-prefix", default=None, help="Optional prefix for generated clip_id filenames")
     parser.add_argument(
         "--cookies",
@@ -126,6 +134,7 @@ def main(argv: list[str] | None = None) -> int:
 
     existing_ids, existing_youtube_ids = load_existing_clips(args.root_dir)
     created_ids: list[str] = []
+    metadata_to_cache: list[dict[str, object]] = []
     skipped = 0
     unavailable_skipped = 0
     sleep_sec = 0.0 if args.no_sleep else max(0.0, args.sleep)
@@ -144,18 +153,25 @@ def main(argv: list[str] | None = None) -> int:
             for idx, video in enumerate(videos, 1):
                 youtube_id = video["youtube_id"]
                 if youtube_id in existing_youtube_ids:
+                    if video.get("has_yt_metadata"):
+                        metadata_to_cache.append(video)
                     skipped += 1
                     print(f"[{idx}/{len(videos)}] Skipping {youtube_id} ({video['title']}): already in _clips/")
                     continue
 
                 if video.get("title") and video["title"] != youtube_id and video.get("upload_date"):
                     # Already populated in batch via YouTube Data API v3 playlistItems.list — 0 extra requests needed!
-                    details: dict[str, str] = {
+                    details: dict[str, object] = {
                         "platform": "youtube",
                         "youtube_id": youtube_id,
                         "title": video["title"],
                         "upload_date": video["upload_date"],
                     }
+                    if video.get("has_yt_metadata"):
+                        details["description"] = video.get("description", "")
+                        details["channel"] = video.get("channel", "")
+                        details["chapters"] = video.get("chapters", [])
+                        details["has_yt_metadata"] = True
                 else:
                     if video_ydl is None:
                         video_ydl = stack.enter_context(create_video_ydl(cookies_file=cookies_file))
@@ -183,15 +199,18 @@ def main(argv: list[str] | None = None) -> int:
                     unavailable_skipped += 1
                     print(f"[{idx}/{len(videos)}] Skipping unavailable video {youtube_id}: {details['unavailable']}")
                     continue
-                title = details.get("title") or video["title"]
+                if details.get("has_yt_metadata"):
+                    metadata_to_cache.append(details)
+                title = str(details.get("title") or video["title"])
+                effective_clip_type, _ = resolve_effective_clip_type(clip_type, title)
                 clip_id = generate_unique_clip_id(title, existing_ids, prefix=id_prefix)
                 clip_info = build_clip_frontmatter(
                     clip_id=clip_id,
                     title=title,
                     media={"platform": "youtube", "youtube_id": youtube_id},
-                    clip_type=clip_type,
+                    clip_type=effective_clip_type,
                     event=event_id,
-                    upload_date=details.get("upload_date"),
+                    upload_date=str(details.get("upload_date")) if details.get("upload_date") else None,
                     extra_meta=extra_meta,
                 )
 
@@ -205,13 +224,18 @@ def main(argv: list[str] | None = None) -> int:
                 existing_youtube_ids.add(youtube_id)
                 created_ids.append(clip_id)
 
+    cached_count = 0
+    if not args.dry_run and not args.no_cache_metadata and metadata_to_cache:
+        cached_count = cache_imported_yt_metadata(metadata_to_cache, root_dir=args.root_dir)
+
     if interactive and not args.dry_run and created_ids:
         associate_clips_with_pages(created_ids, root_dir=args.root_dir)
 
     unavail_note = f", {unavailable_skipped} unavailable skipped" if unavailable_skipped else ""
+    cache_note = f", {cached_count} description(s) cached" if cached_count else ""
     print(
         f"\nDone: {len(created_ids)} clip(s) added across {len(playlists_data)} playlist(s), "
-        f"{skipped} existing skipped{unavail_note}."
+        f"{skipped} existing skipped{unavail_note}{cache_note}."
     )
     return 1 if rate_limit_tripped else 0
 

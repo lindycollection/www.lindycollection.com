@@ -3532,5 +3532,192 @@ if (typeof print === "function") print("STUDIO_GJS_RUNTIME_OK");
             self.assertEqual(ps_mod.validate_all_bands(root), [])
 
 
+class TestNoiseFiltersAndWorkspaceHandoff(unittest.TestCase):
+    def test_expanded_event_and_division_noise_stripping(self):
+        cases = [
+            ("ULHS 2007 - Fast Swing Finals - Alice Mei & Remy Kouame", ["Alice Mei", "Remy Kouame"]),
+            ("Lindy Focus XV - Open Strictly - Peter Strom & Naomi Uyama", ["Peter Strom", "Naomi Uyama"]),
+            ("The Snowball 2019 - Champions Cup - Nils Andren & Bianca Locatelli", ["Nils Andren", "Bianca Locatelli"]),
+            ("Herräng 2005 - Cabaret - Frankie Manning & Angela Andrew", ["Frankie Manning", "Angela Andrew"]),
+            ("Midwest Lindy Fest 2023 - Finals - Ryan Calloway & Ann Mony", ["Ryan Calloway", "Ann Mony"]),
+            ("Swing Out NH 2024 - Teacher Demo - Catalina Perez & David Rehm", ["Catalina Perez", "David Rehm"]),
+            ("Savoy Cup 2022 - Champions Cup - Marie Ndiaye & Felix Berghall", ["Marie Ndiaye", "Felix Berghall"]),
+            ("ESDC 2014 - Strictly Lindy - Pontus Persson & Isabella Gregorio", ["Pontus Persson", "Isabella Gregorio"]),
+            ("All Balboa Weekend 2018 - American Classic Balboa - Nick Williams & Sylvia Sykes", ["Nick Williams", "Sylvia Sykes"]),
+            ("Great Lakes Balboa Escape 2023 - ELEF Shuffle Finals - Kate Hedin & Dee Mathews", ["Kate Hedin", "Dee Mathews"]),
+        ]
+        for title, expected in cases:
+            with self.subTest(title=title):
+                parsed = parse_clip_title_structure(title)
+                self.assertEqual(parsed["bucket"], "two_dancer")
+                self.assertEqual(parsed["raw_names"], expected)
+
+    def test_wave1_noise_filters_music_and_desc_names(self) -> None:
+        from scripts.tagging.topics.music import _clean_music_value, _split_performer_credit
+        from scripts.tagging.topics.people import (
+            extract_full_names_from_description,
+            parse_clip_title_structure,
+        )
+
+        # Music cleaning: BOM + trailing comma, inline movie/album & URL tails
+        self.assertEqual(_clean_music_value("Team up,\ufeff"), "Team up")
+        self.assertEqual(
+            _split_performer_credit("Vishal-Shekar from the movie Channai Express")[0]["name"],
+            "Vishal-Shekar",
+        )
+        self.assertEqual(
+            _split_performer_credit("Naomi Uyama and her Handsome Devils: http://www.example.com")[0]["name"],
+            "Naomi Uyama and her Handsome Devils",
+        )
+
+        # Title parsing: verbs, Show/Performance prefixes/suffixes, "Jack and Jill" with "and"
+        p1 = parse_clip_title_structure("Max Pitruzzella and Annie Trudeau perform at Lindyfest 2010")
+        self.assertEqual(p1["bucket"], "two_dancer")
+        self.assertEqual(p1["raw_names"], ["Max Pitruzzella", "Annie Trudeau"])
+
+        p2 = parse_clip_title_structure("MWLF Show Carl Nelson & Joanna Lucero")
+        self.assertEqual(p2["bucket"], "two_dancer")
+        self.assertEqual(p2["raw_names"], ["Carl Nelson", "Joanna Lucero"])
+
+        p3 = parse_clip_title_structure("Lindy Focus XII: Shesha & Irina Performance")
+        self.assertEqual(p3["bucket"], "two_dancer")
+        self.assertEqual(p3["raw_names"], ["Shesha", "Irina"])
+
+        p4 = parse_clip_title_structure("MWLF 2012 fundy Jack and Jill finals")
+        self.assertEqual(p4["bucket"], "multi_couple")
+        self.assertEqual(p4["raw_names"], [])
+
+        # Description full-name extraction: sentence-ending period and hyphenated uppercase
+        self.assertEqual(
+            extract_full_names_from_description(
+                "Frances Wolfe and Maddie Rode. Winners of our challenge.", ["Maddie"]
+            ),
+            {"maddie": "Maddie Rode"},
+        )
+        self.assertEqual(
+            extract_full_names_from_description("Alain Wong and Gen St-Lo perform.", ["Gen"]),
+            {"gen": "Gen St-Lo"},
+        )
+
+    def test_workspace_handoff_and_staged_proposal_promotion(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            wt_root = base / "worktree"
+            main_root = base / "main"
+            _seed_temp_repo(wt_root)
+            _seed_temp_repo(main_root)
+
+            # Worktree has one brand-new clip not yet merged into main_root
+            new_clip_content = (
+                "---\nlayout: post\ntitle: ULHS 2007 - Classic - Alice Mei & Remy Kouame\n"
+                "youtube_id: ulhs2007001\nevent: ilhc_2022\nclip_type: competition\n---\n"
+            )
+            (wt_root / "_clips" / "ulhs_2007_alice_remy.md").write_text(new_clip_content, encoding="utf-8")
+
+            wt_db = wt_root / ".tagging" / "workspace.sqlite3"
+            main_db = main_root / ".tagging" / "workspace.sqlite3"
+
+            # Seed main checkout: existing accepted/rejected decision on full_name_couple must never be clobbered
+            mconn = open_workspace_db(main_db)
+            try:
+                sync_workspace(mconn, main_root)
+                with mconn:
+                    upsert_proposal(
+                        mconn,
+                        proposal_key="full_name_couple:people:whole",
+                        clip_id="full_name_couple",
+                        topic="people",
+                        scope_kind="whole_clip",
+                        tier="high_confidence",
+                        rung_used=1,
+                        confidence=0.96,
+                        proposed_payload={"global": {"people": ["pamela_gaizutyte"]}},
+                        signals={"method": "manual"},
+                    )
+                    mconn.execute(
+                        "UPDATE proposals SET decision = 'rejected', reason_code = 'manual' "
+                        "WHERE proposal_key = 'full_name_couple:people:whole'"
+                    )
+            finally:
+                mconn.close()
+
+            # Seed worktree: yt_metadata, gemini_cache, one existing-clip proposal, one new-clip proposal
+            wconn = open_workspace_db(wt_db)
+            try:
+                sync_workspace(wconn, wt_root)
+                with wconn:
+                    wconn.execute(
+                        "INSERT INTO yt_metadata (youtube_id, description, duration_sec, channel, chapters_json, fetched_at) "
+                        "VALUES ('ulhs2007001', 'Alice Mei and Remy Kouame in ULHS 2007', 210.0, 'LindyShowdown', '[]', '2026-01-01T00:00:00Z')"
+                    )
+                    wconn.execute(
+                        "INSERT INTO gemini_cache (cache_key, clip_id, topic, rung, model, response_json, tokens_used, created_at) "
+                        "VALUES ('ck1', 'ulhs_2007_alice_remy', 'people', 2, 'gemini', '{}', 100, '2026-01-01T00:00:00Z')"
+                    )
+                ks_wt = load_knowledge_store(wt_root)
+                run_proposer_for_topic(wconn, ks_wt, topic="people", repo_root=wt_root, escalate="none")
+                run_proposer_for_topic(wconn, ks_wt, topic="routines", repo_root=wt_root, escalate="none")
+            finally:
+                wconn.close()
+
+            # 1. Dry-run does not modify main_db
+            rc_dry = tag_clips.main(
+                ["handoff", "--from-db", str(wt_db), "--to-db", str(main_db), "--dry-run"]
+            )
+            self.assertEqual(rc_dry, 0)
+            mconn = open_workspace_db(main_db)
+            try:
+                self.assertEqual(mconn.execute("SELECT COUNT(*) FROM staged_proposals").fetchone()[0], 0)
+                self.assertEqual(mconn.execute("SELECT COUNT(*) FROM yt_metadata").fetchone()[0], 0)
+            finally:
+                mconn.close()
+
+            # 2. Live handoff parks new-clip proposal into staged_proposals & preserves rejected review
+            rc_live = tag_clips.main(["handoff", "--from-db", str(wt_db), "--to-db", str(main_db)])
+            self.assertEqual(rc_live, 0)
+            mconn = open_workspace_db(main_db)
+            try:
+                self.assertEqual(mconn.execute("SELECT COUNT(*) FROM yt_metadata").fetchone()[0], 1)
+                self.assertEqual(mconn.execute("SELECT COUNT(*) FROM gemini_cache").fetchone()[0], 1)
+                fc_dec = mconn.execute(
+                    "SELECT decision FROM proposals WHERE proposal_key = 'full_name_couple:people:whole'"
+                ).fetchone()["decision"]
+                self.assertEqual(fc_dec, "rejected")
+                staged_cnt = mconn.execute(
+                    "SELECT COUNT(*) FROM staged_proposals WHERE clip_id = 'ulhs_2007_alice_remy'"
+                ).fetchone()[0]
+                self.assertEqual(staged_cnt, 1)
+
+                # Survives sync_workspace() while clip is not yet checked out on main_root
+                sync_workspace(mconn, main_root)
+                self.assertEqual(
+                    mconn.execute(
+                        "SELECT COUNT(*) FROM staged_proposals WHERE clip_id = 'ulhs_2007_alice_remy'"
+                    ).fetchone()[0],
+                    1,
+                )
+
+                # Existing-clip proposal (solo_tranky_clip routines) landed directly in live proposals
+                live_routine = mconn.execute(
+                    "SELECT decision FROM proposals WHERE proposal_key = 'solo_tranky_clip:routines:whole'"
+                ).fetchone()
+                self.assertIsNotNone(live_routine)
+                self.assertEqual(live_routine["decision"], "pending")
+
+                # 3. Once the new clip lands on main_root, sync_workspace() auto-promotes staged proposal!
+                (main_root / "_clips" / "ulhs_2007_alice_remy.md").write_text(new_clip_content, encoding="utf-8")
+                s_stats = sync_workspace(mconn, main_root)
+                self.assertEqual(s_stats["promoted_staged"], 1)
+                self.assertEqual(mconn.execute("SELECT COUNT(*) FROM staged_proposals").fetchone()[0], 0)
+                promoted_row = mconn.execute(
+                    "SELECT decision, tier FROM proposals WHERE proposal_key = 'ulhs_2007_alice_remy:people:whole'"
+                ).fetchone()
+                self.assertIsNotNone(promoted_row)
+                self.assertEqual(promoted_row["decision"], "pending")
+                self.assertEqual(promoted_row["tier"], "high_confidence")
+            finally:
+                mconn.close()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -16,7 +16,6 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import time
@@ -32,6 +31,7 @@ from scripts.tagging.applier import apply_approved_proposals  # noqa: E402
 from scripts.tagging.db import (  # noqa: E402
     fetch_yt_description,
     get_status_dashboard,
+    merge_workspace_into_target,
     now_utc_iso,
     open_workspace_db,
     resolve_yt_cookies_path,
@@ -47,6 +47,7 @@ from scripts.tagging.review_ui import (  # noqa: E402
 from scripts.tagging.topics import run_proposer_for_topic  # noqa: E402
 from scripts.youtube_api import (  # noqa: E402
     YouTubeApiError,
+    discover_git_main_worktree,
     fetch_youtube_videos_batch,
     is_youtube_rate_limit_error,
     resolve_youtube_api_key,
@@ -411,6 +412,48 @@ def cmd_service(args: argparse.Namespace) -> int:
     return proc.returncode
 
 
+def cmd_handoff(args: argparse.Namespace) -> int:
+    source_db = args.from_db or args.db
+    target_db = args.to_db
+    if target_db is None:
+        main_root = discover_git_main_worktree(args.root_dir)
+        if main_root is None:
+            print(
+                "Error: --to-db is required when running `handoff` from the default checkout "
+                "(could not detect a linked Git main worktree).",
+                file=sys.stderr,
+            )
+            return 1
+        target_db = main_root / ".tagging" / "workspace.sqlite3"
+
+    try:
+        stats = merge_workspace_into_target(
+            source_db,
+            target_db,
+            event_id=args.event,
+            topic=args.topic,
+            dry_run=args.dry_run,
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    prefix = "[DRY RUN] " if args.dry_run else ""
+    print(f"{prefix}Workspace handoff: {source_db} -> {target_db}")
+    print(f"  yt_metadata merged:          {stats['yt_metadata_merged']}")
+    print(f"  gemini_cache merged:         {stats['gemini_cache_merged']}")
+    print(f"  live proposals merged:       {stats['live_proposals_merged']}")
+    print(f"  staged proposals queued:     {stats['staged_proposals_queued']}")
+    print(f"  existing reviews preserved:  {stats['preserved_existing_reviews']}")
+    print(f"  skipped already complete:    {stats['skipped_already_complete']}")
+    if stats["staged_proposals_queued"] > 0 and not args.dry_run:
+        print(
+            "\nQueued proposals will automatically promote into the main Review Studio "
+            "once those _clips/*.md files are merged and `tag_clips.py sync` / `review` runs."
+        )
+    return 0
+
+
 def cmd_apply(args: argparse.Namespace) -> int:
     conn = open_workspace_db(args.db)
     try:
@@ -544,6 +587,27 @@ def build_parser() -> argparse.ArgumentParser:
     p_app.add_argument("-e", "--event", default=None, help="Only apply clips in a specific event")
     p_app.add_argument("-n", "--dry-run", action="store_true", help="Validate in temp copy without modifying repo")
 
+    p_ho = sub.add_parser(
+        "handoff",
+        parents=[common],
+        help="Merge cached yt_metadata, gemini_cache, and pending proposals into the default checkout workspace",
+    )
+    p_ho.add_argument(
+        "--from-db",
+        type=Path,
+        default=None,
+        help="Source SQLite workspace (defaults to this checkout's .tagging/workspace.sqlite3)",
+    )
+    p_ho.add_argument(
+        "--to-db",
+        type=Path,
+        default=None,
+        help="Target SQLite workspace (defaults to main Git worktree's .tagging/workspace.sqlite3)",
+    )
+    p_ho.add_argument("-e", "--event", default=None, help="Optional event ID filter")
+    p_ho.add_argument("-t", "--topic", choices=TOPICS, default=None, help="Optional topic filter")
+    p_ho.add_argument("-n", "--dry-run", action="store_true", help="Preview handoff counts without modifying target DB")
+
     p_srv = sub.add_parser(
         "service",
         parents=[common],
@@ -576,6 +640,7 @@ def main(argv: list[str] | None = None) -> int:
         "sync": cmd_sync,
         "propose": cmd_propose,
         "review": cmd_review,
+        "handoff": cmd_handoff,
         "apply": cmd_apply,
         "service": cmd_service,
     }

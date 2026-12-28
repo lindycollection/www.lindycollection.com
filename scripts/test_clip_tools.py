@@ -1100,5 +1100,265 @@ class TestYouTubeDataApiAndLocalBackupPlayer(unittest.TestCase):
         self.assertTrue(out["ytStillShim"])
 
 
+class TestEventIndexingEnhancements(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="lindy_idx_test_"))
+        (self.root / "_clips").mkdir()
+        (self.root / "_events").mkdir()
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_clip_type_auto_inference_and_acronyms(self):
+        self.assertEqual(cu.infer_clip_type_from_title("ULHS 2007 Strictly Lindy Finals")[0], "competition")
+        self.assertEqual(cu.infer_clip_type_from_title("Beantown 2013 - Norma Miller Interview")[0], "interview")
+        self.assertEqual(cu.infer_clip_type_from_title("ILHC 2018 - LED Talk - Lana Turner")[0], "interview")
+        self.assertEqual(cu.infer_clip_type_from_title("Week 1 Class Recap - Balboa")[0], "recap")
+        self.assertEqual(cu.infer_clip_type_from_title("Dean Collins Shim Sham Breakdown")[0], "tutorial")
+        self.assertEqual(cu.infer_clip_type_from_title("Herrang 2005 Teacher Demo")[0], "performance")
+        self.assertEqual(cu.infer_clip_type_from_title("Friday Night Social Dancing")[0], "social")
+        self.assertIsNone(cu.infer_clip_type_from_title("Savoy Ballroom Clip 1939")[0])
+
+        self.assertEqual(cu._default_event_title("esdc_2012"), "ESDC 2012")
+        self.assertEqual(cu._default_event_title("swing_out_nh_2024"), "Swing Out NH 2024")
+        self.assertEqual(cu._default_event_title("glbe_2025"), "GLBE 2025")
+        self.assertEqual(cu._default_event_title("mwlf_2023"), "MWLF 2023")
+
+    def test_add_playlist_auto_clip_type_and_zero_extra_call_metadata_cache(self):
+        import sqlite3
+
+        api_calls: list[str] = []
+
+        def fake_urlopen(req, timeout=30):
+            api_calls.append(req.full_url)
+            if "/youtube/v3/playlists" in req.full_url:
+                body = {"items": [{"id": "PLmeta1", "snippet": {"title": "ULHS 2007 Archive"}}]}
+            elif "/youtube/v3/playlistItems" in req.full_url:
+                body = {
+                    "items": [
+                        {
+                            "snippet": {
+                                "title": "ULHS 2007 Strictly Finals - Alice Mei & Remy Kouame",
+                                "description": "Music: Shiny Stockings\nArtist: Count Basie Orchestra",
+                                "videoOwnerChannelTitle": "ULHS Archive",
+                                "resourceId": {"videoId": "metaVid0001"},
+                            },
+                            "contentDetails": {"videoPublishedAt": "2008-01-10T00:00:00Z"},
+                            "status": {"privacyStatus": "public"},
+                        },
+                        {
+                            "snippet": {
+                                "title": "ULHS 2007 Panel Discussion with Elders",
+                                "description": "0:00 Intro\n2:15 Early Savoy stories",
+                                "videoOwnerChannelTitle": "ULHS Archive",
+                                "resourceId": {"videoId": "metaVid0002"},
+                            },
+                            "contentDetails": {"videoPublishedAt": "2008-01-11T00:00:00Z"},
+                            "status": {"privacyStatus": "public"},
+                        },
+                        {
+                            "snippet": {
+                                "title": "ULHS 2007 Ballroom Moment",
+                                "description": "",
+                                "resourceId": {"videoId": "metaVid0003"},
+                            },
+                            "contentDetails": {"videoPublishedAt": "2008-01-12T00:00:00Z"},
+                            "status": {"privacyStatus": "public"},
+                        },
+                    ]
+                }
+            else:
+                raise AssertionError(f"Unexpected API call: {req.full_url}")
+
+            resp = mock.MagicMock()
+            resp.read.return_value = json.dumps(body).encode("utf-8")
+            resp.__enter__.return_value = resp
+            return resp
+
+        with mock.patch("youtube_api.urllib.request.urlopen", side_effect=fake_urlopen):
+            with mock.patch.dict(os.environ, {"YOUTUBE_API_KEY": "test-key"}):
+                rc = add_playlist.main(
+                    [
+                        "PLmeta1",
+                        "--event",
+                        "ulhs_2007",
+                        "--create-event",
+                        "--id-prefix",
+                        "ulhs_2007",
+                        "--clip-type",
+                        "auto",
+                        "--yes",
+                        "--root-dir",
+                        str(self.root),
+                    ]
+                )
+
+        self.assertEqual(rc, 0)
+        # Exactly 1 playlists.list + 1 playlistItems.list (zero per-video lookups!)
+        self.assertEqual(len(api_calls), 2)
+
+        clips_by_yt = {}
+        for p in (self.root / "_clips").glob("*.md"):
+            m = frontmatter.load(p).metadata
+            clips_by_yt[m["youtube_id"]] = m
+        self.assertEqual(clips_by_yt["metaVid0001"]["clip_type"], "competition")
+        self.assertEqual(clips_by_yt["metaVid0002"]["clip_type"], "interview")
+        self.assertNotIn("clip_type", clips_by_yt["metaVid0003"])
+
+        db_path = self.root / ".tagging" / "workspace.sqlite3"
+        self.assertTrue(db_path.is_file())
+        conn = sqlite3.connect(str(db_path))
+        try:
+            row1 = conn.execute("SELECT description, channel FROM yt_metadata WHERE youtube_id='metaVid0001'").fetchone()
+            row2 = conn.execute("SELECT chapters_json FROM yt_metadata WHERE youtube_id='metaVid0002'").fetchone()
+        finally:
+            conn.close()
+        self.assertEqual(row1[0], "Music: Shiny Stockings\nArtist: Count Basie Orchestra")
+        self.assertEqual(row1[1], "ULHS Archive")
+        self.assertEqual(len(json.loads(row2[0])), 2)
+
+    def test_add_clip_auto_clip_type_and_metadata_cache(self):
+        import sqlite3
+
+        def fake_urlopen(req, timeout=30):
+            body = {
+                "items": [
+                    {
+                        "id": "singleVid01",
+                        "snippet": {
+                            "title": "Beantown 2013 - Norma Miller Interview",
+                            "description": "Recorded at Beantown Camp.",
+                            "publishedAt": "2013-07-04T00:00:00Z",
+                            "channelTitle": "Beantown Official",
+                        },
+                        "contentDetails": {"duration": "PT5M00S"},
+                        "status": {"privacyStatus": "public"},
+                    }
+                ]
+            }
+            resp = mock.MagicMock()
+            resp.read.return_value = json.dumps(body).encode("utf-8")
+            resp.__enter__.return_value = resp
+            return resp
+
+        with mock.patch("youtube_api.urllib.request.urlopen", side_effect=fake_urlopen):
+            rc = add_clip.main(
+                [
+                    "singleVid01",
+                    "--youtube-api-key",
+                    "test-key",
+                    "--clip-type",
+                    "auto",
+                    "--yes",
+                    "--root-dir",
+                    str(self.root),
+                ]
+            )
+        self.assertEqual(rc, 0)
+        cm = frontmatter.load(self.root / "_clips" / "beantown_2013_norma_miller_interview.md").metadata
+        self.assertEqual(cm["clip_type"], "interview")
+
+        conn = sqlite3.connect(str(self.root / ".tagging" / "workspace.sqlite3"))
+        try:
+            row = conn.execute(
+                "SELECT description, duration_sec, channel FROM yt_metadata WHERE youtube_id='singleVid01'"
+            ).fetchone()
+        finally:
+            conn.close()
+        self.assertEqual(row, ("Recorded at Beantown Camp.", 300.0, "Beantown Official"))
+
+    def test_discover_event_videos_channel_playlists_and_uploads(self):
+        import discover_event_videos as dev
+
+        # Seed one existing clip to verify upload deduplication
+        (self.root / "_clips" / "existing_ulhs.md").write_text(
+            "---\nlayout: post\ntitle: Existing ULHS\nyoutube_id: upVidExist1\n---\n",
+            encoding="utf-8",
+        )
+
+        def fake_urlopen(req, timeout=30):
+            url = req.full_url
+            if "/youtube/v3/channels" in url:
+                body = {
+                    "items": [
+                        {
+                            "id": "UC1234567890123456789012",
+                            "snippet": {"title": "Swing Archive Channel", "description": "Old clips"},
+                            "contentDetails": {"relatedPlaylists": {"uploads": "UU1234567890123456789012"}},
+                        }
+                    ]
+                }
+            elif "/youtube/v3/playlists?" in url and "channelId=" in url:
+                body = {
+                    "items": [
+                        {
+                            "id": "PLulhs2007",
+                            "snippet": {"title": "ULHS 2007 Finals", "description": "New Orleans", "publishedAt": "2008-01-01T00:00:00Z"},
+                            "contentDetails": {"itemCount": 14},
+                        },
+                        {
+                            "id": "PLulhs2015",
+                            "snippet": {"title": "Random Practice 2015", "description": "No match", "publishedAt": "2015-05-01T00:00:00Z"},
+                            "contentDetails": {"itemCount": 5},
+                        },
+                    ]
+                }
+            elif "/youtube/v3/playlists?" in url and "id=UU" in url:
+                body = {"items": [{"id": "UU1234567890123456789012", "snippet": {"title": "Uploads"}}]}
+            elif "/youtube/v3/playlistItems" in url:
+                body = {
+                    "items": [
+                        {
+                            "snippet": {"title": "ULHS 2007 Fast Swing", "description": "", "resourceId": {"videoId": "upVidExist1"}},
+                            "contentDetails": {"videoPublishedAt": "2007-11-10T00:00:00Z"},
+                            "status": {"privacyStatus": "public"},
+                        },
+                        {
+                            "snippet": {"title": "ULHS 2008 Strictly Finals", "description": "", "resourceId": {"videoId": "upVidNew002"}},
+                            "contentDetails": {"videoPublishedAt": "2008-11-10T00:00:00Z"},
+                            "status": {"privacyStatus": "public"},
+                        },
+                        {
+                            "snippet": {"title": "Cooking Demo 2008", "description": "", "resourceId": {"videoId": "upVidSkip03"}},
+                            "contentDetails": {"videoPublishedAt": "2008-12-01T00:00:00Z"},
+                            "status": {"privacyStatus": "public"},
+                        },
+                    ]
+                }
+            else:
+                raise AssertionError(f"Unexpected URL: {url}")
+
+            resp = mock.MagicMock()
+            resp.read.return_value = json.dumps(body).encode("utf-8")
+            resp.__enter__.return_value = resp
+            return resp
+
+        with mock.patch("youtube_api.urllib.request.urlopen", side_effect=fake_urlopen):
+            res = dev.discover_channel_event_videos(
+                "@SwingArchive",
+                api_key="test-key",
+                query="ulhs",
+                year="2007-2009",
+                event_series="ulhs",
+                scan_uploads=True,
+                root_dir=self.root,
+            )
+
+        self.assertEqual(len(res["playlists"]), 1)
+        self.assertEqual(res["playlists"][0]["playlist_id"], "PLulhs2007")
+        self.assertEqual(res["playlists"][0]["suggested_event_id"], "ulhs_2007")
+
+        self.assertEqual(len(res["uploads"]), 2)
+        by_id = {u["youtube_id"]: u for u in res["uploads"]}
+        self.assertTrue(by_id["upVidExist1"]["already_indexed"])
+        self.assertFalse(by_id["upVidNew002"]["already_indexed"])
+        self.assertEqual(by_id["upVidNew002"]["suggested_event_id"], "ulhs_2008")
+
+        cmd_txt = dev.format_discovery_output(res, "commands")
+        self.assertIn("python3 scripts/add_playlist.py PLulhs2007 --event ulhs_2007 --create-event --id-prefix ulhs_2007 --clip-type auto --yes", cmd_txt)
+        self.assertIn("python3 scripts/add_clip.py upVidNew002 --event ulhs_2008 --create-event --id-prefix ulhs_2008 --clip-type auto --yes", cmd_txt)
+        self.assertIn("# Already indexed: upVidExist1", cmd_txt)
+
+
 if __name__ == "__main__":
     unittest.main()
