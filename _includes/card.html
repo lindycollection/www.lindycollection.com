@@ -50,7 +50,23 @@
     {% assign resolved_move_filter_tokens = "" %}
   {% endif %}
 {% endif %}
-<article class="post-card{% if post.collection == 'routines' and resolved_routine_is_interactive %} post-card--highlighted{% elsif card_choreography_count > 0 %} post-card--highlighted{% endif %}"{% if post.collection == 'people' %} data-person-categories="{{ resolved_person_categories | join: ' ' }}"{% elsif post.collection == 'routines' %} data-routine-features="{{ resolved_routine_filter_tokens }}"{% elsif post.collection == 'jazz' or post.collection == 'aerials' %} data-move-choreographies="{{ resolved_move_filter_tokens | escape }}"{% endif %} itemprop="blogPosts" itemscope="" itemtype="https://schema.org/BlogPosting">
+{% if card_clips %}
+  {% assign clip_count = card_clips | size %}
+{% else %}
+  {% assign clip_count = 0 %}
+{% endif %}
+{% assign card_clips_rank = nil %}
+{% assign card_name_rank = nil %}
+{% if card_ent %}
+  {% if card_ent.sort_rank %}
+    {% assign card_clips_rank = card_ent.sort_rank | plus: 0 %}
+  {% endif %}
+  {% if card_ent.name_sort_rank %}
+    {% assign card_name_rank = card_ent.name_sort_rank | plus: 0 %}
+  {% endif %}
+{% endif %}
+{% assign card_fallback_name = post.title | strip_html | strip_newlines | strip %}
+<article class="post-card{% if post.collection == 'routines' and resolved_routine_is_interactive %} post-card--highlighted{% elsif card_choreography_count > 0 %} post-card--highlighted{% endif %}"{% if post.collection == 'people' %} data-person-categories="{{ resolved_person_categories | join: ' ' }}"{% elsif post.collection == 'routines' %} data-routine-features="{{ resolved_routine_filter_tokens }}"{% elsif post.collection == 'jazz' or post.collection == 'aerials' %} data-move-choreographies="{{ resolved_move_filter_tokens | escape }}"{% endif %}{% if card_clips_rank != nil %} data-clips-rank="{{ card_clips_rank }}"{% else %} data-clip-count="{{ clip_count }}"{% endif %}{% if card_name_rank != nil %} data-name-rank="{{ card_name_rank }}"{% else %} data-sort-name="{{ card_fallback_name | escape }}"{% endif %} itemprop="blogPosts" itemscope="" itemtype="https://schema.org/BlogPosting">
   {% if post.featured-img %}
   <figure class="post-card__thumb">
     <img
@@ -141,12 +157,6 @@
             <a class="lc-chip lc-chip--practice lc-chip--card lc-chip--interactive post-card__sublink" href="{{ card_practice_href }}" title="Jump to Synchronized Practice"><span aria-hidden="true">⛶</span><span>Synchronized Practice</span></a>
           {% endif %}
         {% endif %}
-        {% if card_clips %}
-          {% assign clip_count = card_clips | size %}
-        {% else %}
-          {% assign clip_count = 0 %}
-        {% endif %}
-
         {% if card_clips.size > 0 or post.clips or post.crossref %}
           <span class="post-card__stat">{{ clip_count }} {% if clip_count == 1 %}Clip{% else %}Clips{% endif %}</span>
         {% endif %}

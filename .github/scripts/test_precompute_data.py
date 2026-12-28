@@ -148,6 +148,15 @@ class TestPrecomputeEntityIndex(unittest.TestCase):
             ]
             self.assertEqual(keys, sorted(keys))
 
+        # Card index name_sort_rank must rank by folded title then tiebreakers
+        for col in ("people", "aerials", "routines", "jazz", "historical_clips", "events", "bands", "songs"):
+            recs = self.real_arc.by_col[col]
+            by_name_rank = sorted(recs, key=lambda r: ent_idx[r.key]["name_sort_rank"])
+            name_ranks = [ent_idx[r.key]["name_sort_rank"] for r in by_name_rank]
+            self.assertEqual(name_ranks, [f"{i:06d}" for i in range(len(recs))])
+            name_keys = [precompute_data._entity_name_sort_key(r, ent_idx[r.key]) for r in by_name_rank]
+            self.assertEqual(name_keys, sorted(name_keys))
+
     def test_entity_card_sort_rank_appearances_clip_tiebreakers_and_diacritics(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -201,6 +210,14 @@ class TestPrecomputeEntityIndex(unittest.TestCase):
             self.assertEqual(
                 ordered_stems,
                 ["zoe_most_segs", "bob_four_clips", "amy_mixed_four", "aurelien", "azure"],
+            )
+
+            name_ordered_stems = [
+                r.stem for r in sorted(arc.by_col["people"], key=lambda r: idx[r.key]["name_sort_rank"])
+            ]
+            self.assertEqual(
+                name_ordered_stems,
+                ["amy_mixed_four", "aurelien", "azure", "bob_four_clips", "zoe_most_segs"],
             )
 
 
