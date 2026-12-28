@@ -88,9 +88,68 @@ class TestClipUtils(unittest.TestCase):
             "ilhc_2024_open_lindy_2",
         )
         self.assertEqual(
+            cu.generate_unique_clip_id(
+                "ShortCase: Hong Wee & Alexandra",
+                set(),
+                prefix="singapore_lindy_revolution_2015",
+            ),
+            "singapore_lindy_revolution_2015_shortcase_hong_wee",
+        )
+        self.assertEqual(
+            cu.generate_unique_clip_id(
+                "Singapore Lindy Revolution 2015 Teachers Performance",
+                set(),
+                prefix="singapore_lindy_revolution_2015",
+            ),
+            "singapore_lindy_revolution_2015_teachers_performance",
+        )
+        self.assertEqual(
+            cu.generate_unique_clip_id(
+                "KLHC 2012 Showcase",
+                set(),
+                prefix="korean_lindy_hop_championships_2012",
+            ),
+            "korean_lindy_hop_championships_2012_klhc_2012_showcase",
+        )
+        self.assertEqual(cu._default_event_title("sea_jam_2005"), "SEA Jam 2005")
+        self.assertEqual(
             cu.parse_meta_pairs(["published=false", "event=2024"]),
             {"published": False, "event": "2024"},
         )
+
+    def test_cookies_temp_copy_does_not_mutate_original_and_fallback(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            orig_cookie = Path(tmpdir) / "yt-cookies.txt"
+            orig_content = "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t9999999999\tTEST\t1\n"
+            orig_cookie.write_text(orig_content, encoding="utf-8")
+
+            resolved = cu.resolve_yt_cookies_path(orig_cookie)
+            self.assertEqual(resolved, orig_cookie)
+            self.assertIsNone(cu.resolve_yt_cookies_path(Path(tmpdir) / "missing.txt"))
+
+            tmp_copy = cu._prepare_temp_cookiefile(resolved)
+            self.assertIsNotNone(tmp_copy)
+            self.assertNotEqual(Path(tmp_copy).resolve(), orig_cookie.resolve())
+            Path(tmp_copy).write_text("mutated", encoding="utf-8")
+            self.assertEqual(orig_cookie.read_text(encoding="utf-8"), orig_content)
+            # Clean cache entry for isolated test hygiene
+            cu._TEMP_COOKIE_CACHE.pop(orig_cookie.resolve(), None)
+            Path(tmp_copy).unlink(missing_ok=True)
+
+            # Unauthenticated fallback when extraction fails with cookies
+            calls = []
+
+            def fake_ydl_ctor(opts):
+                calls.append("cookiefile" in opts)
+                if "cookiefile" in opts:
+                    return _mock_ydl_context(lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("stale cookie")))
+                return _mock_ydl_context({"title": "Fallback Title", "upload_date": "20240102"})
+
+            with mock.patch("clip_utils.yt_dlp.YoutubeDL", side_effect=fake_ydl_ctor):
+                info = cu.fetch_clip_metadata("dQw4w9WgXcQ", cookies_file=orig_cookie, use_youtube_api=False)
+            self.assertEqual(calls, [True, False])
+            self.assertEqual(info["title"], "Fallback Title")
+            cu._TEMP_COOKIE_CACHE.pop(orig_cookie.resolve(), None)
 
     def test_parse_person_specs(self):
         self.assertEqual(cu.parse_person_spec("frankie_manning"), "frankie_manning")
@@ -303,6 +362,47 @@ class TestAddClipAndPlaylist(unittest.TestCase):
         # ensure_person_page detects existing person inside _people/historical_figures/ without duplicating
         cu.ensure_person_page("willa_mae_ricker", self.root, create_person=True)
         self.assertFalse((self.root / "_people" / "willa_mae_ricker.md").exists())
+
+    @mock.patch("clip_utils.yt_dlp.YoutubeDL")
+    def test_add_clip_with_create_event_id_prefix_and_unavailable_rejection(self, mock_ydl):
+        mock_ydl.return_value = _mock_ydl_context({"title": "Frankie Shim Sham", "upload_date": "20050601"})
+        rc = add_clip.main(
+            [
+                "https://www.youtube.com/watch?v=abc123XYZ89",
+                "--event",
+                "sea_jam_2005",
+                "--create-event",
+                "--id-prefix",
+                "sea_jam_2005",
+                "--clip-type",
+                "routine",
+                "--no-cookies",
+                "--no-youtube-api",
+                "--yes",
+                "--root-dir",
+                str(self.root),
+            ]
+        )
+        self.assertEqual(rc, 0)
+        self.assertTrue((self.root / "_events" / "sea_jam_2005.md").is_file())
+        ev_meta = frontmatter.load(self.root / "_events" / "sea_jam_2005.md").metadata
+        self.assertEqual(ev_meta["title"], "SEA Jam 2005")
+        self.assertTrue((self.root / "_clips" / "sea_jam_2005_frankie_shim_sham.md").is_file())
+
+        # Unavailable clip returns non-zero and writes nothing
+        mock_ydl.return_value = _mock_ydl_context({"title": "[Private video]", "availability": "private"})
+        rc_unavail = add_clip.main(
+            [
+                "https://www.youtube.com/watch?v=zzz999XXX00",
+                "--no-cookies",
+                "--no-youtube-api",
+                "--yes",
+                "--root-dir",
+                str(self.root),
+            ]
+        )
+        self.assertEqual(rc_unavail, 1)
+        self.assertEqual(sorted(p.name for p in (self.root / "_clips").glob("*.md")), ["sea_jam_2005_frankie_shim_sham.md"])
 
 
 class TestBackupClips(unittest.TestCase):

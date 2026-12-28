@@ -4,11 +4,14 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import atexit
 from html import unescape
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
+import tempfile
 from urllib.parse import parse_qs, unquote, urlparse
 
 import frontmatter
@@ -57,7 +60,9 @@ VALID_CLIP_TYPES: tuple[str, ...] = (
 )
 
 UNPLAYABLE_TITLES = frozenset({"[private video]", "[deleted video]", "[unavailable video]"})
-UPPERCASE_ACRONYMS = frozenset({"ilhc", "alhc", "ulhs", "wnh", "dcss", "nyc", "uk", "us"})
+UPPERCASE_ACRONYMS = frozenset({"ilhc", "alhc", "ulhs", "wnh", "dcss", "nyc", "uk", "us", "sea", "jb"})
+DEFAULT_YT_COOKIES_PATH = Path.home() / "yt-cookies.txt"
+_TEMP_COOKIE_CACHE: dict[Path, str] = {}
 
 
 class _YDLLogger:
@@ -84,9 +89,78 @@ def _is_shell_backgrounded() -> bool:
         return False
 
 
-def create_video_ydl() -> yt_dlp.YoutubeDL:
+def _is_usable_cookies_file(path: Path | None) -> bool:
+    try:
+        return path is not None and path.is_file() and os.access(path, os.R_OK)
+    except OSError:
+        return False
+
+
+def resolve_yt_cookies_path(
+    explicit_cookies: Path | str | None = None,
+    *,
+    use_default: bool = True,
+) -> Path | None:
+    """
+    Optionally resolve a Netscape-format YouTube cookies.txt path for yt-dlp calls.
+    Returns None if missing or unreadable so callers proceed unauthenticated:
+    1. Explicit --cookies PATH
+    2. YT_COOKIES_FILE env var
+    3. ~/yt-cookies.txt default (when use_default=True)
+    """
+    if explicit_cookies is not None and str(explicit_cookies).strip():
+        cand = Path(str(explicit_cookies)).expanduser()
+        return cand if _is_usable_cookies_file(cand) else None
+
+    env_val = os.environ.get("YT_COOKIES_FILE", "").strip()
+    if env_val:
+        env_p = Path(env_val).expanduser()
+        if _is_usable_cookies_file(env_p):
+            return env_p
+
+    if use_default and _is_usable_cookies_file(DEFAULT_YT_COOKIES_PATH):
+        return DEFAULT_YT_COOKIES_PATH
+    return None
+
+
+def _prepare_temp_cookiefile(cookies_path: Path | str | None) -> str | None:
+    """Copy a readable cookies file once per process into a temp file so the original is never modified."""
+    if not cookies_path:
+        return None
+    resolved = Path(cookies_path).expanduser().resolve()
+    if not _is_usable_cookies_file(resolved):
+        return None
+    cached = _TEMP_COOKIE_CACHE.get(resolved)
+    if cached and Path(cached).is_file():
+        return cached
+    fd, tmp_path = tempfile.mkstemp(prefix="lindy_yt_cookies_", suffix=".txt")
+    os.close(fd)
+    shutil.copyfile(resolved, tmp_path)
+    _TEMP_COOKIE_CACHE[resolved] = tmp_path
+
+    def _cleanup(p: str = tmp_path) -> None:
+        try:
+            Path(p).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    atexit.register(_cleanup)
+    return tmp_path
+
+
+def create_video_ydl(cookies_file: Path | str | None = None) -> yt_dlp.YoutubeDL:
     """Create a reusable yt-dlp instance for single-video metadata lookups."""
-    opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True, "logger": _YDLLogger()}
+    opts: dict[str, object] = {
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "noplaylist": True,
+        "ignore_no_formats_error": True,
+        "logger": _YDLLogger(),
+    }
+    tmp_cookies = _prepare_temp_cookiefile(cookies_file)
+    if tmp_cookies:
+        opts["cookiefile"] = tmp_cookies
     return yt_dlp.YoutubeDL(opts)
 
 
@@ -220,6 +294,7 @@ def fetch_clip_metadata(
     *,
     youtube_api_key: str | None = None,
     use_youtube_api: bool = True,
+    cookies_file: Path | str | None = None,
 ) -> dict[str, str]:
     """
     Fetch platform IDs, title, and upload_date for a YouTube or Instagram clip.
@@ -254,12 +329,26 @@ def fetch_clip_metadata(
         if media["platform"] == "instagram"
         else f"https://www.youtube.com/watch?v={media['youtube_id']}"
     )
-    try:
+
+    def _attempt(active_cookies: Path | str | None) -> dict:
         if ydl is not None:
-            info = ydl.extract_info(url, download=False) or {}
-        else:
-            with create_video_ydl() as local_ydl:
-                info = local_ydl.extract_info(url, download=False) or {}
+            return ydl.extract_info(url, download=False) or {}
+        with create_video_ydl(cookies_file=active_cookies) as local_ydl:
+            return local_ydl.extract_info(url, download=False) or {}
+
+    try:
+        try:
+            info = _attempt(cookies_file)
+        except Exception as first_exc:
+            if (
+                ydl is None
+                and cookies_file is not None
+                and not is_unavailable_video_error(str(first_exc))
+                and not is_youtube_rate_limit_error(str(first_exc))
+            ):
+                info = _attempt(None)
+            else:
+                raise
         raw_title = str(info.get("title") or "").strip()
         availability = str(info.get("availability") or "").strip()
         if raw_title.lower() in UNPLAYABLE_TITLES or availability in {"private", "needs_auth", "subscriber_only"}:
@@ -332,6 +421,7 @@ def fetch_playlist_videos(
     *,
     youtube_api_key: str | None = None,
     use_youtube_api: bool = True,
+    cookies_file: Path | str | None = None,
 ) -> tuple[str, list[dict[str, str]]]:
     """
     Return (playlist_title, playable_videos) for a YouTube playlist URL or ID.
@@ -350,16 +440,24 @@ def fetch_playlist_videos(
                     file=sys.stderr,
                 )
 
-    logger = _YDLLogger()
-    ydl_opts = {
-        "quiet": True,
-        "skip_download": True,
-        "extract_flat": "in_playlist",
-        "ignoreerrors": True,
-        "logger": logger,
-    }
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(url, download=False)
+    def _extract(active_cookies: Path | str | None) -> tuple[dict | None, _YDLLogger]:
+        logger = _YDLLogger()
+        ydl_opts: dict[str, object] = {
+            "quiet": True,
+            "skip_download": True,
+            "extract_flat": "in_playlist",
+            "ignoreerrors": True,
+            "logger": logger,
+        }
+        tmp_cookies = _prepare_temp_cookiefile(active_cookies)
+        if tmp_cookies:
+            ydl_opts["cookiefile"] = tmp_cookies
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            return ydl.extract_info(url, download=False), logger
+
+    info, logger = _extract(cookies_file)
+    if not info and cookies_file is not None:
+        info, logger = _extract(None)
     if not info:
         detail = f" ({'; '.join(logger.errors)})" if logger.errors else ""
         raise RuntimeError(
@@ -418,14 +516,21 @@ def generate_unique_clip_id(
     title: str, existing_ids: set[str], prefix: str = "", max_length: int = 48
 ) -> str:
     """Create a unique lowercase_underscored slug from title and optional prefix."""
-    clean_prefix = slugify(prefix, separator="_", max_length=24, word_boundary=True)
-    budget = max(16, max_length - len(clean_prefix) - 1) if clean_prefix else max_length
-    base = slugify(title, separator="_", max_length=budget, word_boundary=True) or "clip"
-    candidate = (
-        f"{clean_prefix}_{base}"
-        if clean_prefix and not (base == clean_prefix or base.startswith(f"{clean_prefix}_"))
-        else base
-    )
+    clean_prefix = slugify(prefix, separator="_", max_length=48, word_boundary=True)
+    if clean_prefix:
+        full_base = slugify(title, separator="_") or "clip"
+        if full_base == clean_prefix:
+            candidate = clean_prefix
+        else:
+            if full_base.startswith(f"{clean_prefix}_"):
+                remainder = full_base[len(clean_prefix) + 1 :]
+            else:
+                remainder = full_base
+            rem_budget = max(24, max_length - len(clean_prefix) - 1)
+            trimmed_rem = slugify(remainder, separator="_", max_length=rem_budget, word_boundary=True) or "clip"
+            candidate = f"{clean_prefix}_{trimmed_rem}"
+    else:
+        candidate = slugify(title, separator="_", max_length=max_length, word_boundary=True) or "clip"
     unique_id, suffix = candidate, 2
     while unique_id.lower() in existing_ids:
         unique_id = f"{candidate}_{suffix}"

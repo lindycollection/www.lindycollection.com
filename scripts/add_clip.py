@@ -18,6 +18,7 @@ from clip_utils import (  # noqa: E402
     associate_clip_with_pages,
     build_clip_frontmatter,
     collections_map,
+    ensure_event_page,
     ensure_person_page,
     fetch_clip_metadata,
     format_clip_markdown,
@@ -29,6 +30,7 @@ from clip_utils import (  # noqa: E402
     parse_time_to_seconds,
     prompt_clip_type,
     prompt_event,
+    resolve_yt_cookies_path,
     write_clip_file,
 )
 
@@ -45,6 +47,15 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate Clip Metadata (YouTube or Instagram)")
     parser.add_argument("clip_id", nargs="?", default=None, help="YouTube ID/URL or Instagram URL")
     parser.add_argument("-e", "--event", default=None, help="Event ID to tag on the clip")
+    parser.add_argument("--create-event", action="store_true", help="Create _events/<event>.md if missing")
+    parser.add_argument("--id-prefix", default=None, help="Optional prefix for generated clip_id filename")
+    parser.add_argument(
+        "--cookies",
+        type=Path,
+        default=None,
+        help="Path to Netscape-format cookies.txt file for yt-dlp (defaults to ~/yt-cookies.txt if present)",
+    )
+    parser.add_argument("--no-cookies", action="store_true", help="Do not load default YouTube cookies file")
     parser.add_argument(
         "-p",
         "--person",
@@ -76,6 +87,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     interactive = not args.yes
+    cookies_file = resolve_yt_cookies_path(args.cookies, use_default=not args.no_cookies)
     try:
         extra_meta = parse_meta_pairs(args.meta)
         people_list = parse_person_specs(args.person)
@@ -84,9 +96,14 @@ def main(argv: list[str] | None = None) -> int:
             raw_source,
             youtube_api_key=args.youtube_api_key,
             use_youtube_api=not args.no_youtube_api,
+            cookies_file=cookies_file,
         )
     except (ValueError, RuntimeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    if media.get("unavailable"):
+        print(f"Error: video is unavailable ({media['unavailable']}).", file=sys.stderr)
         return 1
 
     fetched_title = media.get("title", "")
@@ -109,7 +126,7 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     existing_ids, _ = load_existing_clips(args.root_dir)
-    suggested_id = generate_unique_clip_id(title, existing_ids)
+    suggested_id = generate_unique_clip_id(title, existing_ids, prefix=(args.id_prefix or ""))
     clip_id = (
         input(f"Please enter the clip shortname, lowercase_underscored [{suggested_id}]: ").strip() or suggested_id
         if interactive
@@ -117,7 +134,9 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     clip_type = args.clip_type or (prompt_clip_type() if interactive else None)
-    event_id = args.event or (prompt_event(args.root_dir) if interactive else None)
+    event_id = args.event or (prompt_event(args.root_dir, allow_create=not args.dry_run) if interactive else None)
+    if args.event and not args.dry_run:
+        ensure_event_page(args.event, args.root_dir, interactive=interactive, create_event=args.create_event)
 
     start_time = end_time = None
     if media["platform"] == "youtube" and interactive:
