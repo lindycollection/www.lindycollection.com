@@ -9,4 +9,5 @@ people:
 - bianca_locatelli
 review_status:
   people: complete
+event: camp_hollywood_2020
 ---

@@ -9,4 +9,5 @@ people:
 - jerry_almonte
 review_status:
   people: complete
+event: ilhc_2018
 ---

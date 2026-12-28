@@ -7,4 +7,5 @@ people:
 - frankie_manning
 - norma_miller
 upload_date: '2018-08-25T20:09:36+00:00'
+event: ilhc_2018
 ---

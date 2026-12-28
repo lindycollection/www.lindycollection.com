@@ -12,4 +12,5 @@ review_status:
 redirect_from:
 - /clips/AdamNormaTrickeration/
 - /clips/AdamNormaTrickeration
+event: asdc_2016
 ---

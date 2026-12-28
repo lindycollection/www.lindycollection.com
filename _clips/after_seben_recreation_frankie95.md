@@ -6,6 +6,7 @@ song: sweet_sue_just_you
 upload_date: '2013-12-30T12:59:23-08:00'
 review_status:
   music: complete
+event: frankie_95
 ---
 
 This is a recreation of the dance scene in the movie"After Seben" performed at Frankie95.

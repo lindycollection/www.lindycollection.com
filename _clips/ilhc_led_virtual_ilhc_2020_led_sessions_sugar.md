@@ -6,4 +6,5 @@ clip_type: interview
 people:
 - sugar_sullivan
 upload_date: '2020-11-27T18:03:22+00:00'
+event: ilhc_2020
 ---
