@@ -109,6 +109,7 @@
 {% if cc_has_toolbar %}
 <script>
 (function() {
+  var win = typeof window !== "undefined" ? window : null;
   var containers = document.querySelectorAll("[data-collection-cards]");
   for (var ci = 0; ci < containers.length; ci++) {
     (function(root) {
@@ -161,8 +162,8 @@
       var currentOrder = items.slice();
 
       function refreshLazy() {
-        if (typeof window !== "undefined" && window.lazySizes && window.lazySizes.loader && window.lazySizes.loader.checkElems) {
-          window.lazySizes.loader.checkElems();
+        if (win && win.lazySizes && win.lazySizes.loader && win.lazySizes.loader.checkElems) {
+          win.lazySizes.loader.checkElems();
         }
       }
 
@@ -241,9 +242,10 @@
             refreshLazy();
           }
         }
-        if (syncUrl && window.history && window.history.replaceState) {
-          var qs = updateSortQuery(window.location.search, activeSort);
-          window.history.replaceState(null, "", window.location.pathname + qs + (window.location.hash || ""));
+        if (syncUrl && win && win.history && win.history.replaceState) {
+          var loc = win.location || {};
+          var qs = updateSortQuery(loc.search, activeSort);
+          win.history.replaceState(null, "", (loc.pathname || "") + qs + (loc.hash || ""));
         }
       }
 
@@ -284,7 +286,8 @@
       }
 
       if (sortBtns.length) {
-        var match = (window.location && window.location.search || "").match(/(?:^\?|&)sort=([^&]*)/);
+        var initSearch = win && win.location && win.location.search ? win.location.search : "";
+        var match = initSearch.match(/(?:^\?|&)sort=([^&]*)/);
         if (match && match[1] && decodeURIComponent(match[1]) === "name") {
           applySort("name", false);
         }

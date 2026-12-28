@@ -28,6 +28,7 @@ def _run_sort_js(test_js: str, collapse_ws: bool = False) -> dict:
     raw = _extract_script()
     src = " ".join(raw.split()) if collapse_ws else raw
     harness = f"""
+if (!globalThis.window) {{ globalThis.window = globalThis; }}
 function makeEl(tag, attrs, children) {{
   const map = Object.assign({{}}, attrs || {{}});
   const cls = new Set((map.class || '').split(/\\s+/).filter(Boolean));
@@ -122,16 +123,20 @@ const out = (() => {{ {test_js} }})();
             [node_bin, "-e", harness + "\nconsole.log(JSON.stringify(out));"],
             capture_output=True,
             text=True,
-            check=True,
+            check=False,
         )
+        if proc.returncode != 0:
+            raise AssertionError(f"JS harness failed (rc={proc.returncode}):\n{proc.stderr}\n{proc.stdout}")
         return json.loads(proc.stdout.strip())
     if gjs_bin:
         proc = subprocess.run(
             [gjs_bin, "-c", harness + "\nprint(JSON.stringify(out));"],
             capture_output=True,
             text=True,
-            check=True,
+            check=False,
         )
+        if proc.returncode != 0:
+            raise AssertionError(f"JS harness failed (rc={proc.returncode}):\n{proc.stderr}\n{proc.stdout}")
         return json.loads(proc.stdout.strip())
     raise unittest.SkipTest("Neither node nor gjs runtime available")
 
