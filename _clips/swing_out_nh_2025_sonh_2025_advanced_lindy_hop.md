@@ -1,0 +1,8 @@
+---
+layout: post
+title: SONH 2025   Advanced Lindy Hop performance   Naomi & Peter
+youtube_id: OerzwoMlv6Q
+clip_type: performance
+event: swing_out_nh_2025
+upload_date: '2026-01-12T19:50:56Z'
+---
