@@ -7,4 +7,5 @@ routine_sync:
   routine: doin_the_jive
   start_time: 30.3
   bpm: 170
+event: stompology_2012
 ---
