@@ -5,4 +5,9 @@ youtube_id: oC38GnA2iU8
 clip_type: competition
 event: houston_lindyfest_2012
 upload_date: '2012-01-17T16:21:26Z'
+people:
+- mikey_pedroza
+- kelly_arsenault
+review_status:
+  people: complete
 ---
