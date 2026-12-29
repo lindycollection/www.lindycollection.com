@@ -5,4 +5,9 @@ youtube_id: o-lyCOqSOPI
 clip_type: competition
 event: ilhc_2015
 upload_date: '2015-08-29T05:26:14Z'
+people:
+- ryan_calloway
+- ann_mony
+review_status:
+  people: complete
 ---
