@@ -5,4 +5,9 @@ youtube_id: KPrPIXJYqYQ
 clip_type: performance
 event: herrang_2014
 upload_date: '2014-07-21T12:35:24Z'
+people:
+- alexandra_alhimovic
+- marie_ndiaye
+review_status:
+  people: complete
 ---

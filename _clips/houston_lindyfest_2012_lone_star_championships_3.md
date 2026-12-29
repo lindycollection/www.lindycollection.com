@@ -5,4 +5,9 @@ youtube_id: fi95VvDZMM4
 clip_type: competition
 event: houston_lindyfest_2012
 upload_date: '2012-01-17T16:26:58Z'
+people:
+- peter_strom
+- evita_arce
+review_status:
+  people: complete
 ---

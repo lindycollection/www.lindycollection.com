@@ -5,4 +5,9 @@ youtube_id: AsNqXsuA7xA
 clip_type: competition
 event: houston_lindyfest_2011
 upload_date: '2011-01-18T17:32:10Z'
+people:
+- jeremy_otth
+- nikki_marvin
+review_status:
+  people: complete
 ---

@@ -5,4 +5,9 @@ youtube_id: kNrQYqSMXrY
 clip_type: competition
 event: houston_lindyfest_2010
 upload_date: '2010-01-19T14:26:56Z'
+people:
+- nathan_bugh
+- sharon_davis
+review_status:
+  people: complete
 ---

@@ -5,4 +5,9 @@ youtube_id: pibQVp4NItc
 clip_type: competition
 event: ilhc_2014
 upload_date: '2014-08-24T21:30:39Z'
+people:
+- felix_berghall
+- moe_sakan
+review_status:
+  people: complete
 ---
