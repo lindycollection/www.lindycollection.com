@@ -5,4 +5,9 @@ youtube_id: eLqunEc2hfs
 clip_type: competition
 event: houston_lindyfest_2023
 upload_date: '2023-03-24T06:22:47Z'
+people:
+- lauren_fosnight
+- peter_strom
+review_status:
+  people: complete
 ---
