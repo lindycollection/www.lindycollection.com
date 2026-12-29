@@ -5,4 +5,9 @@ youtube_id: RzG8hR6yxK8
 clip_type: competition
 event: korean_lindy_hop_championships_2018
 upload_date: '2018-04-08T19:35:41Z'
+people:
+- jake_ju
+- sangmi_heo
+review_status:
+  people: complete
 ---

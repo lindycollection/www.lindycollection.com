@@ -5,4 +5,9 @@ youtube_id: y9zbsC8QpyA
 clip_type: competition
 event: ilhc_europe_2026
 upload_date: '2026-11-21T20:56:17Z'
+people:
+- anna_rio
+- nils_andren
+review_status:
+  people: complete
 ---

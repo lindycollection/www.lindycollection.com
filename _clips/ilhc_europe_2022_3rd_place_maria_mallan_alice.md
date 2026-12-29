@@ -5,4 +5,9 @@ youtube_id: jMmoZHI0njE
 clip_type: competition
 event: ilhc_europe_2022
 upload_date: '2022-11-20T13:37:45Z'
+people:
+- maria_mallan
+- alice_mei
+review_status:
+  people: complete
 ---

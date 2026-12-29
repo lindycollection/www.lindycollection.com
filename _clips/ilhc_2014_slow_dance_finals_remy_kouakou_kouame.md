@@ -5,4 +5,9 @@ youtube_id: 14IP3jNor3g
 clip_type: competition
 event: ilhc_2014
 upload_date: '2014-08-23T19:09:12Z'
+people:
+- remy_kouame
+- marie_nahnfeldt
+review_status:
+  people: complete
 ---
