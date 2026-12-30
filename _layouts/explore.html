@@ -1,0 +1,70 @@
+---
+layout: compress
+---
+<!DOCTYPE html>
+<html lang="{{ page.lang | default: site.lang | default: "en-US" }}">
+
+  {% include head.html %}
+
+  <body class="site">
+
+    {% if site.google_tag_manager %}
+
+      <!-- Google Tag Manager (noscript) -->
+      <noscript><iframe src="https://www.googletagmanager.com/ns.html?id={{ site.google_tag_manager }}"
+      height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+      <!-- End Google Tag Manager (noscript) -->
+
+    {% endif %}
+
+    {% include header.html %}
+
+    <div class="hero--small">
+      <div class="hero__wrap">
+        <h1 class="hero__title">{{ page.title }}</h1>
+        {% if page.explore_subtitle %}
+        <p class="hero__meta"><span>{{ page.explore_subtitle | escape }}</span></p>
+        {% endif %}
+      </div>
+    </div>
+
+    <main class="site__content">
+      <div class="container explore-container">
+        {% include explore_subnav.html active=page.explore_view %}
+        {{ content }}
+      </div>
+    </main>
+
+    {% include footer.html %}
+
+    {% unless page.explore_view == "index" %}
+    {% assign lc_explore_v = site.time | date: "%s" %}
+    <script>
+    window.LindyExploreConfig = {
+      baseUrl: {{ '/' | relative_url | jsonify }},
+      graphUrl: {{ '/assets/explore/graph.json' | relative_url | append: '?v=' | append: lc_explore_v | jsonify }},
+      {% if page.explore_view == "map" or site.explore_map_published %}worldMapUrl: {{ '/assets/explore/world-110m.json' | relative_url | append: '?v=' | append: lc_explore_v | jsonify }},{% endif %}
+      mapPublished: {% if site.explore_map_published %}true{% else %}false{% endif %},
+      view: {{ page.explore_view | jsonify }}
+    };
+    </script>
+    <script src="{{ '/assets/js/explore-core.js' | relative_url }}?v={{ lc_explore_v }}"></script>
+    {% if page.explore_view == "network" %}
+    <script src="{{ '/assets/js/vendor/d3-force.min.js' | relative_url }}"></script>
+    <script src="{{ '/assets/js/explore-network.js' | relative_url }}?v={{ lc_explore_v }}"></script>
+    {% endif %}
+    {% if page.explore_view == "pathfinder" %}
+    <script src="{{ '/assets/js/explore-pathfinder.js' | relative_url }}?v={{ lc_explore_v }}"></script>
+    {% endif %}
+    {% if page.explore_view == "timeline" %}
+    <script src="{{ '/assets/js/explore-timeline.js' | relative_url }}?v={{ lc_explore_v }}"></script>
+    {% endif %}
+    {% if page.explore_view == "map" %}
+    <script type="application/json" data-explore-event-locations>{% if site.data.event_locations %}{{ site.data.event_locations | jsonify | replace: "</", "<\/" }}{% else %}{}{% endif %}</script>
+    <script src="{{ '/assets/js/explore-map.js' | relative_url }}?v={{ lc_explore_v }}"></script>
+    {% endif %}
+    {% endunless %}
+
+  </body>
+
+</html>

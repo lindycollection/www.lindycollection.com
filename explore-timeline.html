@@ -1,0 +1,106 @@
+---
+layout: explore
+title: "Explore: Era Timeline"
+explore_view: timeline
+explore_subtitle: "Multi-dancer career timeline with compressed or calendar axis"
+permalink: /explore/timeline/
+---
+<section class="explore-panel explore-timeline" id="explore-timeline" data-explore-timeline aria-label="Multi-dancer era timeline explorer">
+  <div class="explore-status" data-explore-status role="status" aria-live="polite">
+    Loading archive timeline data…
+  </div>
+
+  <div class="explore-controls" role="region" aria-label="Timeline filters, scale, and sorting">
+    <div class="explore-controls__row">
+      <div class="explore-control explore-control--grow">
+        <label class="explore-control__label" for="tl-search">Search dancers</label>
+        <input
+          type="search"
+          id="tl-search"
+          class="explore-control__input"
+          data-tl-search
+          placeholder="Filter by dancer name or slug…"
+          autocomplete="off"
+          autocorrect="off"
+          autocapitalize="off"
+          spellcheck="false"
+        >
+      </div>
+
+      <div class="explore-control">
+        <span class="explore-control__label">Era preset</span>
+        <div class="explore-toggle-group" role="group" aria-label="Era preset">
+          <button type="button" class="explore-toggle-btn is-active" data-tl-era="all" aria-pressed="true">All</button>
+          <button type="button" class="explore-toggle-btn" data-tl-era="vintage" aria-pressed="false">Vintage ≤1989</button>
+          <button type="button" class="explore-toggle-btn" data-tl-era="revival" aria-pressed="false">Revival 1990–2009</button>
+          <button type="button" class="explore-toggle-btn" data-tl-era="modern" aria-pressed="false">Modern 2010+</button>
+        </div>
+      </div>
+
+      <div class="explore-control">
+        <span class="explore-control__label">Axis scale</span>
+        <div class="explore-toggle-group" role="group" aria-label="Timeline axis scale">
+          <button type="button" class="explore-toggle-btn is-active" data-tl-scale="compressed" aria-pressed="true">Active Years (⋯)</button>
+          <button type="button" class="explore-toggle-btn" data-tl-scale="linear" aria-pressed="false">Linear Calendar</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="explore-controls__row">
+      <div class="explore-control">
+        <span class="explore-control__label">Sort by</span>
+        <div class="explore-toggle-group" role="group" aria-label="Sort dancers">
+          <button type="button" class="explore-toggle-btn is-active" data-tl-sort="clips" aria-pressed="true">Most Clips</button>
+          <button type="button" class="explore-toggle-btn" data-tl-sort="chrono" aria-pressed="false">Chronological</button>
+          <button type="button" class="explore-toggle-btn" data-tl-sort="partners" aria-pressed="false">Most Partners</button>
+          <button type="button" class="explore-toggle-btn" data-tl-sort="events" aria-pressed="false">Most Events</button>
+        </div>
+      </div>
+
+      <div class="explore-control">
+        <label class="explore-control__label" for="tl-series">Event series</label>
+        <select id="tl-series" class="explore-control__select" data-tl-series>
+          <option value="">All event series</option>
+        </select>
+      </div>
+
+      <div class="explore-control">
+        <label class="explore-control__label" for="tl-clip-type">Clip type</label>
+        <select id="tl-clip-type" class="explore-control__select" data-tl-clip-type>
+          <option value="">All clip types</option>
+        </select>
+      </div>
+
+      <div class="explore-control explore-control--check">
+        <label class="explore-check">
+          <input type="checkbox" data-tl-hist-only>
+          <span>Historical figures only</span>
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <div class="explore-timeline__pin-bar" data-tl-pin-bar hidden role="region" aria-label="Pinned dancers for comparison">
+    <span class="explore-timeline__pin-label">Pinned:</span>
+    <div class="explore-timeline__pin-chips" data-tl-pin-chips></div>
+    <label class="explore-check">
+      <input type="checkbox" data-tl-compare-only>
+      <span>Compare pinned only</span>
+    </label>
+    <button type="button" class="explore-btn explore-btn--small explore-btn--secondary" data-tl-pin-clear>Clear pinned</button>
+  </div>
+
+  <div class="explore-toolbar">
+    <div class="explore-stats" data-tl-stats aria-live="polite">
+      Preparing era timeline…
+    </div>
+  </div>
+
+  <div class="explore-timeline__wrap">
+    <div class="explore-timeline__scroll" data-tl-scroll>
+      <div class="explore-timeline__matrix" data-tl-matrix></div>
+    </div>
+    <div class="explore-timeline__more-wrap" data-tl-more-wrap hidden></div>
+    <div class="explore-tooltip" data-tl-tooltip hidden role="tooltip"></div>
+  </div>
+</section>
