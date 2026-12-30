@@ -1,0 +1,93 @@
+---
+layout: explore
+title: "Explore: Geographic Event Map"
+explore_view: map
+explore_subtitle: "Event series locations and dancer travel arcs across the archive"
+permalink: /explore/map/
+published: false
+noindex: true
+sitemap: false
+---
+<section class="explore-panel explore-map" id="explore-map" data-explore-map aria-label="Geographic event map explorer">
+  <div class="explore-status" data-explore-status role="status" aria-live="polite">
+    Loading map geometry and event index…
+  </div>
+
+  <div class="explore-controls" role="region" aria-label="Map dancer and event filters">
+    <div class="explore-controls__row">
+      <div class="explore-control explore-control--grow">
+        <label class="explore-control__label" for="map-dancer-input">Trace dancer travel</label>
+        <div class="explore-typeahead explore-typeahead--with-clear">
+          <input
+            type="text"
+            id="map-dancer-input"
+            class="explore-control__input"
+            data-map-dancer-input
+            placeholder="Pick a dancer to trace event travel arcs…"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="off"
+            spellcheck="false"
+            aria-autocomplete="list"
+            aria-controls="map-dancer-list"
+          >
+          <button type="button" class="explore-btn explore-btn--small explore-btn--secondary" data-map-dancer-clear hidden>Clear</button>
+          <div id="map-dancer-list" class="explore-typeahead__list" data-map-dancer-list role="listbox" aria-label="Dancer travel suggestions" hidden></div>
+        </div>
+      </div>
+
+      <div class="explore-control">
+        <label class="explore-control__label" for="map-era">Era</label>
+        <select id="map-era" class="explore-control__select" data-map-era>
+          <option value="all">All eras</option>
+          <option value="vintage">Vintage (≤1989)</option>
+          <option value="revival">Revival (1990–2009)</option>
+          <option value="modern">Modern (2010+)</option>
+        </select>
+      </div>
+
+      <div class="explore-control">
+        <label class="explore-control__label" for="map-series">Event series</label>
+        <select id="map-series" class="explore-control__select" data-map-series>
+          <option value="">All event series</option>
+        </select>
+      </div>
+    </div>
+  </div>
+
+  <div class="explore-toolbar">
+    <div class="explore-stats" data-map-stats aria-live="polite">
+      Preparing event map…
+    </div>
+    <div class="explore-zoom-controls" role="group" aria-label="Map zoom controls">
+      <button type="button" class="explore-zoom-btn" data-map-zoom-in aria-label="Zoom in">+</button>
+      <button type="button" class="explore-zoom-btn" data-map-zoom-out aria-label="Zoom out">&minus;</button>
+      <button type="button" class="explore-zoom-btn explore-zoom-btn--text" data-map-zoom-fit aria-label="Reset map zoom">Fit</button>
+    </div>
+  </div>
+
+  <div class="explore-map__layout">
+    <div class="explore-map__stage">
+      <div class="explore-map__viewport" data-map-viewport>
+        <svg class="explore-map__svg" data-map-svg viewBox="0 0 960 480" role="img" aria-label="World map of Lindy Hop events"></svg>
+        <div class="explore-tooltip" data-map-tooltip hidden role="tooltip"></div>
+      </div>
+
+      <div class="explore-empty explore-map__empty" data-map-empty hidden>
+        <h2 class="explore-empty__title">No human-authored event coordinates yet</h2>
+        <p class="explore-empty__text">
+          Event locations are contributed manually by maintainers via <code>_data/event_locations.yml</code> (series defaults) or per-event frontmatter (<code>location</code>, <code>lat</code>, <code>lng</code>). Add verified coordinates below to populate markers and travel arcs:
+        </p>
+        <pre class="explore-empty__code"><code data-map-yaml-snippet></code></pre>
+        <button type="button" class="explore-btn explore-btn--secondary" data-map-copy-yaml>Copy YAML snippet</button>
+      </div>
+    </div>
+
+    <aside class="explore-inspector" data-map-details aria-live="polite">
+      <h2 class="explore-inspector__title">Event &amp; Travel Details</h2>
+      <p class="explore-inspector__empty">
+        Click a mapped event marker or choose a dancer above to inspect event editions, clips, and chronological travel arcs.
+      </p>
+    </aside>
+  </div>
+</section>

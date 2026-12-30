@@ -10,7 +10,7 @@ import re
 import sys
 import time
 import unicodedata
-from collections import defaultdict
+from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -64,6 +64,19 @@ CLIP_TYPE_ORDER = (
     "other",
 )
 _CLIP_TYPE_RANK = {ct: idx for idx, ct in enumerate(CLIP_TYPE_ORDER)}
+EXPLORE_ERA_BOUNDS = {
+    "vintage_max": 1989,
+    "revival_min": 1990,
+    "revival_max": 2009,
+    "modern_min": 2010,
+}
+SPARSE_COL_TO_NODE_TYPE = {
+    "bands": "band",
+    "songs": "song",
+    "jazz": "jazz",
+    "routines": "routine",
+    "aerials": "aerial",
+}
 _EVENT_STEM_YEAR_RE = re.compile(r"^(.+?)_((?:19|20)\d{2})$")
 _YEAR_4DIGIT_RE = re.compile(r"\b(19[2-9]\d|20[0-2]\d)\b")
 _YEAR_EXACT_RE = re.compile(r"^(19[2-9]\d|20\d{2})$")
@@ -3238,6 +3251,635 @@ def generate_search_catalog(
     return {"tier1": tier1_payload, "tier2": tier2_payload}
 
 
+def _validate_explore_coords(raw_lat: Any, raw_lng: Any) -> tuple[Optional[float], Optional[float]]:
+    if (
+        raw_lat is not None
+        and raw_lng is not None
+        and not isinstance(raw_lat, bool)
+        and not isinstance(raw_lng, bool)
+        and isinstance(raw_lat, (int, float))
+        and isinstance(raw_lng, (int, float))
+        and math.isfinite(raw_lat)
+        and math.isfinite(raw_lng)
+        and -90 <= raw_lat <= 90
+        and -180 <= raw_lng <= 180
+    ):
+        return float(raw_lat), float(raw_lng)
+    return None, None
+
+
+def _classify_explore_era(dated_years: list[int]) -> str:
+    if not dated_years:
+        return "undated"
+    ordered = sorted(dated_years)
+    n = len(ordered)
+    median_year = float(ordered[n // 2]) if n % 2 == 1 else (ordered[n // 2 - 1] + ordered[n // 2]) / 2.0
+    if median_year <= EXPLORE_ERA_BOUNDS["vintage_max"]:
+        return "vintage"
+    if median_year <= EXPLORE_ERA_BOUNDS["revival_max"]:
+        return "revival"
+    return "modern"
+
+
+def generate_explore_graph(
+    project_dir: Path = PROJECT_DIR,
+    *,
+    archive: Optional[Archive] = None,
+    entity_index: Optional[dict[str, Any]] = None,
+    person_partners: Optional[dict[str, list[dict[str, Any]]]] = None,
+    backlinks: Optional[dict[str, dict[str, Any]]] = None,
+    out_dir: Optional[Path] = None,
+) -> dict[str, Any]:
+    arc = archive or _load_archive(project_dir)
+    dest_dir = out_dir if out_dir is not None else (project_dir / "assets" / "explore")
+    ent_idx = (
+        entity_index
+        if entity_index is not None
+        else generate_entity_index(project_dir, archive=arc, out_dir=out_dir)
+    )
+    pp_idx = (
+        person_partners
+        if person_partners is not None
+        else generate_person_partners(project_dir, archive=arc, out_dir=out_dir)
+    )
+    bl_idx = (
+        backlinks
+        if backlinks is not None
+        else generate_backlinks(project_dir, archive=arc, out_dir=out_dir)
+    )
+
+    non_redir_people: dict[str, EntityRecord] = {
+        rec.target_id: rec
+        for rec in arc.by_col["people"]
+        if rec.fm.get("layout") != "redirect"
+    }
+    non_redir_events: dict[str, EntityRecord] = {}
+    for erec in arc.by_col["events"]:
+        if erec.fm.get("layout") == "redirect":
+            continue
+        ev_id = erec.target_id or erec.stem
+        non_redir_events[ev_id] = erec
+
+    non_redir_sparse: dict[str, dict[str, EntityRecord]] = {
+        col: {
+            rec.stem: rec
+            for rec in arc.by_col[col]
+            if rec.fm.get("layout") != "redirect"
+        }
+        for col in SPARSE_COL_TO_NODE_TYPE
+    }
+
+    event_locations: dict[str, dict[str, Any]] = {}
+    ev_loc_path = project_dir / "_data" / "event_locations.yml"
+    if ev_loc_path.is_file():
+        loaded_locs = yaml.load(ev_loc_path.read_text(encoding="utf-8", errors="replace"), Loader=_YAML_LOADER)
+        if isinstance(loaded_locs, dict):
+            for k, v in loaded_locs.items():
+                if isinstance(v, dict):
+                    event_locations[str(k).strip()] = v
+
+    clip_events_map = _collect_clip_events(arc)
+
+    # Collect canonical people per clip across all 4 archive sources, tracking whole-clip memberships
+    clip_people: defaultdict[str, set[str]] = defaultdict(set)
+    clip_wide_people: defaultdict[str, set[str]] = defaultdict(set)
+
+    for pid, prec in non_redir_people.items():
+        for raw_c in _as_list(prec.fm.get("clips")):
+            cs = str(raw_c).strip()
+            if not cs:
+                continue
+            if "#" in cs:
+                base, sid = cs.split("#", 1)
+                if base in arc.clips_by_slug and sid:
+                    clip_people[arc.clips_by_slug[base].slug].add(pid)
+            elif cs in arc.clips_by_slug:
+                cslug = arc.clips_by_slug[cs].slug
+                clip_people[cslug].add(pid)
+                clip_wide_people[cslug].add(pid)
+
+    for crec in arc.clips:
+        if crec.fm.get("layout") == "redirect":
+            continue
+        cslug = crec.slug
+        for entry in _as_list(crec.fm.get("people")):
+            pref = _parse_person_ref(entry)
+            if pref:
+                canon = arc.person_alias.get(pref.pid, pref.pid)
+                if canon in non_redir_people:
+                    clip_people[cslug].add(canon)
+                    clip_wide_people[cslug].add(canon)
+        for raw_perf in _as_list(crec.fm.get("performers")):
+            _, pdoc = _resolve_performer_token(str(raw_perf), arc.performers_by_id, arc.performer_alias)
+            if pdoc is not None and pdoc.collection == "people" and pdoc.target_id in non_redir_people:
+                clip_people[cslug].add(pdoc.target_id)
+                clip_wide_people[cslug].add(pdoc.target_id)
+        for pseg in crec.segments:
+            for pref in pseg.direct_people:
+                canon = arc.person_alias.get(pref.pid, pref.pid)
+                if canon in non_redir_people:
+                    clip_people[cslug].add(canon)
+            for ptok in pseg.direct_performers:
+                _, pdoc = _resolve_performer_token(ptok, arc.performers_by_id, arc.performer_alias)
+                if pdoc is not None and pdoc.collection == "people" and pdoc.target_id in non_redir_people:
+                    clip_people[cslug].add(pdoc.target_id)
+
+    clips_out: dict[str, dict[str, Any]] = {}
+    all_clip_years: list[int] = []
+    person_clips: defaultdict[str, set[str]] = defaultdict(set)
+    person_dated_years: defaultdict[str, list[int]] = defaultdict(list)
+
+    for crec in sorted(arc.clips, key=lambda c: c.slug):
+        if crec.fm.get("layout") == "redirect":
+            continue
+        cslug = crec.slug
+        cevs = [erec for erec in clip_events_map.get(cslug, ()) if (erec.target_id or erec.stem) in non_redir_events]
+        yr = _resolve_clip_dance_year(crec, cevs)
+        if yr is not None:
+            all_clip_years.append(yr)
+
+        raw_title = str(crec.fm.get("title") or "").strip()
+        ctitle = _humanize_slug(cslug, split_hyphens=False) if raw_title in GENERIC_CLIP_TITLES else raw_title
+        raw_ct = str(crec.fm.get("clip_type") or "").strip().lower()
+        ctype = raw_ct if raw_ct else "other"
+
+        ev_ids = sorted({erec.target_id or erec.stem for erec in cevs})
+        es_ids = sorted({_resolve_event_series_and_year(erec)[0] for erec in cevs})
+        c_people = sorted(clip_people.get(cslug, ()))
+
+        for pid in c_people:
+            person_clips[pid].add(cslug)
+            if yr is not None:
+                person_dated_years[pid].append(yr)
+
+        clips_out[cslug] = {
+            "id": cslug,
+            "title": ctitle,
+            "url": crec.url,
+            "year": yr,
+            "clip_type": ctype,
+            "event_series": es_ids,
+            "event_edition": ev_ids,
+            "people": c_people,
+        }
+
+    # Event series & edition metadata
+    series_title_map: dict[str, str] = {}
+    series_editions: defaultdict[str, set[str]] = defaultdict(set)
+    edition_meta: dict[str, tuple[str, str, Optional[int]]] = {}
+
+    for ev_id, erec in non_redir_events.items():
+        sid, stitle, eyr = _resolve_event_series_and_year(erec)
+        series_title_map.setdefault(sid, stitle)
+        series_editions[sid].add(ev_id)
+        edition_meta[ev_id] = (sid, stitle, eyr)
+
+    edition_clips: defaultdict[str, set[str]] = defaultdict(set)
+    edition_people: defaultdict[str, set[str]] = defaultdict(set)
+    series_clips: defaultdict[str, set[str]] = defaultdict(set)
+    person_ev_clips: defaultdict[tuple[str, str], set[str]] = defaultdict(set)
+    person_series_clips: defaultdict[tuple[str, str], set[str]] = defaultdict(set)
+
+    for cslug, c_obj in clips_out.items():
+        for ev_id in c_obj["event_edition"]:
+            edition_clips[ev_id].add(cslug)
+            for pid in c_obj["people"]:
+                person_ev_clips[(pid, ev_id)].add(cslug)
+                edition_people[ev_id].add(pid)
+        for sid in c_obj["event_series"]:
+            series_clips[sid].add(cslug)
+            for pid in c_obj["people"]:
+                person_series_clips[(pid, sid)].add(cslug)
+
+    # Partner edges & connected components (canonical people only)
+    partner_edge_clips: defaultdict[tuple[str, str], set[str]] = defaultdict(set)
+    for pid, plist in pp_idx.items():
+        if pid not in non_redir_people:
+            continue
+        for pitem in plist:
+            qid = str(pitem.get("id") or "")
+            if qid not in non_redir_people or qid == pid:
+                continue
+            a, b = (pid, qid) if pid < qid else (qid, pid)
+            for cslug in pitem.get("clips", ()):
+                if cslug in clips_out:
+                    partner_edge_clips[(a, b)].add(cslug)
+
+    partner_adj: defaultdict[str, set[str]] = defaultdict(set)
+    for (a, b), cset in partner_edge_clips.items():
+        if cset:
+            partner_adj[a].add(b)
+            partner_adj[b].add(a)
+
+    visited_p: set[str] = set()
+    partner_components: list[list[str]] = []
+    for pid in sorted(partner_adj):
+        if pid in visited_p:
+            continue
+        q = deque([pid])
+        visited_p.add(pid)
+        comp: list[str] = []
+        while q:
+            u = q.popleft()
+            comp.append(u)
+            for v in partner_adj[u]:
+                if v not in visited_p:
+                    visited_p.add(v)
+                    q.append(v)
+        partner_components.append(sorted(comp))
+
+    partner_components.sort(key=lambda comp: (-len(comp), comp[0]))
+    lcc_size = len(partner_components[0]) if partner_components else 0
+    person_comp_id: dict[str, int] = {}
+    for cidx, comp in enumerate(partner_components):
+        for pid in comp:
+            person_comp_id[pid] = cidx
+
+    # Nodes
+    nodes_out: list[dict[str, Any]] = []
+
+    person_event_counts: defaultdict[str, int] = defaultdict(int)
+    for pid, _ev_id in person_ev_clips:
+        person_event_counts[pid] += 1
+
+    person_series_map: defaultdict[str, set[str]] = defaultdict(set)
+    for pid, sid in person_series_clips:
+        person_series_map[pid].add(sid)
+
+    for pid, prec in non_redir_people.items():
+        p_cset = person_clips.get(pid, set())
+        d_years = person_dated_years.get(pid, [])
+        distinct_years = sorted(set(d_years))
+        p_series = sorted(person_series_map.get(pid, ()))
+        p_ctypes = sorted({clips_out[c]["clip_type"] for c in p_cset})
+        p_count = len(partner_adj.get(pid, ()))
+        comp_id = person_comp_id.get(pid, -1)
+        nodes_out.append(
+            {
+                "id": f"person:{pid}",
+                "slug": pid,
+                "type": "person",
+                "label": prec.title,
+                "url": prec.url,
+                "clip_count": len(p_cset),
+                "historical_figure": bool(prec.is_historical_figure),
+                "categories": list(prec.categories),
+                "era": _classify_explore_era(d_years),
+                "years": distinct_years,
+                "min_year": distinct_years[0] if distinct_years else None,
+                "max_year": distinct_years[-1] if distinct_years else None,
+                "partner_count": p_count,
+                "event_count": person_event_counts.get(pid, 0),
+                "event_series_count": len(p_series),
+                "event_series": p_series,
+                "clip_types": p_ctypes,
+                "lcc": comp_id == 0,
+                "comp_id": comp_id,
+                "has_timeline": len(p_cset) >= 2 and len(d_years) >= 2,
+            }
+        )
+
+    series_loc_cache: dict[str, tuple[Optional[str], Optional[float], Optional[float]]] = {}
+    for sid in sorted(series_editions):
+        s_loc_entry = event_locations.get(sid) or {}
+        s_loc = str(s_loc_entry.get("location") or "").strip() or None
+        s_lat, s_lng = _validate_explore_coords(s_loc_entry.get("lat"), s_loc_entry.get("lng"))
+        series_loc_cache[sid] = (s_loc, s_lat, s_lng)
+
+        ed_ids = sorted(series_editions[sid])
+        ded_rec = arc.entities.get(f"events/{sid}")
+        if ded_rec is not None and ded_rec.fm.get("layout") != "redirect":
+            s_url = ded_rec.url
+        elif len(ed_ids) == 1:
+            s_url = non_redir_events[ed_ids[0]].url
+        else:
+            s_url = ""
+
+        s_cset = series_clips.get(sid, set())
+        s_years: set[int] = set()
+        for ev_id in ed_ids:
+            eyr = edition_meta[ev_id][2]
+            if eyr is not None:
+                s_years.add(eyr)
+        for cslug in s_cset:
+            cyr = clips_out[cslug]["year"]
+            if cyr is not None:
+                s_years.add(cyr)
+
+        nodes_out.append(
+            {
+                "id": f"event_series:{sid}",
+                "slug": sid,
+                "type": "event_series",
+                "label": series_title_map[sid],
+                "url": s_url,
+                "clip_count": len(s_cset),
+                "series": sid,
+                "years": sorted(s_years),
+                "edition_ids": ed_ids,
+                "edition_count": len(ed_ids),
+                "location": s_loc,
+                "lat": s_lat,
+                "lng": s_lng,
+            }
+        )
+
+    for ev_id, erec in non_redir_events.items():
+        sid, stitle, eyr = edition_meta[ev_id]
+        s_loc, s_lat, s_lng = series_loc_cache[sid]
+        fm = erec.fm
+        fm_loc = str(fm.get("location") or "").strip() or None
+        ev_loc = fm_loc if fm_loc is not None else s_loc
+        has_fm_coords = ("lat" in fm and fm.get("lat") is not None) or ("lng" in fm and fm.get("lng") is not None)
+        if has_fm_coords:
+            ev_lat, ev_lng = _validate_explore_coords(fm.get("lat"), fm.get("lng"))
+        else:
+            ev_lat, ev_lng = s_lat, s_lng
+
+        nodes_out.append(
+            {
+                "id": f"event_edition:{ev_id}",
+                "slug": ev_id,
+                "type": "event_edition",
+                "label": erec.title,
+                "url": erec.url,
+                "clip_count": len(edition_clips.get(ev_id, ())),
+                "series": sid,
+                "series_title": stitle,
+                "year": eyr,
+                "people_count": len(edition_people.get(ev_id, ())),
+                "location": ev_loc,
+                "lat": ev_lat,
+                "lng": ev_lng,
+            }
+        )
+
+    for col, ntype in SPARSE_COL_TO_NODE_TYPE.items():
+        for stem, rec in non_redir_sparse[col].items():
+            nodes_out.append(
+                {
+                    "id": f"{ntype}:{stem}",
+                    "slug": stem,
+                    "type": ntype,
+                    "label": rec.title,
+                    "url": rec.url,
+                    "clip_count": int(ent_idx.get(rec.key, {}).get("clip_count") or 0),
+                    "sparse": True,
+                }
+            )
+
+    nodes_out.sort(key=lambda n: (n["type"], n["id"]))
+
+    # Edges (deduplicated by (type, source, target))
+    edges_map: dict[tuple[str, str, str], dict[str, Any]] = {}
+
+    def _add_edge(
+        etype: str,
+        src: str,
+        tgt: str,
+        cset: set[str],
+        *,
+        override_weight: Optional[int] = None,
+        override_years: Optional[list[int]] = None,
+        override_series: Optional[list[str]] = None,
+    ) -> None:
+        sorted_c = sorted(c for c in cset if c in clips_out)
+        yrs = (
+            override_years
+            if override_years is not None
+            else sorted({clips_out[c]["year"] for c in sorted_c if clips_out[c]["year"] is not None})
+        )
+        es = (
+            override_series
+            if override_series is not None
+            else sorted({s for c in sorted_c for s in clips_out[c]["event_series"]})
+        )
+        ctypes = sorted({clips_out[c]["clip_type"] for c in sorted_c})
+        weight = override_weight if override_weight is not None else len(sorted_c)
+        edges_map[(etype, src, tgt)] = {
+            "source": src,
+            "target": tgt,
+            "type": etype,
+            "weight": weight,
+            "clips": sorted_c,
+            "years": yrs,
+            "event_series": es,
+            "clip_types": ctypes,
+        }
+
+    for (a, b), cset in partner_edge_clips.items():
+        if cset:
+            _add_edge("partner", f"person:{a}", f"person:{b}", cset)
+
+    for (pid, ev_id), cset in person_ev_clips.items():
+        if cset:
+            sid = edition_meta[ev_id][0]
+            _add_edge("event_attendance", f"person:{pid}", f"event_edition:{ev_id}", cset, override_series=[sid])
+
+    for (pid, sid), cset in person_series_clips.items():
+        if cset:
+            _add_edge("event_series_attendance", f"person:{pid}", f"event_series:{sid}", cset, override_series=[sid])
+
+    for ev_id in non_redir_events:
+        sid, _, eyr = edition_meta[ev_id]
+        _add_edge(
+            "edition_of",
+            f"event_edition:{ev_id}",
+            f"event_series:{sid}",
+            set(),
+            override_weight=1,
+            override_years=[eyr] if eyr is not None else [],
+            override_series=[sid],
+        )
+
+    # Sparse edges: band_member
+    non_redir_bands = non_redir_sparse["bands"]
+    non_redir_songs = non_redir_sparse["songs"]
+    band_member_clips: defaultdict[tuple[str, str], set[str]] = defaultdict(set)
+    backlink_band_pairs: set[tuple[str, str]] = set()
+
+    for pid, prec in non_redir_people.items():
+        for b_item in bl_idx.get(prec.key, {}).get("bands", ()):
+            bid = str(b_item.get("id") or "").strip()
+            if bid in non_redir_bands:
+                backlink_band_pairs.add((pid, bid))
+
+    explicit_band_wide: defaultdict[str, set[str]] = defaultdict(set)
+    explicit_band_seg: defaultdict[str, defaultdict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+    for bid, brec in non_redir_bands.items():
+        for raw_c in _as_list(brec.fm.get("clips")):
+            cs = str(raw_c).strip()
+            if "#" in cs:
+                base, sid = cs.split("#", 1)
+                if base in arc.clips_by_slug and sid:
+                    explicit_band_seg[arc.clips_by_slug[base].slug][sid].add(bid)
+            elif cs in arc.clips_by_slug:
+                explicit_band_wide[arc.clips_by_slug[cs].slug].add(bid)
+
+    for crec in arc.clips:
+        cslug = crec.slug
+        if cslug not in clips_out:
+            continue
+        whole_bands = set(explicit_band_wide.get(cslug, ()))
+        whole_perf_people: set[str] = set()
+        for raw_perf in _as_list(crec.fm.get("performers")):
+            _, pdoc = _resolve_performer_token(str(raw_perf), arc.performers_by_id, arc.performer_alias)
+            if pdoc is not None:
+                if pdoc.collection == "bands" and pdoc.stem in non_redir_bands:
+                    whole_bands.add(pdoc.stem)
+                elif pdoc.collection == "people" and pdoc.target_id in non_redir_people:
+                    whole_perf_people.add(pdoc.target_id)
+        for pid in whole_perf_people:
+            for bid in whole_bands:
+                band_member_clips[(pid, bid)].add(cslug)
+
+        if crec.segments:
+            seg_bands_direct: list[set[str]] = []
+            seg_ppeople_direct: list[set[str]] = []
+            for pseg in crec.segments:
+                sb = set(explicit_band_seg[cslug].get(pseg.sid, ()))
+                sp: set[str] = set()
+                for ptok in pseg.direct_performers:
+                    _, pdoc = _resolve_performer_token(ptok, arc.performers_by_id, arc.performer_alias)
+                    if pdoc is not None:
+                        if pdoc.collection == "bands" and pdoc.stem in non_redir_bands:
+                            sb.add(pdoc.stem)
+                        elif pdoc.collection == "people" and pdoc.target_id in non_redir_people:
+                            sp.add(pdoc.target_id)
+                seg_bands_direct.append(sb)
+                seg_ppeople_direct.append(sp)
+            for pseg in crec.segments:
+                eb = set(seg_bands_direct[pseg.idx])
+                ep = set(seg_ppeople_direct[pseg.idx])
+                for oidx in pseg.outer_indices:
+                    eb |= seg_bands_direct[oidx]
+                    ep |= seg_ppeople_direct[oidx]
+                if not eb:
+                    eb = whole_bands
+                if not ep:
+                    ep = whole_perf_people
+                for pid in ep:
+                    for bid in eb:
+                        band_member_clips[(pid, bid)].add(cslug)
+
+    band_all_clips = {
+        bid: set(ent_idx.get(brec.key, {}).get("clips", ()))
+        for bid, brec in non_redir_bands.items()
+    }
+    for pid, bid in backlink_band_pairs:
+        shared = (person_clips.get(pid, set()) & band_all_clips.get(bid, set())) & set(clips_out)
+        band_member_clips[(pid, bid)].update(shared)
+
+    for (pid, bid), cset in band_member_clips.items():
+        _add_edge(
+            "band_member",
+            f"person:{pid}",
+            f"band:{bid}",
+            cset,
+            override_weight=len(cset) if cset else 1,
+        )
+
+    # Sparse edges: performed_song (person -> song and band -> song)
+    performed_song_clips: defaultdict[tuple[str, str], set[str]] = defaultdict(set)
+    for song_id, srec in non_redir_songs.items():
+        for px in ent_idx.get(srec.key, {}).get("performers_xref", ()):
+            pcol = px.get("collection")
+            perf_id = str(px.get("id") or "")
+            c_list = [c for c in px.get("clips", ()) if c in clips_out]
+            if not c_list:
+                continue
+            if pcol == "people" and perf_id in non_redir_people:
+                performed_song_clips[(f"person:{perf_id}", f"song:{song_id}")].update(c_list)
+            elif pcol == "bands" and perf_id in non_redir_bands:
+                performed_song_clips[(f"band:{perf_id}", f"song:{song_id}")].update(c_list)
+
+    for pid, prec in non_redir_people.items():
+        for sx in ent_idx.get(prec.key, {}).get("songs_xref", ()):
+            song_id = str(sx.get("id") or "")
+            if song_id in non_redir_songs:
+                c_list = [c for c in sx.get("clips", ()) if c in clips_out]
+                if c_list:
+                    performed_song_clips[(f"person:{pid}", f"song:{song_id}")].update(c_list)
+
+    for bid, brec in non_redir_bands.items():
+        for sx in ent_idx.get(brec.key, {}).get("songs_xref", ()):
+            song_id = str(sx.get("id") or "")
+            if song_id in non_redir_songs:
+                c_list = [c for c in sx.get("clips", ()) if c in clips_out]
+                if c_list:
+                    performed_song_clips[(f"band:{bid}", f"song:{song_id}")].update(c_list)
+
+    for (src, tgt), cset in performed_song_clips.items():
+        if cset:
+            _add_edge("performed_song", src, tgt, cset)
+
+    # Sparse edges: jazz_clip, routine_clip, aerial_clip
+    for col, etype, ntype in (
+        ("jazz", "jazz_clip", "jazz"),
+        ("routines", "routine_clip", "routine"),
+        ("aerials", "aerial_clip", "aerial"),
+    ):
+        cooccur_clips: defaultdict[tuple[str, str], set[str]] = defaultdict(set)
+        for item_id, irec in non_redir_sparse[col].items():
+            i_ent = ent_idx.get(irec.key, {})
+            i_segs_by_clip = i_ent.get("segments_by_clip", {})
+            for cslug in i_ent.get("clips", ()):
+                if cslug not in clips_out:
+                    continue
+                crec = arc.clips_by_slug[cslug]
+                i_sids = {s["id"] for s in i_segs_by_clip.get(cslug, ())}
+                sid_to_idx = {ps.sid: ps.idx for ps in crec.segments} if crec.segments else {}
+                for pid in clips_out[cslug]["people"]:
+                    prec = non_redir_people[pid]
+                    p_sids = {s["id"] for s in ent_idx.get(prec.key, {}).get("segments_by_clip", {}).get(cslug, ())}
+                    if p_sids and crec.segments:
+                        p_idxs = {sid_to_idx[s] for s in p_sids if s in sid_to_idx}
+                        if p_idxs:
+                            for ps in crec.segments:
+                                if any(oi in p_idxs for oi in ps.outer_indices):
+                                    p_sids.add(ps.sid)
+                    if (
+                        not crec.segments
+                        or pid in clip_wide_people[cslug]
+                        or not i_sids
+                        or bool(p_sids & i_sids)
+                    ):
+                        cooccur_clips[(f"person:{pid}", f"{ntype}:{item_id}")].add(cslug)
+        for (src, tgt), cset in cooccur_clips.items():
+            if cset:
+                _add_edge(etype, src, tgt, cset)
+
+    edges_out = [edges_map[k] for k in sorted(edges_map)]
+    partner_edge_count = sum(1 for e in edges_out if e["type"] == "partner")
+
+    payload: dict[str, Any] = {
+        "meta": {
+            "version": 1,
+            "counts": {
+                "nodes": len(nodes_out),
+                "edges": len(edges_out),
+                "clips": len(clips_out),
+                "people": len(non_redir_people),
+                "partner_edges": partner_edge_count,
+                "lcc_size": lcc_size,
+                "components": len(partner_components),
+                "event_series": len(series_editions),
+                "event_editions": len(non_redir_events),
+            },
+            "year_range": {
+                "min": min(all_clip_years) if all_clip_years else None,
+                "max": max(all_clip_years) if all_clip_years else None,
+            },
+            "era_bounds": dict(EXPLORE_ERA_BOUNDS),
+        },
+        "nodes": nodes_out,
+        "edges": edges_out,
+        "clips": clips_out,
+    }
+    _write_data_json(dest_dir, "graph.json", payload)
+    return payload
+
+
 def compile_css(project_dir: Path = PROJECT_DIR, *, dest_css: Optional[Path] = None) -> None:
     src_scss = project_dir / "_sass" / "main.scss"
     if not src_scss.exists():
@@ -3267,6 +3909,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--project-dir", type=Path, default=PROJECT_DIR, help="Repository root directory")
     parser.add_argument("--out-dir", type=Path, default=None, help="Override _data output directory")
     parser.add_argument("--search-out-dir", type=Path, default=None, help="Override assets/search output directory")
+    parser.add_argument("--explore-out-dir", type=Path, default=None, help="Override assets/explore output directory")
     return parser
 
 
@@ -3299,14 +3942,29 @@ def main(argv: Optional[list[str]] = None) -> None:
         out_dir=opts.out_dir,
         search_out_dir=opts.search_out_dir,
     )
+    explore_dir = (
+        opts.explore_out_dir
+        if opts.explore_out_dir is not None
+        else ((opts.out_dir / "explore") if opts.out_dir is not None else None)
+    )
+    egraph = generate_explore_graph(
+        project_dir,
+        archive=archive,
+        entity_index=entities,
+        person_partners=partners,
+        backlinks=backlinks,
+        out_dir=explore_dir,
+    )
     print(
         f"[DATA] Precomputed person_partners ({len(partners)}), person_timelines ({len(ptimelines)}), "
         f"entity_index ({len(entities) - 1}), "
         f"backlinks ({len(backlinks)}), homepage_showcase ({showcase['total_pages']} pages, {showcase['indexed_pages']} indexed), "
         f"video_timelines ({len(vtimelines)}), clip_segments ({len(csegments)}), "
-        f"clip_cards ({len(ccards)}), and search_catalog "
+        f"clip_cards ({len(ccards)}), search_catalog "
         f"({len(scatalog['tier1']['entities'])} entities, {len(scatalog['tier1']['segments'])} segments, "
-        f"{len(scatalog['tier2']['clips'])} clips) in {time.time() - start:.3f}s."
+        f"{len(scatalog['tier2']['clips'])} clips), and explore_graph "
+        f"({egraph['meta']['counts']['nodes']} nodes, {egraph['meta']['counts']['edges']} edges, "
+        f"{egraph['meta']['counts']['clips']} clips) in {time.time() - start:.3f}s."
     )
     if not opts.skip_css:
         compile_css(project_dir)

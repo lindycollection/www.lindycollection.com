@@ -88,3 +88,4 @@ assets/css/maps/
 
 # Local re-entrant tagging SQLite workspace (unreviewed proposals & API caches)
 .tagging/
+assets/explore/graph.json

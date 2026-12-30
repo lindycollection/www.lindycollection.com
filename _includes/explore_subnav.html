@@ -1,0 +1,29 @@
+<nav class="explore-subnav" aria-label="Archive exploration views">
+  <a
+    class="explore-subnav__link{% if include.active == 'index' %} is-active{% endif %}"
+    href="{{ '/explore/' | relative_url }}"{% if include.active == 'index' %} aria-current="page"{% endif %}>
+    Overview
+  </a>
+  <a
+    class="explore-subnav__link{% if include.active == 'network' %} is-active{% endif %}"
+    href="{{ '/explore/network/' | relative_url }}"{% if include.active == 'network' %} aria-current="page"{% endif %}>
+    Partner &amp; Event Network
+  </a>
+  <a
+    class="explore-subnav__link{% if include.active == 'timeline' %} is-active{% endif %}"
+    href="{{ '/explore/timeline/' | relative_url }}"{% if include.active == 'timeline' %} aria-current="page"{% endif %}>
+    Era Timeline
+  </a>
+  <a
+    class="explore-subnav__link{% if include.active == 'pathfinder' %} is-active{% endif %}"
+    href="{{ '/explore/pathfinder/' | relative_url }}"{% if include.active == 'pathfinder' %} aria-current="page"{% endif %}>
+    Connection Pathfinder
+  </a>
+  {% if site.explore_map_published %}
+  <a
+    class="explore-subnav__link{% if include.active == 'map' %} is-active{% endif %}"
+    href="{{ '/explore/map/' | relative_url }}"{% if include.active == 'map' %} aria-current="page"{% endif %}>
+    Geographic Event Map
+  </a>
+  {% endif %}
+</nav>

@@ -1,0 +1,131 @@
+---
+layout: explore
+title: "Explore: Partner & Event Network"
+explore_view: network
+explore_subtitle: "Interactive partner, event, and archive entity graph"
+permalink: /explore/network/
+---
+<section class="explore-panel explore-network" id="explore-network" data-explore-network aria-label="Partner and event network explorer">
+  <div class="explore-status" data-explore-status role="status" aria-live="polite">
+    Loading archive network data…
+  </div>
+
+  <div class="explore-controls" role="region" aria-label="Network filters and display options">
+    <div class="explore-controls__row">
+      <div class="explore-control explore-control--grow">
+        <label class="explore-control__label" for="net-search">Focus dancer</label>
+        <div class="explore-typeahead">
+          <input
+            type="search"
+            id="net-search"
+            class="explore-control__input"
+            data-net-search
+            placeholder="Type a dancer name to focus…"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="off"
+            spellcheck="false"
+            aria-autocomplete="list"
+            aria-controls="net-search-list"
+          >
+          <div id="net-search-list" class="explore-typeahead__list" data-net-search-list role="listbox" aria-label="Dancer focus suggestions" hidden></div>
+        </div>
+      </div>
+
+      <div class="explore-control">
+        <span class="explore-control__label">Ego hops</span>
+        <div class="explore-toggle-group" role="group" aria-label="Ego focus hop depth">
+          <button type="button" class="explore-toggle-btn is-active" data-net-hops="1" aria-pressed="true">1-hop</button>
+          <button type="button" class="explore-toggle-btn" data-net-hops="2" aria-pressed="false">2-hop</button>
+        </div>
+      </div>
+
+      <div class="explore-control">
+        <label class="explore-control__label" for="net-series">Event series</label>
+        <select id="net-series" class="explore-control__select" data-net-series>
+          <option value="">All event series</option>
+        </select>
+      </div>
+
+      <div class="explore-control">
+        <label class="explore-control__label" for="net-era">Era</label>
+        <select id="net-era" class="explore-control__select" data-net-era>
+          <option value="all">All eras</option>
+          <option value="vintage">Vintage (≤1989)</option>
+          <option value="revival">Revival (1990–2009)</option>
+          <option value="modern">Modern (2010+)</option>
+        </select>
+      </div>
+
+      <div class="explore-control">
+        <label class="explore-control__label" for="net-clip-type">Clip type</label>
+        <select id="net-clip-type" class="explore-control__select" data-net-clip-type>
+          <option value="">All clip types</option>
+        </select>
+      </div>
+
+      <div class="explore-control">
+        <label class="explore-control__label" for="net-min-weight">
+          Min shared clips: <strong data-net-min-weight-val>1</strong>
+        </label>
+        <input
+          type="range"
+          id="net-min-weight"
+          class="explore-control__range"
+          min="1"
+          max="10"
+          value="1"
+          data-net-min-weight
+        >
+      </div>
+
+      <div class="explore-control explore-control--actions">
+        <button type="button" class="explore-btn explore-btn--secondary" data-net-reset>Reset view</button>
+      </div>
+    </div>
+
+    <div class="explore-controls__checks">
+      <label class="explore-check">
+        <input type="checkbox" data-net-hist-only>
+        <span>Historical figures only</span>
+      </label>
+      <label class="explore-check">
+        <input type="checkbox" data-net-show-clusters>
+        <span>Include smaller partner clusters</span>
+      </label>
+      <label class="explore-check">
+        <input type="checkbox" data-net-show-series>
+        <span>Show event series nodes</span>
+      </label>
+      <label class="explore-check">
+        <input type="checkbox" data-net-show-sparse>
+        <span>Show bands, songs &amp; moves</span>
+      </label>
+    </div>
+  </div>
+
+  <div class="explore-toolbar">
+    <div class="explore-stats" data-net-stats aria-live="polite">
+      Preparing largest connected component…
+    </div>
+    <div class="explore-zoom-controls" role="group" aria-label="Graph zoom controls">
+      <button type="button" class="explore-zoom-btn" data-net-zoom-in aria-label="Zoom in">+</button>
+      <button type="button" class="explore-zoom-btn" data-net-zoom-out aria-label="Zoom out">&minus;</button>
+      <button type="button" class="explore-zoom-btn explore-zoom-btn--text" data-net-zoom-fit aria-label="Fit graph to view">Fit</button>
+    </div>
+  </div>
+
+  <div class="explore-network__layout">
+    <div class="explore-network__stage" data-net-stage>
+      <canvas class="explore-network__canvas" data-net-canvas aria-label="Interactive partner and event network graph"></canvas>
+      <div class="explore-tooltip" data-net-tooltip hidden role="tooltip"></div>
+    </div>
+
+    <aside class="explore-inspector" data-net-inspector aria-live="polite">
+      <h2 class="explore-inspector__title">Node Inspector</h2>
+      <p class="explore-inspector__empty">
+        Click or tap any dancer or event node in the graph to inspect partners, event appearances, and proof clips, or narrow to a 1-hop or 2-hop neighborhood.
+      </p>
+    </aside>
+  </div>
+</section>

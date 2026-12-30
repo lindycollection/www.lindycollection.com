@@ -28,6 +28,10 @@ seo_min_prose_words: 20
 seo_min_clips_or_segments: 3
 seo_min_clip_refs_or_segments: 2
 
+# Geographic Event Map stays unpublished until event locations are populated in _data/event_locations.yml.
+# To publish: set true and remove explore-map.html from exclude below.
+explore_map_published: false
+
 # disqus:
 #   shortname: janczizikow # to enable comments replace with your_disqus_shortname
 
@@ -51,6 +55,7 @@ exclude:
   - scripts
   - .venv
   - .github
+  - explore-map.html
 
 include: ['_pages']
 permalink: /:title/
