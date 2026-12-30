@@ -73,6 +73,7 @@ __pycache__/
 *.py[cod]
 _pr_screenshots/
 _data/person_partners.json
+_data/person_timelines.json
 _data/entity_index.json
 _data/backlinks.json
 _data/homepage_showcase.json
