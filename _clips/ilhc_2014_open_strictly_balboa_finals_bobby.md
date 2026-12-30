@@ -7,7 +7,7 @@ event: ilhc_2014
 upload_date: '2014-08-24T19:50:57Z'
 people:
 - bobby_white
-- marie_nahnfeldt
+- marie_nahnfeldt_mattsson
 review_status:
   people: complete
 ---

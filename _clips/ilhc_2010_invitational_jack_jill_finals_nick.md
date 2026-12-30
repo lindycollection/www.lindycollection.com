@@ -7,7 +7,7 @@ event: ilhc_2010
 upload_date: '2010-08-31T14:25:37Z'
 people:
 - nick_williams
-- marie_mattsson
+- marie_nahnfeldt_mattsson
 review_status:
   people: complete
 ---

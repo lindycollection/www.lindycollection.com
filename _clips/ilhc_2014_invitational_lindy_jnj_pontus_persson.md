@@ -6,7 +6,7 @@ event: ilhc_2014
 upload_date: '2014-08-25T02:02:12Z'
 people:
 - pontus_persson
-- marie_nahnfeldt
+- marie_nahnfeldt_mattsson
 review_status:
   people: complete
 ---
