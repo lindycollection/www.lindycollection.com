@@ -57,6 +57,7 @@
       }
 
       function apply(targetId, syncUrl) {
+        if (bar.getAttribute("data-filter-managed") === "1") { return; }
         var cards = document.querySelectorAll(".clip-cards-grid .clip-preview-card[data-clip-slug]");
         var subtitle = document.querySelector("[data-clips-filter-subtitle]");
         activeId = (targetId && targetId !== "all" && btnById[targetId]) ? targetId : "all";
@@ -99,6 +100,7 @@
       }
 
       function initFromUrl() {
+        if (bar.getAttribute("data-filter-managed") === "1") { return; }
         var escapedParam = paramName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         var re = new RegExp("(?:^\\?|&)" + escapedParam + "=([^&]*)");
         var m = (window.location && window.location.search || "").match(re);

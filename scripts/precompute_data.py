@@ -48,6 +48,25 @@ FALLBACK_SPAN_SEC = 100
 DEFAULT_SEO_MIN_PROSE_WORDS = 20
 DEFAULT_SEO_MIN_CLIPS_OR_SEGMENTS = 3
 DEFAULT_SEO_MIN_CLIP_REFS_OR_SEGMENTS = 2
+EVENT_MILESTONE_YEARS = {
+    "frankie_95": ("frankie_manning_birthday", "Frankie Manning Birthday", 2009),
+    "frankie_100": ("frankie_manning_birthday", "Frankie Manning Birthday", 2014),
+}
+CLIP_TYPE_ORDER = (
+    "competition",
+    "performance",
+    "social",
+    "tutorial",
+    "interview",
+    "recap",
+    "routine",
+    "historical",
+    "other",
+)
+_CLIP_TYPE_RANK = {ct: idx for idx, ct in enumerate(CLIP_TYPE_ORDER)}
+_EVENT_STEM_YEAR_RE = re.compile(r"^(.+?)_((?:19|20)\d{2})$")
+_YEAR_4DIGIT_RE = re.compile(r"\b(19[2-9]\d|20[0-2]\d)\b")
+_YEAR_EXACT_RE = re.compile(r"^(19[2-9]\d|20\d{2})$")
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 _FM_RE = re.compile(r"\A---[ \t]*\r?\n(?:(.*?)\r?\n)??---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
 # Jekyll's DataReader parses `_data/*.json` via SafeYAML/Psych (libyaml), which rejects
@@ -1002,6 +1021,480 @@ def _entity_name_sort_key(rec: EntityRecord, entry: dict[str, Any]) -> tuple[str
     )
 
 
+def _resolve_event_series_and_year(rec: EntityRecord) -> tuple[str, str, Optional[int]]:
+    for tok in (rec.stem, rec.target_id):
+        if tok in EVENT_MILESTONE_YEARS:
+            return EVENT_MILESTONE_YEARS[tok]
+    m = _EVENT_STEM_YEAR_RE.match(rec.stem)
+    if m:
+        series_id = m.group(1)
+        year = int(m.group(2))
+        stitle = re.sub(rf"\s+{year}$", "", rec.title).strip()
+        stitle = re.sub(rf"^{year}\s+", "", stitle).strip()
+        return series_id, (stitle or rec.title or _humanize_slug(series_id)), year
+    tm = re.search(r"\b((?:19|20)\d{2})\b", rec.title)
+    if tm:
+        year = int(tm.group(1))
+        stitle = re.sub(rf"\s*\b{year}\b\s*", " ", rec.title).strip()
+        stitle = " ".join(stitle.split())
+        return rec.stem, (stitle or rec.title), year
+    return rec.stem, rec.title, None
+
+
+def _collect_clip_events(arc: Archive) -> dict[str, list[EntityRecord]]:
+    events_col = arc.col_lookup.get("events", {})
+    xref_events: defaultdict[tuple[str, str], list[EntityRecord]] = defaultdict(list)
+    active_ev_xref_fields: set[str] = set()
+    explicit_by_clip: defaultdict[str, list[EntityRecord]] = defaultdict(list)
+
+    for erec in arc.by_col.get("events", ()):
+        if erec.fm.get("layout") == "redirect":
+            continue
+        xf = str(erec.fm.get("crossref") or "").strip()
+        xid = str(erec.fm.get("crossref_id") or "").strip()
+        if xf and xid:
+            active_ev_xref_fields.add(xf)
+            xref_events[(xf, xid)].append(erec)
+        for raw_c in _as_list(erec.fm.get("clips")):
+            base = str(raw_c).split("#", 1)[0].strip()
+            cobj = arc.clips_by_slug.get(base)
+            if cobj:
+                explicit_by_clip[cobj.slug].append(erec)
+
+    result: dict[str, list[EntityRecord]] = {}
+    for crec in arc.clips:
+        ev_list: list[EntityRecord] = []
+        seen_keys: set[str] = set()
+
+        def add_ev(erec: EntityRecord) -> None:
+            if erec.key not in seen_keys and erec.fm.get("layout") != "redirect":
+                seen_keys.add(erec.key)
+                ev_list.append(erec)
+
+        for field_name in ("event", "events"):
+            for raw_tok in _as_list(crec.fm.get(field_name)):
+                tok = str(raw_tok).strip()
+                if not tok:
+                    continue
+                erec = events_col.get(tok)
+                if erec:
+                    add_ev(erec)
+                for xrec in xref_events.get(("event", tok), ()):
+                    add_ev(xrec)
+
+        for xf in active_ev_xref_fields:
+            if xf in ("event", "events"):
+                continue
+            for raw_tok in _as_list(crec.fm.get(xf)):
+                tok = str(raw_tok).strip()
+                if tok:
+                    for xrec in xref_events.get((xf, tok), ()):
+                        add_ev(xrec)
+
+        for pseg in crec.segments:
+            for tok in pseg.direct_tags.get("events", ()):
+                erec = events_col.get(tok)
+                if erec:
+                    add_ev(erec)
+
+        for erec in explicit_by_clip.get(crec.slug, ()):
+            add_ev(erec)
+
+        if ev_list:
+            result[crec.slug] = ev_list
+
+    return result
+
+
+def _resolve_clip_dance_year(crec: ClipRecord, clip_events: list[EntityRecord]) -> Optional[int]:
+    ev_years = [
+        yr
+        for erec in clip_events
+        if (yr := _resolve_event_series_and_year(erec)[2]) is not None
+    ]
+    if ev_years:
+        return min(ev_years)
+    for yfield in ("year", "recorded_year"):
+        raw_y = crec.fm.get(yfield)
+        if raw_y is None or isinstance(raw_y, bool):
+            continue
+        ys = str(raw_y).strip()
+        if _YEAR_EXACT_RE.match(ys):
+            yi = int(ys)
+            if 1920 <= yi <= 2099:
+                return yi
+    haystack = re.sub(r"[_-]+", " ", f"{crec.fm.get('title') or ''} {crec.slug}")
+    m = _YEAR_4DIGIT_RE.search(haystack)
+    if m:
+        return int(m.group(1))
+    return None
+
+
+def _build_person_events_and_types_xref(
+    ordered_clips: list[str],
+    arc: Archive,
+    clip_events_map: dict[str, list[EntityRecord]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    ev_clips: defaultdict[str, set[str]] = defaultdict(set)
+    ev_meta: dict[str, tuple[EntityRecord, str, str, Optional[int]]] = {}
+    ctype_clips: defaultdict[str, set[str]] = defaultdict(set)
+
+    for cslug in ordered_clips:
+        crec = arc.clips_by_slug.get(cslug)
+        if crec is None:
+            continue
+        for erec in clip_events_map.get(cslug, ()):
+            ev_id = erec.target_id or erec.stem
+            ev_clips[ev_id].add(cslug)
+            if ev_id not in ev_meta:
+                sid, stitle, yr = _resolve_event_series_and_year(erec)
+                ev_meta[ev_id] = (erec, sid, stitle, yr)
+        raw_ct = str(crec.fm.get("clip_type") or "").strip().lower()
+        if raw_ct:
+            ctype_clips[raw_ct].add(cslug)
+
+    events_xref: list[dict[str, Any]] = []
+    series_clips: defaultdict[str, set[str]] = defaultdict(set)
+    series_title_map: dict[str, str] = {}
+    series_editions: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
+
+    for ev_id, cset in ev_clips.items():
+        erec, sid, stitle, yr = ev_meta[ev_id]
+        sorted_c = sorted(cset)
+        item: dict[str, Any] = {
+            "id": ev_id,
+            "title": erec.title,
+            "url": erec.url,
+            "series_id": sid,
+            "series_title": stitle,
+            "count": len(sorted_c),
+            "clips": sorted_c,
+        }
+        if yr is not None:
+            item["year"] = yr
+        events_xref.append(item)
+
+        series_clips[sid].update(sorted_c)
+        series_title_map.setdefault(sid, stitle)
+        ed_item: dict[str, Any] = {
+            "id": ev_id,
+            "title": erec.title,
+            "url": erec.url,
+            "count": len(sorted_c),
+            "clips": sorted_c,
+        }
+        if yr is not None:
+            ed_item["year"] = yr
+        series_editions[sid].append(ed_item)
+
+    events_xref.sort(key=lambda x: (-x["count"], -(x.get("year") or 0), x["title"].lower(), x["id"]))
+
+    event_series_xref: list[dict[str, Any]] = []
+    for sid, cset in series_clips.items():
+        editions = series_editions[sid]
+        editions.sort(key=lambda x: (-(x.get("year") or 0), x["title"].lower(), x["id"]))
+        sorted_c = sorted(cset)
+        s_item: dict[str, Any] = {
+            "id": sid,
+            "title": series_title_map[sid],
+            "count": len(sorted_c),
+            "clips": sorted_c,
+            "editions": editions,
+            "url": editions[0]["url"] if len(editions) == 1 else "",
+        }
+        if len(editions) == 1:
+            s_item["edition_id"] = editions[0]["id"]
+            s_item["edition_title"] = editions[0]["title"]
+        event_series_xref.append(s_item)
+    event_series_xref.sort(key=lambda x: (-x["count"], x["title"].lower(), x["id"]))
+
+    clip_types_xref: list[dict[str, Any]] = []
+    if len(ctype_clips) >= 2:
+        for ct, cset in ctype_clips.items():
+            sorted_c = sorted(cset)
+            clip_types_xref.append(
+                {
+                    "id": ct,
+                    "label": _humanize_slug(ct),
+                    "count": len(sorted_c),
+                    "clips": sorted_c,
+                }
+            )
+        clip_types_xref.sort(key=lambda x: (-x["count"], x["label"].lower()))
+
+    return events_xref, event_series_xref, clip_types_xref
+
+
+def generate_person_timelines(
+    project_dir: Path = PROJECT_DIR,
+    *,
+    archive: Optional[Archive] = None,
+    entity_index: Optional[dict[str, Any]] = None,
+    person_partners: Optional[dict[str, list[dict[str, Any]]]] = None,
+    out_dir: Optional[Path] = None,
+) -> dict[str, dict[str, Any]]:
+    arc = archive or _load_archive(project_dir)
+    data_dir = out_dir if out_dir is not None else (project_dir / "_data")
+    ent_idx = entity_index if entity_index is not None else generate_entity_index(project_dir, archive=arc, out_dir=data_dir)
+    pp_idx = person_partners if person_partners is not None else generate_person_partners(project_dir, archive=arc, out_dir=data_dir)
+    clip_events_map = _collect_clip_events(arc)
+
+    output: dict[str, dict[str, Any]] = {}
+
+    for prec in arc.by_col["people"]:
+        if prec.fm.get("layout") == "redirect":
+            continue
+        ent = ent_idx.get(prec.key, {})
+        ordered_clips = [cs for cs in ent.get("clips", ()) if cs in arc.clips_by_slug]
+        if len(ordered_clips) < 2:
+            continue
+
+        # Precompute clip -> partners (consistent with person_partners.json segment logic)
+        partners_list = pp_idx.get(prec.target_id, ())
+        clip_to_partner_ids: defaultdict[str, list[str]] = defaultdict(list)
+        clip_to_partner_titles: defaultdict[str, list[str]] = defaultdict(list)
+        for pitem in partners_list:
+            pid = str(pitem["id"])
+            ptitle = str(pitem["title"])
+            for cslug in pitem.get("clips", ()):
+                clip_to_partner_ids[cslug].append(pid)
+                clip_to_partner_titles[cslug].append(ptitle)
+
+        # Precompute clip -> song titles
+        clip_to_songs: defaultdict[str, list[str]] = defaultdict(list)
+        for sitem in ent.get("songs_xref", ()):
+            stitle = str(sitem["title"])
+            for cslug in sitem.get("clips", ()):
+                clip_to_songs[cslug].append(stitle)
+
+        year_counts: defaultdict[int, int] = defaultdict(int)
+        undated_clips: list[str] = []
+        clips_payload: dict[str, dict[str, Any]] = {}
+        ctype_counts: defaultdict[str, int] = defaultdict(int)
+
+        partner_cells: defaultdict[str, defaultdict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+        partner_years: defaultdict[str, list[int]] = defaultdict(list)
+        solo_clips: list[str] = []
+        solo_cells: defaultdict[str, list[str]] = defaultdict(list)
+        solo_years: list[int] = []
+
+        ev_series_cells: defaultdict[str, defaultdict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+        ev_series_years: defaultdict[str, list[int]] = defaultdict(list)
+        ev_series_clips: defaultdict[str, list[str]] = defaultdict(list)
+        ev_series_title: dict[str, str] = {}
+        ev_series_editions_by_id: defaultdict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
+        ev_series_editions_by_yr: defaultdict[str, dict[str, dict[str, str]]] = defaultdict(dict)
+        no_ev_clips: list[str] = []
+        no_ev_cells: defaultdict[str, list[str]] = defaultdict(list)
+        no_ev_years: list[int] = []
+
+        dated_count = 0
+
+        for cslug in ordered_clips:
+            crec = arc.clips_by_slug[cslug]
+            cevs = clip_events_map.get(cslug, [])
+            yr = _resolve_clip_dance_year(crec, cevs)
+            if yr is not None:
+                dated_count += 1
+                col_key = str(yr)
+                year_counts[yr] += 1
+            else:
+                col_key = "undated"
+                undated_clips.append(cslug)
+
+            raw_title = str(crec.fm.get("title") or "").strip()
+            ctitle = _humanize_slug(cslug, split_hyphens=False) if raw_title in GENERIC_CLIP_TITLES else raw_title
+            raw_ct = str(crec.fm.get("clip_type") or "").strip().lower()
+            ctype = raw_ct if raw_ct else "other"
+            ctype_counts[ctype] += 1
+
+            c_obj: dict[str, Any] = {
+                "t": ctitle,
+                "u": crec.url,
+                "y": col_key,
+                "ct": ctype,
+            }
+
+            if cevs:
+                ev_ids: list[str] = []
+                ev_titles: list[str] = []
+                ev_urls: list[str] = []
+                es_ids: list[str] = []
+                es_titles: list[str] = []
+                seen_es: set[str] = set()
+                for erec in cevs:
+                    ev_id = erec.target_id or erec.stem
+                    sid, stitle, eyr = _resolve_event_series_and_year(erec)
+                    ev_ids.append(ev_id)
+                    ev_titles.append(erec.title)
+                    ev_urls.append(erec.url)
+                    ev_series_title.setdefault(sid, stitle)
+                    ev_series_editions_by_id[sid].setdefault(
+                        ev_id,
+                        {"id": ev_id, "title": erec.title, "url": erec.url, "year": eyr},
+                    )
+                    ed_yr_key = str(eyr) if eyr is not None else col_key
+                    ev_series_editions_by_yr[sid].setdefault(
+                        ed_yr_key,
+                        {"id": ev_id, "title": erec.title, "url": erec.url},
+                    )
+                    if sid not in seen_es:
+                        seen_es.add(sid)
+                        es_ids.append(sid)
+                        es_titles.append(stitle)
+                        ev_series_clips[sid].append(cslug)
+                        ev_series_cells[sid][col_key].append(cslug)
+                        if yr is not None:
+                            ev_series_years[sid].append(yr)
+                c_obj["ev"] = ev_ids
+                c_obj["evt"] = ev_titles
+                c_obj["evu"] = ev_urls
+                c_obj["es"] = es_ids
+                c_obj["est"] = es_titles
+            else:
+                no_ev_clips.append(cslug)
+                no_ev_cells[col_key].append(cslug)
+                if yr is not None:
+                    no_ev_years.append(yr)
+
+            pids = clip_to_partner_ids.get(cslug)
+            if pids:
+                c_obj["p"] = pids
+                c_obj["pt"] = clip_to_partner_titles[cslug]
+                for pid in pids:
+                    partner_cells[pid][col_key].append(cslug)
+                    if yr is not None:
+                        partner_years[pid].append(yr)
+            else:
+                solo_clips.append(cslug)
+                solo_cells[col_key].append(cslug)
+                if yr is not None:
+                    solo_years.append(yr)
+
+            songs = clip_to_songs.get(cslug)
+            if songs:
+                c_obj["s"] = songs
+
+            clips_payload[cslug] = c_obj
+
+        if dated_count < 2:
+            continue
+
+        sorted_years = sorted(year_counts)
+        columns: list[dict[str, Any]] = []
+        for idx, y in enumerate(sorted_years):
+            gap_years = (y - sorted_years[idx - 1] - 1) if idx > 0 else 0
+            columns.append(
+                {
+                    "key": str(y),
+                    "label": str(y),
+                    "year": y,
+                    "gap_before": gap_years > 0,
+                    "gap_years": max(0, gap_years),
+                    "count": year_counts[y],
+                }
+            )
+
+        partner_rows: list[dict[str, Any]] = []
+        for pitem in partners_list:
+            pid = str(pitem["id"])
+            c_in_person = [cs for cs in pitem.get("clips", ()) if cs in clips_payload]
+            if not c_in_person:
+                continue
+            pyrs = partner_years.get(pid, ())
+            partner_rows.append(
+                {
+                    "id": pid,
+                    "title": str(pitem["title"]),
+                    "url": str(pitem.get("url") or ""),
+                    "count": len(c_in_person),
+                    "first_year": min(pyrs) if pyrs else None,
+                    "last_year": max(pyrs) if pyrs else None,
+                    "is_solo": False,
+                    "cells": dict(partner_cells[pid]),
+                }
+            )
+        partner_rows.sort(key=lambda x: (-x["count"], x["title"].lower(), x["id"]))
+        if solo_clips:
+            partner_rows.append(
+                {
+                    "id": "_solo",
+                    "title": "Solo / Other",
+                    "url": "",
+                    "count": len(solo_clips),
+                    "first_year": min(solo_years) if solo_years else None,
+                    "last_year": max(solo_years) if solo_years else None,
+                    "is_solo": True,
+                    "cells": dict(solo_cells),
+                }
+            )
+
+        event_rows: list[dict[str, Any]] = []
+        for sid, sclips in ev_series_clips.items():
+            eds = list(ev_series_editions_by_id[sid].values())
+            single_ed = eds[0] if len(eds) == 1 else None
+            eyrs = ev_series_years.get(sid, ())
+            event_rows.append(
+                {
+                    "id": sid,
+                    "title": single_ed["title"] if single_ed else ev_series_title[sid],
+                    "url": single_ed["url"] if single_ed else "",
+                    "edition_id": single_ed["id"] if single_ed else "",
+                    "count": len(sclips),
+                    "first_year": min(eyrs) if eyrs else None,
+                    "last_year": max(eyrs) if eyrs else None,
+                    "is_other": False,
+                    "editions": dict(ev_series_editions_by_yr[sid]),
+                    "cells": dict(ev_series_cells[sid]),
+                }
+            )
+        event_rows.sort(key=lambda x: (-x["count"], x["title"].lower(), x["id"]))
+        if no_ev_clips:
+            event_rows.append(
+                {
+                    "id": "_no_event",
+                    "title": "No Event Tagged",
+                    "url": "",
+                    "edition_id": "",
+                    "count": len(no_ev_clips),
+                    "first_year": min(no_ev_years) if no_ev_years else None,
+                    "last_year": max(no_ev_years) if no_ev_years else None,
+                    "is_other": True,
+                    "editions": {},
+                    "cells": dict(no_ev_cells),
+                }
+            )
+
+        clip_types_out: list[dict[str, Any]] = [
+            {
+                "id": ct,
+                "label": "Other / Unspecified" if ct == "other" else _humanize_slug(ct),
+                "count": cnt,
+            }
+            for ct, cnt in ctype_counts.items()
+        ]
+        clip_types_out.sort(key=lambda x: (_CLIP_TYPE_RANK.get(x["id"], 99), -x["count"], x["label"].lower()))
+
+        output[prec.target_id] = {
+            "min_year": sorted_years[0],
+            "max_year": sorted_years[-1],
+            "clip_count": len(ordered_clips),
+            "dated_count": dated_count,
+            "partner_count": sum(1 for r in partner_rows if not r["is_solo"]),
+            "event_series_count": sum(1 for r in event_rows if not r["is_other"]),
+            "columns": columns,
+            "has_undated": len(undated_clips) > 0,
+            "undated_clips": undated_clips,
+            "partner_rows": partner_rows,
+            "event_rows": event_rows,
+            "clip_types": clip_types_out,
+            "clips": clips_payload,
+        }
+
+    _write_data_json(data_dir, "person_timelines.json", output)
+    return output
+
+
 def generate_entity_index(
     project_dir: Path = PROJECT_DIR,
     *,
@@ -1013,6 +1506,7 @@ def generate_entity_index(
     clips_by_slug = arc.clips_by_slug
     routine_data_keys = arc.routine_data_keys
     move_choreos = _extract_routine_choreography_moves(arc)
+    clip_events_map = _collect_clip_events(arc)
 
     active_xref_fields = {
         str(rec.fm["crossref"]).strip()
@@ -1330,6 +1824,15 @@ def generate_entity_index(
             p_songs_xref = _build_songs_xref_for_tokens()
             if p_songs_xref:
                 entry["songs_xref"] = p_songs_xref
+            p_events_xref, p_series_xref, p_ctypes_xref = _build_person_events_and_types_xref(
+                ordered_clips, arc, clip_events_map
+            )
+            if p_events_xref:
+                entry["events_xref"] = p_events_xref
+            if p_series_xref:
+                entry["event_series_xref"] = p_series_xref
+            if p_ctypes_xref:
+                entry["clip_types_xref"] = p_ctypes_xref
         elif col == "routines":
             has_choreo = bool(rec.routine_data_key in routine_data_keys or rec.stem in routine_data_keys)
             sync_slugs: set[str] = set()
@@ -2774,6 +3277,13 @@ def main(argv: Optional[list[str]] = None) -> None:
     archive = _load_archive(project_dir)
     partners = generate_person_partners(project_dir, archive=archive, out_dir=opts.out_dir)
     entities = generate_entity_index(project_dir, archive=archive, out_dir=opts.out_dir)
+    ptimelines = generate_person_timelines(
+        project_dir,
+        archive=archive,
+        entity_index=entities,
+        person_partners=partners,
+        out_dir=opts.out_dir,
+    )
     backlinks = generate_backlinks(project_dir, archive=archive, out_dir=opts.out_dir)
     showcase = generate_homepage_showcase(project_dir, archive=archive, entity_index=entities, out_dir=opts.out_dir)
     vtimelines = generate_video_timelines(project_dir, archive=archive, out_dir=opts.out_dir)
@@ -2790,7 +3300,8 @@ def main(argv: Optional[list[str]] = None) -> None:
         search_out_dir=opts.search_out_dir,
     )
     print(
-        f"[DATA] Precomputed person_partners ({len(partners)}), entity_index ({len(entities) - 1}), "
+        f"[DATA] Precomputed person_partners ({len(partners)}), person_timelines ({len(ptimelines)}), "
+        f"entity_index ({len(entities) - 1}), "
         f"backlinks ({len(backlinks)}), homepage_showcase ({showcase['total_pages']} pages, {showcase['indexed_pages']} indexed), "
         f"video_timelines ({len(vtimelines)}), clip_segments ({len(csegments)}), "
         f"clip_cards ({len(ccards)}), and search_catalog "

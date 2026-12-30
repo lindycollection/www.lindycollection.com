@@ -1,0 +1,87 @@
+{% assign pt_tl = include.timeline %}
+{% if pt_tl %}
+  {% assign pt_has_partners = false %}
+  {% if pt_tl.partner_count and pt_tl.partner_count > 0 %}
+    {% assign pt_has_partners = true %}
+  {% endif %}
+  {% assign pt_has_events = false %}
+  {% if pt_tl.event_series_count and pt_tl.event_series_count > 0 %}
+    {% assign pt_has_events = true %}
+  {% endif %}
+  {% assign pt_show_pivot = false %}
+  {% if pt_has_partners and pt_has_events %}
+    {% assign pt_show_pivot = true %}
+  {% endif %}
+  {% assign pt_default_view = "events" %}
+  {% if pt_has_partners %}
+    {% assign pt_default_view = "partners" %}
+  {% endif %}
+  {% assign pt_heading = "Dance Timeline" %}
+  {% if include.is_dancer == false %}
+    {% assign pt_heading = "Appearance Timeline" %}
+  {% endif %}
+<section class="person-timeline" data-person-timeline data-pt-default-view="{{ pt_default_view }}" aria-label="{{ pt_heading }}">
+  <div class="person-timeline__header">
+    <div class="person-timeline__title-group">
+      <h2 class="person-timeline__heading">{{ pt_heading }}</h2>
+      <p class="person-timeline__meta">
+        <span>{{ pt_tl.min_year }}{% if pt_tl.max_year and pt_tl.max_year != pt_tl.min_year %}–{{ pt_tl.max_year }}{% endif %}</span>
+        <span aria-hidden="true">·</span>
+        <span>{{ pt_tl.clip_count }} {% if pt_tl.clip_count == 1 %}clip{% else %}clips{% endif %}</span>
+        {% if pt_tl.partner_count and pt_tl.partner_count > 0 %}
+        <span aria-hidden="true">·</span>
+        <span>{{ pt_tl.partner_count }} {% if include.is_dancer == false %}{% if pt_tl.partner_count == 1 %}co-appearance{% else %}co-appearances{% endif %}{% else %}{% if pt_tl.partner_count == 1 %}partner{% else %}partners{% endif %}{% endif %}</span>
+        {% endif %}
+        {% if pt_tl.event_series_count and pt_tl.event_series_count > 0 %}
+        <span aria-hidden="true">·</span>
+        <span>{{ pt_tl.event_series_count }} event series</span>
+        {% endif %}
+      </p>
+    </div>
+    <div class="person-timeline__controls">
+      {% if pt_show_pivot %}
+      <div class="person-timeline__control-group" role="group" aria-label="Timeline row view">
+        <span class="person-timeline__control-label">Rows:</span>
+        <div class="collection-sort__toggle">
+          <button type="button" class="collection-sort__btn{% if pt_default_view == 'partners' %} is-active{% endif %}" data-pt-view="partners" aria-pressed="{% if pt_default_view == 'partners' %}true{% else %}false{% endif %}">Partners</button>
+          <button type="button" class="collection-sort__btn{% if pt_default_view == 'events' %} is-active{% endif %}" data-pt-view="events" aria-pressed="{% if pt_default_view == 'events' %}true{% else %}false{% endif %}">Event Series</button>
+        </div>
+      </div>
+      {% endif %}
+      <div class="person-timeline__control-group" role="group" aria-label="Timeline row sort">
+        <span class="person-timeline__control-label">Sort:</span>
+        <div class="collection-sort__toggle">
+          <button type="button" class="collection-sort__btn is-active" data-pt-sort="clips" aria-pressed="true">Most Clips</button>
+          <button type="button" class="collection-sort__btn" data-pt-sort="chrono" aria-pressed="false">Chronological</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="person-timeline__active-bar" data-pt-active-bar hidden>
+    <span class="person-timeline__active-label">Active filters:</span>
+    <div class="person-timeline__active-tokens" data-pt-active-tokens></div>
+    <button type="button" class="person-timeline__clear-btn" data-pt-clear-all>Clear all</button>
+  </div>
+
+  {% if pt_tl.clip_types and pt_tl.clip_types.size > 0 %}
+  <div class="person-timeline__legend" data-pt-legend role="group" aria-label="Filter by clip type">
+    {% for ct in pt_tl.clip_types %}
+    <button type="button" class="person-timeline__legend-item" data-pt-legend-type="{{ ct.id | escape }}" aria-pressed="false" title="Toggle {{ ct.label | escape }} clips">
+      <span class="person-timeline__marker person-timeline__marker--{{ ct.id | escape }}" aria-hidden="true"></span>
+      <span>{{ ct.label | escape }}</span>
+      <span class="person-timeline__legend-count">{{ ct.count }}</span>
+    </button>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="person-timeline__scroll">
+    <div class="person-timeline__matrix" data-pt-matrix></div>
+  </div>
+
+  <div class="person-timeline__footer" data-pt-more-wrap hidden></div>
+  <div class="person-timeline__tooltip" data-pt-tooltip hidden role="tooltip"></div>
+  <script type="application/json" data-person-timeline-json>{{ pt_tl | jsonify | replace: "</", "<\/" }}</script>
+</section>
+{% endif %}

@@ -1,0 +1,139 @@
+{% assign pe_events = include.events %}
+{% assign pe_series = include.event_series %}
+{% assign pe_types = include.clip_types %}
+{% assign pe_total = include.total_clips | default: 0 %}
+
+{% if pe_events and pe_events.size > 0 %}
+  {% assign pe_use_series = false %}
+  {% if pe_events.size > 8 and pe_series and pe_series.size > 0 %}
+    {% assign pe_use_series = true %}
+  {% endif %}
+<div class="person-events-filter" data-event-xref{% if pe_use_series %} data-event-series-mode="1"{% endif %}>
+  <div class="people-subcat-bar people-subcat-bar--section" role="group" aria-label="Filter clips by event">
+    <span class="people-subcat-bar__label">Events:</span>
+    <button type="button" class="people-subcat-btn is-active" data-event-id="all" data-event-clips="all" aria-pressed="true">
+      <span>All</span>
+      <span class="people-subcat-btn__count">{{ pe_total }}</span>
+    </button>
+    {% if pe_use_series %}
+      {% for ser in pe_series %}
+        {% if ser.editions and ser.editions.size == 1 %}
+          {% assign pe_single = ser.editions | first %}
+          <span class="people-subcat-pill" data-event-pill="{{ pe_single.id | escape }}">
+            <button type="button"
+                    class="people-subcat-btn"
+                    data-event-id="{{ pe_single.id | escape }}"
+                    data-event-name="{{ pe_single.title | escape }}"
+                    data-event-series="{{ ser.id | escape }}"
+                    data-event-clips="{{ pe_single.clips | join: ' ' | escape }}"
+                    aria-pressed="false"
+                    title="Filter clips at {{ pe_single.title | escape }}">
+              <span>{{ pe_single.title | escape }}</span>
+              <span class="people-subcat-btn__count">{{ pe_single.count }}</span>
+            </button>
+            {% if pe_single.url and pe_single.url != "" %}
+            <a class="people-subcat-link" href="{{ pe_single.url | relative_url }}" title="Visit {{ pe_single.title | escape }}" aria-label="Visit {{ pe_single.title | escape }}">↗</a>
+            {% endif %}
+          </span>
+        {% else %}
+          <span class="people-subcat-pill" data-event-pill="{{ ser.id | escape }}">
+            <button type="button"
+                    class="people-subcat-btn"
+                    data-event-id="{{ ser.id | escape }}"
+                    data-event-is-series="1"
+                    data-event-name="{{ ser.title | escape }}"
+                    data-event-clips="{{ ser.clips | join: ' ' | escape }}"
+                    aria-pressed="false"
+                    aria-expanded="false"
+                    title="Filter clips from {{ ser.title | escape }} ({{ ser.editions.size }} editions)">
+              <span>{{ ser.title | escape }}</span>
+              <span class="people-subcat-btn__count">{{ ser.count }}</span>
+              <span class="people-subcat-btn__caret" aria-hidden="true">▾</span>
+            </button>
+          </span>
+        {% endif %}
+      {% endfor %}
+    {% else %}
+      {% for ev in pe_events %}
+      <span class="people-subcat-pill" data-event-pill="{{ ev.id | escape }}">
+        <button type="button"
+                class="people-subcat-btn"
+                data-event-id="{{ ev.id | escape }}"
+                data-event-name="{{ ev.title | escape }}"
+                data-event-series="{{ ev.series_id | escape }}"
+                data-event-clips="{{ ev.clips | join: ' ' | escape }}"
+                aria-pressed="false"
+                title="Filter clips at {{ ev.title | escape }}">
+          <span>{{ ev.title | escape }}</span>
+          <span class="people-subcat-btn__count">{{ ev.count }}</span>
+        </button>
+        {% if ev.url and ev.url != "" %}
+        <a class="people-subcat-link" href="{{ ev.url | relative_url }}" title="Visit {{ ev.title | escape }}" aria-label="Visit {{ ev.title | escape }}">↗</a>
+        {% endif %}
+      </span>
+      {% endfor %}
+    {% endif %}
+  </div>
+  {% if pe_use_series %}
+    {% for ser in pe_series %}
+      {% if ser.editions and ser.editions.size > 1 %}
+      <div class="person-events-subrow" data-event-editions-for="{{ ser.id | escape }}" role="group" aria-label="{{ ser.title | escape }} editions" hidden>
+        <span class="people-subcat-bar__label">{{ ser.title | escape }} editions:</span>
+        <button type="button"
+                class="people-subcat-btn is-active"
+                data-event-id="{{ ser.id | escape }}"
+                data-event-is-series="1"
+                data-event-sub-all="1"
+                data-event-name="{{ ser.title | escape }}"
+                data-event-clips="{{ ser.clips | join: ' ' | escape }}"
+                aria-pressed="false">
+          <span>All {{ ser.title | escape }}</span>
+          <span class="people-subcat-btn__count">{{ ser.count }}</span>
+        </button>
+        {% for ed in ser.editions %}
+        <span class="people-subcat-pill" data-event-pill="{{ ed.id | escape }}">
+          <button type="button"
+                  class="people-subcat-btn"
+                  data-event-id="{{ ed.id | escape }}"
+                  data-event-parent-series="{{ ser.id | escape }}"
+                  data-event-name="{{ ed.title | escape }}"
+                  data-event-clips="{{ ed.clips | join: ' ' | escape }}"
+                  aria-pressed="false"
+                  title="Filter clips at {{ ed.title | escape }}">
+            <span>{% if ed.year %}{{ ed.year }}{% else %}{{ ed.title | escape }}{% endif %}</span>
+            <span class="people-subcat-btn__count">{{ ed.count }}</span>
+          </button>
+          {% if ed.url and ed.url != "" %}
+          <a class="people-subcat-link" href="{{ ed.url | relative_url }}" title="Visit {{ ed.title | escape }}" aria-label="Visit {{ ed.title | escape }}">↗</a>
+          {% endif %}
+        </span>
+        {% endfor %}
+      </div>
+      {% endif %}
+    {% endfor %}
+  {% endif %}
+</div>
+{% endif %}
+
+{% if pe_types and pe_types.size >= 2 %}
+<div class="people-subcat-bar people-subcat-bar--section" data-cliptype-xref role="group" aria-label="Filter clips by type">
+  <span class="people-subcat-bar__label">Type:</span>
+  <button type="button" class="people-subcat-btn is-active" data-cliptype-id="all" data-cliptype-clips="all" aria-pressed="true">
+    <span>All</span>
+    <span class="people-subcat-btn__count">{{ pe_total }}</span>
+  </button>
+  {% for ct in pe_types %}
+  <button type="button"
+          class="people-subcat-btn"
+          data-cliptype-id="{{ ct.id | escape }}"
+          data-cliptype-name="{{ ct.label | escape }}"
+          data-cliptype-clips="{{ ct.clips | join: ' ' | escape }}"
+          aria-pressed="false"
+          title="Filter {{ ct.label | escape }} clips">
+    <span class="people-subcat-swatch people-subcat-swatch--{{ ct.id | escape }}" aria-hidden="true"></span>
+    <span>{{ ct.label | escape }}</span>
+    <span class="people-subcat-btn__count">{{ ct.count }}</span>
+  </button>
+  {% endfor %}
+</div>
+{% endif %}

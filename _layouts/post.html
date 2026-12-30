@@ -47,6 +47,10 @@ layout: compress
   {% assign effective_choreography_count = 0 %}
   {% assign effective_partner_count = 0 %}
   {% assign effective_person_partners = nil %}
+  {% assign effective_person_timeline = nil %}
+  {% assign effective_person_events = nil %}
+  {% assign effective_person_event_series = nil %}
+  {% assign effective_person_clip_types = nil %}
   {% assign page_ent = nil %}
   {% assign resolved_is_historical_figure = false %}
   {% assign resolved_person_categories = "dancer" | split: "," %}
@@ -88,11 +92,21 @@ layout: compress
         {% assign effective_choreography_count = bl_entry.choreographies | size %}
       {% endif %}
     {% endif %}
-    {% if page.collection == 'people' and site.data.person_partners %}
+    {% if page.collection == 'people' %}
       {% assign pp_key = page.person_id | default: page.slug | default: page_ent_stem | strip %}
-      {% assign effective_person_partners = site.data.person_partners[pp_key] %}
-      {% if effective_person_partners %}
-        {% assign effective_partner_count = effective_person_partners | size %}
+      {% if site.data.person_partners %}
+        {% assign effective_person_partners = site.data.person_partners[pp_key] %}
+        {% if effective_person_partners %}
+          {% assign effective_partner_count = effective_person_partners | size %}
+        {% endif %}
+      {% endif %}
+      {% if site.data.person_timelines %}
+        {% assign effective_person_timeline = site.data.person_timelines[pp_key] %}
+      {% endif %}
+      {% if page_ent %}
+        {% assign effective_person_events = page_ent.events_xref %}
+        {% assign effective_person_event_series = page_ent.event_series_xref %}
+        {% assign effective_person_clip_types = page_ent.clip_types_xref %}
       {% endif %}
     {% endif %}
   {% endunless %}
@@ -174,6 +188,11 @@ layout: compress
           {% if page.collection == 'people' and effective_partner_count > 0 %}
             <span>
               {{ effective_partner_count }} {% if resolved_person_categories contains "dancer" %}{% if effective_partner_count == 1 %}Dance Partner{% else %}Dance Partners{% endif %}{% else %}{% if effective_partner_count == 1 %}Co-Appearance{% else %}Co-Appearances{% endif %}{% endif %}
+            </span>
+          {% endif %}
+          {% if page.collection == 'people' and effective_person_events and effective_person_events.size > 0 %}
+            <span>
+              {{ effective_person_events.size }} {% if effective_person_events.size == 1 %}Event{% else %}Events{% endif %}
             </span>
           {% endif %}
         {% if backlinks.size > 0 %}
@@ -296,13 +315,16 @@ layout: compress
 
           {{ content }}
 
-          {% if page.collection == 'people' and effective_partner_count > 0 %}
+          {% if page.collection == 'people' %}
             {% assign pp_is_dancer = false %}
             {% if resolved_person_categories contains "dancer" %}{% assign pp_is_dancer = true %}{% endif %}
-            {% include person_partners_xref.html partners=effective_person_partners total_clips=clip_count is_dancer=pp_is_dancer %}
-          {% endif %}
-
-          {% if page.collection == 'people' %}
+            {% if effective_person_timeline %}
+              {% include person_timeline.html timeline=effective_person_timeline is_dancer=pp_is_dancer %}
+            {% endif %}
+            {% if effective_partner_count > 0 %}
+              {% include person_partners_xref.html partners=effective_person_partners total_clips=clip_count is_dancer=pp_is_dancer %}
+            {% endif %}
+            {% include person_events_xref.html events=effective_person_events event_series=effective_person_event_series clip_types=effective_person_clip_types total_clips=clip_count %}
             {% if page_person_bands and page_person_bands.size > 0 %}
               {% include clip_music.html person_bands=page_person_bands %}
             {% endif %}
@@ -341,6 +363,18 @@ layout: compress
           {% endif %}
 
           {% include clip_view.html clips=effective_page_clips segments_by_clip=effective_segments_by_clip %}
+
+          {% if page.collection == 'people' %}
+            {% assign pt_load_hub = false %}
+            {% if effective_person_timeline %}{% assign pt_load_hub = true %}{% endif %}
+            {% if effective_partner_count > 0 %}{% assign pt_load_hub = true %}{% endif %}
+            {% if effective_person_events and effective_person_events.size > 0 %}{% assign pt_load_hub = true %}{% endif %}
+            {% if effective_person_clip_types and effective_person_clip_types.size >= 2 %}{% assign pt_load_hub = true %}{% endif %}
+            {% if page_ent and page_ent.songs_xref and page_ent.songs_xref.size > 0 %}{% assign pt_load_hub = true %}{% endif %}
+            {% if pt_load_hub %}
+            <script src="{{ '/assets/js/person-timeline.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>
+            {% endif %}
+          {% endif %}
 
           {% if page.collection == 'routines' and resolved_routine_has_choreography %}
             {% include routine_visualizer.html routine_id=r_data_key mode="reference" anchor_id="choreography" %}
