@@ -5,4 +5,9 @@ youtube_id: MfoRyFx-3FA
 clip_type: competition
 event: houston_lindyfest_2023
 upload_date: '2023-03-19T00:27:27Z'
+people:
+- cailin_flaherty
+- kevin_nguyen
+review_status:
+  people: complete
 ---
