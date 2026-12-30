@@ -6,7 +6,7 @@ event: ilhc_2012
 upload_date: '2012-08-29T22:54:51Z'
 people:
 - adam_lee
-- elaine_silver
+- lainey_silver
 review_status:
   people: complete
 ---

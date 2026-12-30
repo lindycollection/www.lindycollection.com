@@ -5,4 +5,9 @@ youtube_id: B7Gzr-RkZEU
 clip_type: competition
 event: korean_lindy_hop_championships_2011
 upload_date: '2011-03-28T21:43:01Z'
+people:
+- soochan_lee
+- hyunjung_choi
+review_status:
+  people: complete
 ---
