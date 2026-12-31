@@ -6,7 +6,7 @@ event: savoy_cup_2019
 upload_date: '2019-04-10T14:46:01Z'
 people:
 - maria_mallan
-- claudia_fonte
+- claudia_p_fonte
 review_status:
   people: complete
 ---

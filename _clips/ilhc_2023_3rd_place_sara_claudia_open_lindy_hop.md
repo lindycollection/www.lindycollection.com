@@ -7,7 +7,7 @@ event: ilhc_2023
 upload_date: '2023-08-01T23:26:16+00:00'
 people:
 - sara_kieser
-- claudia_fonte
+- claudia_p_fonte
 review_status:
   people: complete
 ---

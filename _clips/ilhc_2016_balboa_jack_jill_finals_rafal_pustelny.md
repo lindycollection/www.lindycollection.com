@@ -7,7 +7,7 @@ event: ilhc_2016
 upload_date: '2016-09-02T00:21:43Z'
 people:
 - rafal_pustelny
-- mia_halloran_us
+- mia_halloran
 review_status:
   people: complete
 ---
