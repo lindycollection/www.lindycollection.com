@@ -254,6 +254,139 @@ class TestCaptureScreenshotsLogic(unittest.TestCase):
                 else:
                     os.environ["GITHUB_OUTPUT"] = old_out
 
+    def test_capture_page_image_clips_oversized_pages_and_falls_back_on_protocol_error(self):
+        buf = io.BytesIO()
+        Image.new("RGB", (120, 80), (10, 20, 30)).save(buf, format="PNG")
+        png_bytes = buf.getvalue()
+
+        def make_context(always_fail_full_page: bool = False):
+            calls = []
+
+            class FakePage:
+                viewport_size = {"width": 1440, "height": 900}
+
+                def goto(self, url, **kwargs):
+                    calls.append(("goto", url, kwargs))
+
+                def evaluate(self, script, arg=None):
+                    calls.append(("evaluate", script, arg))
+
+                def wait_for_timeout(self, ms):
+                    calls.append(("wait", ms))
+
+                def screenshot(self, full_page=False, clip=None, type="png"):
+                    calls.append(("screenshot", full_page, clip, type))
+                    if full_page and (
+                        always_fail_full_page
+                        or clip is None
+                        or clip["height"] > cap.MAX_SCREENSHOT_DIMENSION
+                        or clip["width"] > cap.MAX_SCREENSHOT_DIMENSION
+                    ):
+                        raise RuntimeError(
+                            "Page.screenshot: Protocol error (Page.captureScreenshot): "
+                            "Screenshot clip dimensions are too large"
+                        )
+                    return png_bytes
+
+                def close(self):
+                    calls.append(("close",))
+
+            class FakeContext:
+                def new_page(self):
+                    return FakePage()
+
+            return FakeContext(), calls
+
+        ctx, calls = make_context()
+        img = cap.capture_page_image(ctx, "http://127.0.0.1:8000", "/people/", max_height=4000)
+        self.assertEqual(img.mode, "RGB")
+        eval_call = next(c for c in calls if c[0] == "evaluate")
+        self.assertEqual(eval_call[1], cap.PREPARE_PAGE_JS)
+        self.assertEqual(eval_call[2], 4000)
+        shot_call = next(c for c in calls if c[0] == "screenshot")
+        self.assertEqual(shot_call, ("screenshot", True, {"x": 0, "y": 0, "width": 4096, "height": 4000}, "png"))
+
+        ctx_clamped, calls_clamped = make_context()
+        cap.capture_page_image(ctx_clamped, "http://127.0.0.1:8000", "/people/", max_height=50000)
+        shot_clamped = next(c for c in calls_clamped if c[0] == "screenshot")
+        self.assertEqual(shot_clamped[2]["height"], cap.MAX_SCREENSHOT_DIMENSION)
+
+        ctx_fb, calls_fb = make_context(always_fail_full_page=True)
+        img_fb = cap.capture_page_image(ctx_fb, "http://127.0.0.1:8000", "/people/", max_height=4000)
+        self.assertEqual(img_fb.mode, "RGB")
+        shot_calls_fb = [c for c in calls_fb if c[0] == "screenshot"]
+        self.assertEqual(len(shot_calls_fb), 2)
+        self.assertEqual(shot_calls_fb[1], ("screenshot", False, None, "png"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "oversized.webp"
+            cap.save_webp(Image.new("RGB", (50, 17000), (40, 50, 60)), dest)
+            self.assertTrue(dest.is_file())
+            with Image.open(dest) as saved:
+                self.assertEqual(saved.size, (50, cap.MAX_SCREENSHOT_DIMENSION))
+
+    def test_candidates_cache_shared_between_detect_and_capture(self):
+        import shutil
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base_site = root / "base"
+            pr_site = root / "pr"
+            base_site.mkdir()
+            (pr_site / "routines" / "shim_sham").mkdir(parents=True)
+            (pr_site / "routines" / "shim_sham" / "index.html").write_text(
+                "<h1>Shim Sham</h1>", encoding="utf-8"
+            )
+            cache_file = root / "cache" / "candidates.json"
+
+            out_file = root / "gh_out.txt"
+            old_out = os.environ.get("GITHUB_OUTPUT")
+            os.environ["GITHUB_OUTPUT"] = str(out_file)
+            try:
+                rc = cap.main(
+                    [
+                        "detect",
+                        "--pr-site",
+                        str(pr_site),
+                        "--base-site",
+                        str(base_site),
+                        "--candidates-cache",
+                        str(cache_file),
+                    ]
+                )
+            finally:
+                if old_out is None:
+                    os.environ.pop("GITHUB_OUTPUT", None)
+                else:
+                    os.environ["GITHUB_OUTPUT"] = old_out
+
+            self.assertEqual(rc, 0)
+            self.assertTrue(cache_file.is_file())
+
+            # Remove base_site to prove capture loads candidates from cache rather than re-scanning disk
+            shutil.rmtree(base_site)
+            cap_args = cap.build_parser().parse_args(
+                [
+                    "capture",
+                    "--pr-site",
+                    str(pr_site),
+                    "--base-site",
+                    str(base_site),
+                    "--candidates-cache",
+                    str(cache_file),
+                ]
+            )
+            all_cands, pool, deleted, has_style, _ = cap.collect_candidates(cap_args)
+            self.assertEqual([c.url for c in all_cands], ["/routines/shim_sham/"])
+            self.assertEqual([c.url for c in pool], ["/routines/shim_sham/"])
+            self.assertEqual(deleted, [])
+            self.assertFalse(has_style)
+
+            # Corrupt cache and confirm graceful fallback to scanning disk
+            cache_file.write_text("{not valid json", encoding="utf-8")
+            all_cands_fb, _, _, _, _ = cap.collect_candidates(cap_args)
+            self.assertEqual([c.url for c in all_cands_fb], ["/routines/shim_sham/"])
+
 
 class TestPublishScreenshotsLogic(unittest.TestCase):
     def test_comment_markdown_and_artifact_validation(self):

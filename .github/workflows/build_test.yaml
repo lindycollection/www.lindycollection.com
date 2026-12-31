@@ -194,7 +194,8 @@ jobs:
           --pr-site _site \
           --base-site "${RUNNER_TEMP}/base-site" \
           --repo-root . \
-          --base-commit "${BASE_COMMIT}"
+          --base-commit "${BASE_COMMIT}" \
+          --candidates-cache "${RUNNER_TEMP}/pr-screenshot-candidates.json"
     - name: Install Playwright and Chromium
       if: steps.base_site.outputs.found == 'true' && steps.detect.outputs.has_candidates == 'true'
       run: |
@@ -216,7 +217,8 @@ jobs:
           --base-commit "${BASE_COMMIT}" \
           --head-sha "${HEAD_SHA}" \
           --base-ref "${BASE_REF}" \
-          --pr-number "${PR_NUMBER}"
+          --pr-number "${PR_NUMBER}" \
+          --candidates-cache "${RUNNER_TEMP}/pr-screenshot-candidates.json"
     - name: Write preview summary to Actions step summary
       if: steps.base_site.outputs.found == 'true'
       run: |

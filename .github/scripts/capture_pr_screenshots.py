@@ -27,7 +27,7 @@ import sys
 import threading
 import urllib.parse
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Set, Tuple
 
@@ -53,6 +53,11 @@ CATEGORY_URLS = {
     "/bands/",
     "/songs/",
 }
+
+# Keep screenshot clips strictly within Chromium CDP Page.captureScreenshot limits
+# and WebP's 16,383 px maximum dimension.
+MAX_SCREENSHOT_DIMENSION = 16000
+DEFAULT_MAX_SCREENSHOT_WIDTH = 4096
 
 
 @dataclass
@@ -189,12 +194,7 @@ def map_source_file_to_candidate_urls(rel_source: str, repo_root: Path) -> List[
     return list(dict.fromkeys(candidates))
 
 
-def normalize_html_for_visual_check(html: str, strip_prev_next: bool = False) -> str:
-    """
-    Strip non-visual <head> metadata and non-YouTube <script> blocks via BeautifulSoup,
-    preserving <style> blocks and YouTube `players[...]` configurations.
-    """
-    soup = BeautifulSoup(html, "html.parser")
+def _strip_non_visual_nodes(soup: BeautifulSoup) -> None:
     if soup.head:
         for child in list(soup.head.children):
             if getattr(child, "name", None) != "style":
@@ -204,10 +204,21 @@ def normalize_html_for_visual_check(html: str, strip_prev_next: bool = False) ->
         if 'players["videoid_' not in script.get_text():
             script.decompose()
 
-    if strip_prev_next:
-        for nav in soup.select(".controls__inner, .controls__item.prev, .controls__item.next"):
-            nav.decompose()
 
+def _strip_prev_next_nodes(soup: BeautifulSoup) -> None:
+    for nav in soup.select(".controls__inner, .controls__item.prev, .controls__item.next"):
+        nav.decompose()
+
+
+def normalize_html_for_visual_check(html: str, strip_prev_next: bool = False) -> str:
+    """
+    Strip non-visual <head> metadata and non-YouTube <script> blocks via BeautifulSoup,
+    preserving <style> blocks and YouTube `players[...]` configurations.
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    _strip_non_visual_nodes(soup)
+    if strip_prev_next:
+        _strip_prev_next_nodes(soup)
     return " ".join(soup.decode().split())
 
 
@@ -259,13 +270,13 @@ def detect_changed_pages(
         if url == "/404/" and url not in direct_url_to_source:
             continue
 
-        pr_html = (pr_site / pr_rel_path).read_text(encoding="utf-8", errors="replace")
-        pr_soup = BeautifulSoup(pr_html, "html.parser")
-        title = extract_page_title(pr_soup, url)
-        archetype = classify_archetype(url, pr_soup)
         source_file = direct_url_to_source.get(url)
+        pr_html = (pr_site / pr_rel_path).read_text(encoding="utf-8", errors="replace")
 
         if url not in base_pages:
+            pr_soup = BeautifulSoup(pr_html, "html.parser")
+            title = extract_page_title(pr_soup, url)
+            archetype = classify_archetype(url, pr_soup)
             candidates.append(
                 PageCandidate(url, pr_rel_path, "added", 1 if source_file else 2, archetype, title, source_file)
             )
@@ -276,18 +287,23 @@ def detect_changed_pages(
         if pr_html == base_html and not has_changed_asset and not source_file:
             continue
 
-        norm_pr = normalize_html_for_visual_check(pr_html)
-        norm_base = normalize_html_for_visual_check(base_html)
+        pr_soup = BeautifulSoup(pr_html, "html.parser")
+        title = extract_page_title(pr_soup, url)
+        archetype = classify_archetype(url, pr_soup)
+        _strip_non_visual_nodes(pr_soup)
+        norm_pr = " ".join(pr_soup.decode().split())
+
+        base_soup = BeautifulSoup(base_html, "html.parser")
+        _strip_non_visual_nodes(base_soup)
+        norm_base = " ".join(base_soup.decode().split())
         if norm_pr == norm_base and not has_changed_asset and not source_file and not has_style_or_layout:
             continue
 
-        is_nav_only = (
-            norm_pr != norm_base
-            and normalize_html_for_visual_check(pr_html, strip_prev_next=True)
-            == normalize_html_for_visual_check(base_html, strip_prev_next=True)
-            and not has_changed_asset
-            and not source_file
-        )
+        is_nav_only = False
+        if norm_pr != norm_base and not has_changed_asset and not source_file:
+            _strip_prev_next_nodes(pr_soup)
+            _strip_prev_next_nodes(base_soup)
+            is_nav_only = " ".join(pr_soup.decode().split()) == " ".join(base_soup.decode().split())
 
         tier = 1 if source_file else (4 if is_nav_only else (3 if archetype in ("home", "category_home") else 2))
         cand = PageCandidate(url, pr_rel_path, "modified", tier, archetype, title, source_file)
@@ -388,7 +404,8 @@ def serve_static_site(site_dir: Path) -> Iterator[str]:
 
 
 PREPARE_PAGE_JS = """
-async () => {
+async (maxHeight) => {
+  const preloadLimit = (typeof maxHeight === 'number' && maxHeight > 0 ? maxHeight : 4000) + 500;
   const style = document.createElement('style');
   style.textContent = `
     *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
@@ -423,6 +440,7 @@ async () => {
 
   const waits = document.fonts && document.fonts.ready ? [document.fonts.ready.catch(() => {})] : [];
   document.querySelectorAll('[data-bg]').forEach((el) => {
+    if (el.getBoundingClientRect().top > preloadLimit) return;
     const bg = el.getAttribute('data-bg');
     if (bg) {
       el.style.backgroundImage = 'url("' + bg + '")';
@@ -430,13 +448,14 @@ async () => {
     }
   });
   document.querySelectorAll('img').forEach((img) => {
+    if (img.getBoundingClientRect().top > preloadLimit) return;
     img.loading = 'eager';
     const ds = img.getAttribute('data-srcset');
     if (ds) { img.srcset = ds; const first = ds.split(',')[0].trim().split(/\\s+/)[0]; if (first) img.src = first; }
     if (img.getAttribute('data-src')) img.src = img.getAttribute('data-src');
     img.classList.remove('lazyload', 'lazyloading', 'blur');
     img.classList.add('lazyloaded');
-    if (img.getBoundingClientRect().top <= 4500 && !img.complete) {
+    if (!img.complete) {
       waits.push(new Promise((r) => { img.addEventListener('load', r, { once: true }); img.addEventListener('error', r, { once: true }); }));
     }
   });
@@ -483,23 +502,55 @@ def slugify_url(url: str) -> str:
     return "home" if url == "/" else (re.sub(r"[^a-zA-Z0-9._-]+", "_", url.strip("/").replace("/", "__"))[:90] or "page")
 
 
-def capture_page_image(context, origin: str, url_path: str, max_height: int) -> Image.Image:
+def build_screenshot_clip(
+    max_height: int,
+    viewport_width: int = 1440,
+    max_width: int = DEFAULT_MAX_SCREENSHOT_WIDTH,
+) -> Dict[str, int]:
+    """Return a Playwright full-page clip rectangle bounded within Chromium CDP and WebP limits."""
+    bounded_height = max(1, min(int(max_height), MAX_SCREENSHOT_DIMENSION))
+    bounded_width = max(1, min(max(int(viewport_width), int(max_width)), MAX_SCREENSHOT_DIMENSION))
+    return {"x": 0, "y": 0, "width": bounded_width, "height": bounded_height}
+
+
+def capture_page_image(
+    context,
+    origin: str,
+    url_path: str,
+    max_height: int,
+    max_width: int = DEFAULT_MAX_SCREENSHOT_WIDTH,
+) -> Image.Image:
     from PIL import Image
 
     page = context.new_page()
     try:
+        vp = getattr(page, "viewport_size", None)
+        vp_width = vp["width"] if isinstance(vp, dict) and vp.get("width") else 1440
+        clip = build_screenshot_clip(max_height=max_height, viewport_width=vp_width, max_width=max_width)
         page.goto(f"{origin}{url_path}", wait_until="domcontentloaded", timeout=30000)
-        page.evaluate(PREPARE_PAGE_JS)
+        page.evaluate(PREPARE_PAGE_JS, clip["height"])
         page.wait_for_timeout(150)
-        raw_png = page.screenshot(full_page=True, type="png")
+        try:
+            raw_png = page.screenshot(full_page=True, clip=clip, type="png")
+        except Exception as exc:
+            print(
+                f"[WARN] Full-page clipped screenshot failed for {url_path} ({exc}); "
+                "falling back to viewport screenshot.",
+                file=sys.stderr,
+            )
+            raw_png = page.screenshot(full_page=False, type="png")
     finally:
         page.close()
 
     img = Image.open(io.BytesIO(raw_png)).convert("RGB")
-    return img.crop((0, 0, img.width, max_height)) if img.height > max_height else img
+    if img.width > clip["width"] or img.height > clip["height"]:
+        img = img.crop((0, 0, min(img.width, clip["width"]), min(img.height, clip["height"])))
+    return img
 
 
 def save_webp(img: Image.Image, dest: Path) -> None:
+    if img.width > MAX_SCREENSHOT_DIMENSION or img.height > MAX_SCREENSHOT_DIMENSION:
+        img = img.crop((0, 0, min(img.width, MAX_SCREENSHOT_DIMENSION), min(img.height, MAX_SCREENSHOT_DIMENSION)))
     dest.parent.mkdir(parents=True, exist_ok=True)
     img.save(dest, format="WEBP", quality=82, method=4)
 
@@ -630,6 +681,23 @@ def render_candidates(
 
 
 def collect_candidates(args: argparse.Namespace):
+    cache_path: Optional[Path] = getattr(args, "candidates_cache", None)
+    command = getattr(args, "command", None)
+    if command == "capture" and cache_path and cache_path.is_file():
+        try:
+            raw = json.loads(cache_path.read_text(encoding="utf-8"))
+            all_cands = [PageCandidate(**c) for c in raw["candidates"]]
+            deleted = list(raw["deleted_urls"])
+            has_style = bool(raw["has_style_or_layout"])
+            pool, is_sampled = select_pages_with_sampling(all_cands, max_pages=args.max_pages)
+            print(
+                f"[INFO] Loaded {len(all_cands)} cached candidate page(s), {len(deleted)} deleted page(s), "
+                f"style/layout={has_style}, sampled={is_sampled} from {cache_path}."
+            )
+            return all_cands, pool, deleted, has_style, is_sampled
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f"[WARN] Failed to load candidates cache {cache_path} ({exc}); re-detecting.", file=sys.stderr)
+
     if args.diff_file and args.diff_file.is_file():
         diff_text = args.diff_file.read_text(encoding="utf-8", errors="replace")
     elif args.base_commit:
@@ -645,6 +713,19 @@ def collect_candidates(args: argparse.Namespace):
 
     changed_files, has_style = parse_git_diff_name_status(diff_text)
     all_cands, deleted = detect_changed_pages(args.base_site, args.pr_site, args.repo_root, changed_files, has_style)
+    if command == "detect" and cache_path:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        cache_path.write_text(
+            json.dumps(
+                {
+                    "candidates": [asdict(c) for c in all_cands],
+                    "deleted_urls": deleted,
+                    "has_style_or_layout": has_style,
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
     pool, is_sampled = select_pages_with_sampling(all_cands, max_pages=args.max_pages)
     print(
         f"[INFO] Detected {len(all_cands)} candidate page(s), {len(deleted)} deleted page(s), "
@@ -701,6 +782,12 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--diff-file", type=Path, default=None, help="Optional `git diff --name-status` file.")
     common.add_argument("--base-commit", type=str, default="", help="Base commit SHA.")
     common.add_argument("--max-pages", type=int, default=8, help="Max pages to capture.")
+    common.add_argument(
+        "--candidates-cache",
+        type=Path,
+        default=None,
+        help="Optional JSON cache file to share detected candidates between detect and capture.",
+    )
 
     detect_p = subparsers.add_parser("detect", parents=[common], help="Detect candidate changed pages.")
     detect_p.set_defaults(func=run_detect)
