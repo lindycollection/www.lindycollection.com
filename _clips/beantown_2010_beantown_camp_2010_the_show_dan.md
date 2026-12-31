@@ -6,7 +6,7 @@ event: beantown_2010
 upload_date: '2011-02-25T05:29:08Z'
 people:
 - dan_newsome
-- gabriella_cook
+- gaby_cook
 review_status:
   people: complete
 ---

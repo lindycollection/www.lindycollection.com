@@ -6,7 +6,7 @@ event: houston_lindyfest_2012
 upload_date: '2012-04-30T16:07:17Z'
 people:
 - annie_trudeau
-- jammin_jackson
+- jamin_jackson
 review_status:
   people: complete
 ---

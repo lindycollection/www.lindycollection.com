@@ -1,0 +1,79 @@
+---
+layout: explore
+title: "Explore the Archive"
+explore_view: index
+explore_subtitle: "Interactive visualizations of dancers, partnerships, and Lindy Hop events across the collection"
+permalink: /explore/
+---
+<section class="explore-hub" id="explore-hub" data-explore-hub aria-label="Archive exploration views">
+  <div class="explore-hub__grid">
+    <a class="explore-hub__card" href="{{ '/explore/network/' | relative_url }}">
+      <span class="explore-hub__icon explore-hub__icon--network" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+          <circle cx="6" cy="6" r="2.5"/>
+          <circle cx="18" cy="7" r="2.5"/>
+          <circle cx="12" cy="18" r="2.5"/>
+          <line x1="8.3" y1="6.4" x2="15.5" y2="6.9"/>
+          <line x1="7.2" y1="8.2" x2="10.8" y2="15.8"/>
+          <line x1="16.8" y1="9.2" x2="13.2" y2="15.8"/>
+        </svg>
+      </span>
+      <h2 class="explore-hub__title">Partner &amp; Event Network</h2>
+      <p class="explore-hub__desc">
+        Explore an interactive force-directed graph of dance partners, recurring event series, and 1–2 hop neighborhoods with filtering by era, clip type, and shared clip count.
+      </p>
+      <span class="explore-hub__cta">Open Network &rarr;</span>
+    </a>
+
+    <a class="explore-hub__card" href="{{ '/explore/timeline/' | relative_url }}">
+      <span class="explore-hub__icon explore-hub__icon--timeline" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+          <line x1="3" y1="6" x2="15" y2="6"/>
+          <line x1="8" y1="12" x2="21" y2="12"/>
+          <line x1="5" y1="18" x2="17" y2="18"/>
+          <circle cx="6" cy="6" r="1.5" fill="currentColor"/>
+          <circle cx="14" cy="12" r="1.5" fill="currentColor"/>
+          <circle cx="11" cy="18" r="1.5" fill="currentColor"/>
+        </svg>
+      </span>
+      <h2 class="explore-hub__title">Era Timeline</h2>
+      <p class="explore-hub__desc">
+        Compare active years across dancers on a compressed or linear calendar scale, jump between vintage, revival, and modern eras, and pin dancers side-by-side.
+      </p>
+      <span class="explore-hub__cta">Open Timeline &rarr;</span>
+    </a>
+
+    <a class="explore-hub__card" href="{{ '/explore/pathfinder/' | relative_url }}">
+      <span class="explore-hub__icon explore-hub__icon--pathfinder" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+          <circle cx="5" cy="18" r="2.5"/>
+          <circle cx="12" cy="12" r="2.5"/>
+          <circle cx="19" cy="6" r="2.5"/>
+          <line x1="6.9" y1="16.4" x2="10.1" y2="13.6"/>
+          <line x1="13.9" y1="10.4" x2="17.1" y2="7.6"/>
+        </svg>
+      </span>
+      <h2 class="explore-hub__title">Connection Pathfinder</h2>
+      <p class="explore-hub__desc">
+        Find the shortest chain of dance partners or shared event editions linking any two dancers in the archive, complete with proof clips for every hop.
+      </p>
+      <span class="explore-hub__cta">Open Pathfinder &rarr;</span>
+    </a>
+
+    {% if site.explore_map_published %}
+    <a class="explore-hub__card" href="{{ '/explore/map/' | relative_url }}">
+      <span class="explore-hub__icon explore-hub__icon--map" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+          <circle cx="12" cy="10" r="3"/>
+          <path d="M12 21s-6-5.3-6-11a6 6 0 1 1 12 0c0 5.7-6 11-6 11z"/>
+        </svg>
+      </span>
+      <h2 class="explore-hub__title">Geographic Event Map</h2>
+      <p class="explore-hub__desc">
+        Browse festival locations around the world and trace chronological dancer travel arcs across recurring Lindy Hop event series.
+      </p>
+      <span class="explore-hub__cta">Open Map &rarr;</span>
+    </a>
+    {% endif %}
+  </div>
+</section>

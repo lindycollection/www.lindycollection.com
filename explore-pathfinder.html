@@ -1,0 +1,104 @@
+---
+layout: explore
+title: "Explore: Connection Pathfinder"
+explore_view: pathfinder
+explore_subtitle: "Shortest partner or shared-event path between any two dancers"
+permalink: /explore/pathfinder/
+---
+<section class="explore-panel explore-pathfinder" id="explore-pathfinder" data-explore-pathfinder aria-label="Dancer connection pathfinder">
+  <div class="explore-status" data-explore-status role="status" aria-live="polite">
+    Loading archive connection graph…
+  </div>
+
+  <div class="explore-controls" role="region" aria-label="Pathfinder dancer selection and search mode">
+    <div class="explore-pathfinder__form">
+      <div class="explore-control explore-control--grow">
+        <label class="explore-control__label" for="pf-from-input">Dancer A (start)</label>
+        <div class="explore-typeahead">
+          <input
+            type="text"
+            id="pf-from-input"
+            class="explore-control__input"
+            data-pf-from-input
+            placeholder="Search starting dancer (e.g. Frankie Manning)…"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="off"
+            spellcheck="false"
+            aria-autocomplete="list"
+            aria-controls="pf-from-list"
+          >
+          <div id="pf-from-list" class="explore-typeahead__list" data-pf-from-list role="listbox" aria-label="Starting dancer suggestions" hidden></div>
+        </div>
+      </div>
+
+      <div class="explore-control explore-control--swap">
+        <button type="button" class="explore-btn explore-btn--secondary" data-pf-swap aria-label="Swap starting and target dancers">
+          &#8644; Swap
+        </button>
+      </div>
+
+      <div class="explore-control explore-control--grow">
+        <label class="explore-control__label" for="pf-to-input">Dancer B (target)</label>
+        <div class="explore-typeahead">
+          <input
+            type="text"
+            id="pf-to-input"
+            class="explore-control__input"
+            data-pf-to-input
+            placeholder="Search target dancer (e.g. Remy Kouamé)…"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="off"
+            spellcheck="false"
+            aria-autocomplete="list"
+            aria-controls="pf-to-list"
+          >
+          <div id="pf-to-list" class="explore-typeahead__list" data-pf-to-list role="listbox" aria-label="Target dancer suggestions" hidden></div>
+        </div>
+      </div>
+
+      <div class="explore-control explore-control--actions">
+        <button type="button" class="explore-btn explore-btn--primary" data-pf-submit>Find Connection</button>
+      </div>
+    </div>
+
+    <div class="explore-controls__row explore-pathfinder__options">
+      <div class="explore-control">
+        <span class="explore-control__label">Path mode</span>
+        <div class="explore-toggle-group" role="group" aria-label="Connection search mode">
+          <button type="button" class="explore-toggle-btn is-active" data-pf-mode="partner" aria-pressed="true">Partners Only</button>
+          <button type="button" class="explore-toggle-btn" data-pf-mode="event" aria-pressed="false">Partners + Shared Events</button>
+        </div>
+      </div>
+
+      <div class="explore-pathfinder__examples" role="group" aria-label="Quick path examples">
+        <span class="explore-control__label">Quick examples:</span>
+        <button
+          type="button"
+          class="explore-example-btn"
+          data-pf-example-from="frankie_manning"
+          data-pf-example-to="remy_kouame"
+        >
+          Frankie Manning &rarr; Remy Kouam&eacute;
+        </button>
+        <button
+          type="button"
+          class="explore-example-btn"
+          data-pf-example-from="al_minns"
+          data-pf-example-to="skye_humphries"
+        >
+          Al Minns &rarr; Skye Humphries
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="explore-pathfinder__results" data-pf-results aria-live="polite">
+    <div class="explore-empty">
+      <p class="explore-empty__text">
+        Select two dancers above or pick a quick example to trace the shortest partner chain (with clip proof at every hop).
+      </p>
+    </div>
+  </div>
+</section>
