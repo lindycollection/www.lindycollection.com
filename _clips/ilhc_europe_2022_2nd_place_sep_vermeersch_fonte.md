@@ -7,7 +7,7 @@ event: ilhc_europe_2022
 upload_date: '2022-11-20T13:16:30Z'
 people:
 - sep_vermeersch
-- claudia_fonte
+- claudia_p_fonte
 review_status:
   people: complete
 ---

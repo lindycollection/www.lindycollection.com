@@ -6,7 +6,7 @@ clip_type: competition
 event: ilhc_europe_2024
 upload_date: '2024-12-23T21:59:29Z'
 people:
-- claudia_fonte
+- claudia_p_fonte
 - maria_mallan
 review_status:
   people: complete
